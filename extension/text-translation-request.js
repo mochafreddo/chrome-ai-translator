@@ -79,8 +79,9 @@
       throw new Error('The service returned an invalid text translation.');
     }
     const translation = result.translation.trim();
-    const lineBreaks = value => value.match(/\r\n|\r|\n/g) || [];
-    const emptyLines = value => value.split(/\r\n|\r|\n/).map(line => !line.trim());
+    const lineBreakPattern = /\r\n|[\r\n\u2028\u2029]/g;
+    const lineBreaks = value => value.match(lineBreakPattern) || [];
+    const emptyLines = value => value.split(lineBreakPattern).map(line => !line.trim());
     if (JSON.stringify(lineBreaks(source.trim())) !== JSON.stringify(lineBreaks(translation)) ||
         JSON.stringify(emptyLines(source.trim())) !== JSON.stringify(emptyLines(translation))) {
       throw new Error('The translation did not preserve the source line breaks.');

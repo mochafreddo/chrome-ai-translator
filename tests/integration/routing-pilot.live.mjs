@@ -20,4 +20,4 @@ if (!Array.isArray(endpoints) || !endpoints.length || endpoints.some(endpoint =>
 const result = await runEvaluation({ output: resolve(args[1]), experiment: createRoutingExperiment(),
   adapter: createBrowserAdapter({ transport: createLiveTransport({ envPath: fileURLToPath(new URL('../../.env.local', import.meta.url)) }) }),
   budget: createBudget({ limitUsd: 2, inputTokenLimit: Math.max(...endpoints.map(endpoint => endpoint.context_length)) }) });
-if (!result.completePlan) process.exitCode = 1;
+if (!result.completePlan || !result.comparisonEligible) process.exitCode = 1;

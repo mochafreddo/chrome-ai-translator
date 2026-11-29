@@ -210,6 +210,19 @@ exports.tests = [{
     ]) assert.throws(() => validateQualityOutput(invalid, [reasoningRecord], { structure: false }));
   },
 }, {
+  name: 'checks every preserved expression field even in compatibility mode',
+  fn() {
+    const record = plainRecord('first');
+    const valid = { source: 'source', meaning: 'meaning', sourceStart: 0, sourceEnd: 1,
+      outputStart: 0, outputEnd: 1, meaningStart: 1, meaningEnd: 2 };
+    const { meaning, ...missing } = valid;
+    const output = expression => response([{ id: record.id, template: '번역', preservedExpressions: [expression] }]);
+    assert.equal(validateQualityOutput(output({ ...missing, meaning }), [record], { structure: false }).translations.length, 1);
+    for (const expression of [missing, { ...valid, meaning: 1 }, { ...valid, sourceEnd: 1.5 }, { ...valid, extra: true }, null]) {
+      assert.throws(() => validateQualityOutput(output(expression), [record], { structure: false }), /invalid/);
+    }
+  },
+}, {
   name: 'keeps protocol and broken-placeholder behavior covered through public model execution',
   async fn() {
     const settings = { model: 'fixture', reasoningEffort: 'none', targetLanguage: 'Korean', tone: 'technical' };

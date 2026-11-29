@@ -31,11 +31,11 @@ var createInlineTranslationSettingsSnapshot = inlineTranslationSession.createSet
 // Translate Button belongs here — that judgment lives in the worker's planning function so
 // that injecting this script and granting Inline Translation Authorization can happen
 // without the button being mounted.
-function getDefaultInlineInstructionHandlers(state = inlineState) {
+function getDefaultInlineInstructionHandlers(state = inlineState, confirmStart) {
   return {
     grantInlineTranslationAuthorization: () => state.operation.authorize(),
     mountFloatingTranslateButton: () => ensureInlineTranslatorUi(state),
-    startInlineTranslation: () => state.operation.start(),
+    startInlineTranslation: () => state.operation.start(confirmStart),
     stopInlineTranslation: () => state.operation.stop(),
     restoreInlineOriginal: () => state.operation.restore(),
   };
@@ -85,9 +85,9 @@ async function requestInlineStartupInstructions(chromeApi = globalThis.chrome) {
 }
 
 function createInlineContentState() {
-  const state = { menuOpen: false };
+  const state = { menuOpen: false, sendMessage: message => chrome.runtime.sendMessage(message) };
   state.operation = inlineTranslationOperation.createInlineTranslationOperation({
-    sendMessage: message => chrome.runtime.sendMessage(message),
+    sendMessage: state.sendMessage,
     pickArticleRoot,
     onChange: () => updateInlineTranslatorUi(state),
     onSettings(settings) { state.translationSettings = settings; },
@@ -418,13 +418,13 @@ function ensureInlineTranslatorUi(state = inlineState) {
     .querySelector('[data-action="stop"]')
     .addEventListener('click', (event) => {
       if (!isTrustedInlineUiEvent(event)) return;
-      state.operation.stop().catch(() => {});
+      runFloatingInlineEnd(state, 'stop').catch(() => {});
     });
   inlineUiRoot
     .querySelector('[data-action="restore"]')
     .addEventListener('click', (event) => {
       if (!isTrustedInlineUiEvent(event)) return;
-      state.operation.restore().catch(() => {});
+      runFloatingInlineEnd(state, 'restore').catch(() => {});
     });
   inlineUiRoot
     .querySelector('[data-action="close"]')
@@ -473,10 +473,31 @@ async function initInlineTranslator(state = inlineState) {
 // for. Returning `true` holds the response channel open until `sendResponse` has run;
 // returning nothing says this script has no answer, which is how a message meant for
 // another listener passes through untouched.
+function runFloatingInlineEnd(state, control) {
+  state.localEnd = {};
+  return state.operation[control](true);
+}
+
 function handleInlineContentMessage(msg, sendResponse, state = inlineState) {
   if (msg?.type === 'RUN_INLINE_INSTRUCTION') {
     (async () => {
-      const handled = await runInlineInstruction(msg.instruction, getDefaultInlineInstructionHandlers(state));
+      let confirmStart;
+      if (msg.order) {
+        const localEnd = state.localEnd;
+        const confirm = async () => {
+          const response = await state.sendMessage({ type: 'CONFIRM_INLINE_TRANSLATION_CONTROL', order: msg.order });
+          if (response?.ok !== true) throw new Error('The worker could not confirm the translation control.');
+          return response.current && localEnd === state.localEnd;
+        };
+        if (!(await confirm()) ||
+            (state.appliedOrder?.epoch === msg.order.epoch && state.appliedOrder.sequence >= msg.order.sequence)) {
+          sendResponse({ ok: true });
+          return;
+        }
+        state.appliedOrder = msg.order;
+        confirmStart = async () => await confirm() && state.appliedOrder === msg.order;
+      }
+      const handled = await runInlineInstruction(msg.instruction, getDefaultInlineInstructionHandlers(state, confirmStart));
       if (!handled) {
         throw new Error(`Unknown inline instruction: ${msg.instruction}`);
       }

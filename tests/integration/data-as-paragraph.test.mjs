@@ -6,11 +6,11 @@ import domTree from '../dom-tree.js';
 import background from '../../extension/background.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { browser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
+import { createBrowserSessionId, browser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EXTENSION_DIR = join(HERE, '..', '..', 'extension');
-const SESSION = 'chrome-ai-translator-data-as-paragraph';
+const SESSION = createBrowserSessionId('data-as-paragraph');
 const PAGE_URL = 'https://code.claude.com/docs/en/advisor';
 const { check, failures, finish } = createChecks('data-as paragraph');
 

@@ -8,12 +8,12 @@ import domTree from '../dom-tree.js';
 import background from '../../extension/background.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { browser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
+import { createBrowserSessionId, browser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
 import { parseBrowserCheckMode } from './browser-check-mode.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EXTENSION_DIR = join(HERE, '..', '..', 'extension');
-const SESSION = 'chrome-ai-translator-heading-permalink';
+const SESSION = createBrowserSessionId('heading-permalink');
 const PAGE_URL = 'https://code.claude.com/docs/en/advisor';
 const mode = parseBrowserCheckMode(process.argv.slice(2));
 const { check, failures, finish } = createChecks('heading permalink');

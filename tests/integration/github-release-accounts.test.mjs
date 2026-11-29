@@ -4,12 +4,12 @@ import { fileURLToPath } from 'node:url';
 import background from '../../extension/background.js';
 import domTree from '../dom-tree.js';
 import { parseBrowserCheckMode } from './browser-check-mode.mjs';
-import { browser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
+import { createBrowserSessionId, browser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
 
 const mode = parseBrowserCheckMode(process.argv.slice(2));
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EXTENSION_DIR = join(HERE, '..', '..', 'extension');
-const SESSION = 'chrome-ai-translator-release-accounts';
+const SESSION = createBrowserSessionId('release-accounts');
 const PAGE_URL = 'https://github.com/mattpocock/skills/releases/tag/v1.3.2';
 const { check, failures, finish } = createChecks('GitHub release accounts');
 

@@ -61,11 +61,17 @@ if (args.includes('open')) process.exit(1);
             assert.match(result.stderr, /Usage/);
             assert.deepEqual(calls, []);
           }
+          const sessions = new Set();
           for (const args of [[], ['--fixture-only'], ['--reported-only']]) {
             const { result, calls } = run(args);
             assert.equal(result.status, 1);
             const open = calls.find((call) => call.includes('open'));
             assert.ok(open, `${file} ${args.join(' ')}: ${result.stderr}`);
+            const session = open[open.indexOf('--session') + 1];
+            assert.ok(session);
+            assert.equal(sessions.has(session), false, 'each execution owns a distinct session');
+            sessions.add(session);
+            for (const call of calls) assert.equal(call[call.indexOf('--session') + 1], session);
             const target = open[open.indexOf('open') + 1];
             if (args.includes('--reported-only')) assert.equal(target, reportedUrl);
             else assert.match(target, /^http:\/\/127\.0\.0\.1:\d+\/$/);
@@ -77,3 +83,43 @@ if (args.includes('open')) process.exit(1);
     },
   }],
 };
+
+module.exports.tests.push({
+  name: 'performance exits before measurement when Chrome rejects the override or reports another viewport',
+  fn() {
+    const preload = `
+      import { registerHooks } from 'node:module';
+      const source = BROWSER_SOURCE;
+      registerHooks({ load(url, context, nextLoad) {
+        return url.endsWith('/integration/harness.mjs')
+          ? { format: 'module', shortCircuit: true, source } : nextLoad(url, context);
+      } });
+    `.replace('BROWSER_SOURCE', JSON.stringify(`
+      export const serveFixture = async () => ({ url: 'http://fixture.invalid', close() {} });
+      export const browser = async () => {};
+      export const launchExtensionBrowser = async () => ({
+        cdp: { async send(method, options, sessionId) {
+          if (method !== 'Emulation.setDeviceMetricsOverride' || sessionId !== 'page' ||
+              options.width !== 1280 || options.height !== 900) throw new Error('Unexpected CDP command');
+          return process.env.TEST_VIEWPORT === 'refused' ? { __error: undefined } : {};
+        } },
+        page: { sessionId: 'page', async evaluate(expression) {
+          if (expression === '[innerWidth, innerHeight]') return [1024, 768];
+          console.log('MEASUREMENT STARTED');
+        } }, close() {},
+      });
+    `));
+    const cli = path.join(__dirname, 'integration/performance.test.mjs');
+    for (const [scenario, failure] of [
+      ['refused', /Chrome refused the performance viewport override/],
+      ['mismatch', /Performance page has an unexpected CSS viewport/],
+    ]) {
+      const result = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload), cli],
+        { env: { ...process.env, TEST_VIEWPORT: scenario }, encoding: 'utf8', timeout: 10000 });
+      assert.ifError(result.error);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, failure);
+      assert.doesNotMatch(result.stdout, /MEASUREMENT STARTED|PASS performance/);
+    }
+  },
+});

@@ -431,6 +431,11 @@ exports.tests.push(
       }, tabs: {
         sendMessage: async (tabId, message) => page.message(message),
       } } });
+      const send = f.adapters.sendMessage;
+      f.adapters.sendMessage = message => message.type === 'CONFIRM_INLINE_TRANSLATION_CONTROL'
+        ? new Promise(resolve => worker.handlers.onMessage(message, { tab: { id: 9 }, frameId: 0,
+          documentId: 'document-9' }, resolve))
+        : send(message);
       let display;
       const controller = sidepanel.createTabStateController({
         queryActiveTab: async () => ({ id: 9, documentId: 'document-9' }),

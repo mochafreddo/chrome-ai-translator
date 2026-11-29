@@ -496,8 +496,24 @@ exports.tests.push({
     visit.begin(SETTINGS);
     const record = visit.admit(block);
     assert.deepEqual(visit.takeBatch(), []);
-    assert.equal(visit.outbox.at(-1).code, 'runtime.block_too_large');
+    const diagnostic = visit.outbox.at(-1);
+    assert.equal(diagnostic.code, 'runtime.block_too_large');
+    assert.ok(diagnostic.evidence.recordCost > diagnostic.evidence.limit);
+    assert.equal(Object.hasOwn(diagnostic, 'template'), false);
+    assert.equal(Object.hasOwn(diagnostic, 'contract'), false);
     const worker = createWorker(records => records.map(({ id }) => ({ id, template: '안내서를 주의 깊게 읽으세요.' })));
+    assert.deepEqual(await worker.send({
+      type: protocol.messages.recordLocal,
+      operationId: visit.operationId,
+      diagnosticBatchId: '11111111-1111-4111-8111-111111111111',
+      settingsSnapshot: SETTINGS,
+      diagnostics: [diagnostic],
+    }), { ok: true });
+    const run = worker.storageWrites.flatMap(Object.values).find(value => value?.blocks?.[0]?.terminalCode === diagnostic.code);
+    assert.deepEqual(run.blocks[0].quality.evidence, diagnostic.evidence);
+    assert.equal(run.blocks[0].sourceFingerprint, '');
+    assert.equal(run.blocks[0].contractFingerprint, '');
+    assert.equal(worker.requests.length, 0);
     const response = await worker.send({
       type: 'TRANSLATE_VISIBLE_BLOCK_BATCH', records: [record], settingsSnapshot: SETTINGS,
       operationId: visit.operationId,
@@ -526,5 +542,35 @@ exports.tests.push({
     assert.equal(response.ok, false);
     assert.equal(response.error.message, `Invalid source token contract for block ${record.id}: output_parse_failed`);
     assert.equal(worker.requests.length, 0);
+  },
+});
+
+exports.tests.push({
+  name: 'records an oversized Semantic Block alongside an independent model request',
+  async fn() {
+    const { document, element, text } = createTestDocument();
+    const oversized = element('p', text('This synthetic paragraph exceeds the admission limit. '.repeat(300)));
+    const sibling = element('p', text('A short paragraph can still be translated.'));
+    document.body.appendChild(oversized);
+    document.body.appendChild(sibling);
+    const visit = createInlineTranslationSession();
+    visit.begin(SETTINGS);
+    visit.admit(oversized);
+    visit.admit(sibling);
+    const worker = createWorker(records => records.map(({ id }) => ({ id, template: '짧은 문장은 번역할 수 있습니다.' })));
+    await translateBatch(visit, worker);
+    assert.deepEqual(JSON.parse(worker.requests[0].body.input).records.map(record => record.template), ['A short paragraph can still be translated.']);
+    const [rejected] = visit.outbox;
+    assert.equal(rejected.code, 'runtime.block_too_large');
+    assert.ok(rejected.evidence.recordCost > rejected.evidence.limit);
+    assert.deepEqual(await worker.send({
+      type: protocol.messages.recordLocal, operationId: visit.operationId,
+      diagnosticBatchId: '11111111-1111-4111-8111-111111111111',
+      settingsSnapshot: SETTINGS, diagnostics: [rejected],
+    }), { ok: true });
+    const run = worker.storageWrites.flatMap(Object.values).find(value => value?.blocks?.[0]?.terminalCode === rejected.code);
+    assert.deepEqual(run.blocks[0].quality.evidence, rejected.evidence);
+    assert.equal(run.blocks[0].sourceFingerprint, '');
+    assert.equal(worker.requests.length, 1);
   },
 });

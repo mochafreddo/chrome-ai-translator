@@ -119,11 +119,16 @@ exports.tests.push({
       const withTransport = adapter.withTransport;
       let sentBody;
       adapter.withTransport = execute => withTransport(transport => execute(async args => {
+        if (args.generationId) {
+          events.push(args.generationId);
+          throw new Error('Synthetic lookup failure');
+        }
         events.push('attempted');
         sentBody = args.body;
         const response = await transport(args);
         const data = JSON.parse(await response.text());
         delete data.usage.cost;
+        data.id = 'provider-response-id';
         return { status: 200, text: async () => JSON.stringify(data) };
       }));
       const execute = adapter.execute;
@@ -142,6 +147,14 @@ exports.tests.push({
       assert.equal(events.includes('later-blocked'), true);
       const completion = JSON.parse(readFileSync(join(output, 'completion.json')));
       assert.equal(completion.budget.frozen, true);
+      assert.equal(events.includes('provider-response-id'), true);
+      const accountingFile = readdirSync(output).find(name => name.startsWith('accounting-'));
+      const { request } = JSON.parse(readFileSync(join(output, accountingFile)));
+      assert.equal(request.responseId, 'provider-response-id');
+      assert.equal(request.networkId, 'request-1');
+      for (const name of ['blinded-review.json', ...readdirSync(output).filter(name => name.endsWith('.review.json'))]) {
+        assert.doesNotMatch(readFileSync(join(output, name), 'utf8'), /provider-response-id|request-1/);
+      }
     });
   },
 });

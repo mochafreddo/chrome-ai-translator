@@ -1,6 +1,7 @@
 (function exposeInlineDocumentLifetime(globalScope) {
   function createInlineDocumentLifetime({ getDocumentId, documentEnded, clearTabState }) {
     const tabs = new Map();
+    let controlSequence = 0;
 
     function invalidate(tabId, replacement = null) {
       const previous = tabs.get(tabId);
@@ -54,10 +55,29 @@
       };
     }
 
+    function beginControl(tabId, expectedDocumentId = null) {
+      const tracked = trackTab(tabId);
+      const controls = tracked.controls ??= new Map();
+      const sequence = ++controlSequence;
+      controls.set(expectedDocumentId, sequence);
+      return {
+        sequence,
+        isCurrent: (documentId = tracked.documentId) => tabs.get(tabId) === tracked &&
+          isCurrentControl(tabId, documentId, sequence),
+      };
+    }
+
+    function isCurrentControl(tabId, documentId, sequence) {
+      const tracked = tabs.get(tabId);
+      if (tracked?.documentId !== documentId) return false;
+      return sequence === Math.max(tracked.controls?.get(documentId) || 0,
+        tracked.controls?.get(null) || 0);
+    }
+
     async function endOperation(tabId, expectedDocumentId, operationId) {
       const tracked = await identify(tabId, expectedDocumentId);
       if (tabs.get(tabId) !== tracked) throw documentEnded();
-      tracked.endedThrough = Math.max(tracked.endedThrough || 0, operationId);
+      if (operationId !== null) tracked.endedThrough = Math.max(tracked.endedThrough || 0, operationId);
     }
 
     async function beginRequest(tabId, expectedDocumentId, operationId) {
@@ -103,7 +123,8 @@
       captureDocument,
       currentDocumentId: tabId => tabs.get(tabId)?.documentId,
       beginInvocation: tabId => beginAction(tabId, 'invocation'),
-      beginControl: tabId => beginAction(tabId, 'control'),
+      beginControl,
+      isCurrentControl,
       beginRequest,
       endOperation,
       observeNavigation,

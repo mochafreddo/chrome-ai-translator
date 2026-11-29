@@ -214,7 +214,7 @@
   // Admitting a block element: applied from the cache, queued for a request, refused locally
   // when it cannot be serialized, or passed over when the operation already has it. Returns the
   // record a scan counts as newly admitted, queued or refused, and null otherwise.
-  function admitBlock(operation, blockElement) {
+  function admitBlock(operation, blockElement, revisitInitialRejections) {
     if (!operation?.byBlock || !blockElement?.isConnected || !inlineBlockCodec) {
       return null;
     }
@@ -232,7 +232,8 @@
     }
     if (skipPreservedOnlyBlock(operation, blockElement)) return null;
     const recoverableRejection = existing?.state === 'failed' &&
-      existing.code === 'runtime.unsupported_block' && Boolean(existing.snapshot);
+      existing.code === 'runtime.unsupported_block' &&
+      (existing.snapshot || revisitInitialRejections);
     if (existing) {
       if (queuePosition < 0 && existing.state === 'original' && !existing.retryOf &&
         inlineBlockCodec.matchesOriginalOwnership(existing.snapshot)) {
@@ -318,14 +319,14 @@
         operation.queue.shift();
         record.state = 'failed';
         record.code = 'runtime.block_too_large';
-        queueLocalDiagnostic(operation, record, record.code, { recordCost: cost, limit });
+        queueLocalDiagnostic(operation, null, record.code, { recordCost: cost, limit });
         continue;
       }
       if (reservedCost > limit) {
         operation.queue.shift();
         record.state = 'failed';
         record.code = 'runtime.block_too_large';
-        queueLocalDiagnostic(operation, record, record.code, { recordCost: reservedCost, limit });
+        queueLocalDiagnostic(operation, null, record.code, { recordCost: reservedCost, limit });
         continue;
       }
       // The session budget is charged in actual cost while the caps above stay on reserved
@@ -862,8 +863,10 @@
       begin,
       stop,
       restore,
-      admit: (blockElement) => isEligibleBlock(operation, blockElement)
-        ? admitBlock(operation, blockElement) : null,
+      admit: (blockElement, revisitInitialRejections) => isEligibleBlock(operation, blockElement)
+        ? admitBlock(operation, blockElement, revisitInitialRejections) : null,
+      hasInitialRejections: () => operation.records.some(record =>
+        record.state === 'failed' && record.code === 'runtime.unsupported_block' && !record.snapshot),
       takeBatch: () => takeBatch(operation),
       settle,
       orderPending: () => orderPending(operation),

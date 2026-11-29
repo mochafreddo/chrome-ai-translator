@@ -245,6 +245,65 @@ exports.tests = [{
     await f.operation.stop();
   },
 }, {
+  name: 'an attribute sweep dispatches its ordered blocks even when another sweep is queued',
+  async fn() {
+    const f = createOperationFixture();
+    const root = f.document.body;
+    const section = f.document.createElement('section');
+    section.computedStyle = { display: 'none' };
+    for (let i = 0; i < 1200; i++) section.appendChild(f.document.createTextNode('!'));
+    const earlier = f.paragraph(200);
+    earlier.textContent = 'Earlier newly visible paragraph in the article.';
+    section.appendChild(earlier);
+    root.insertBefore(section, f.block);
+    await f.control('authorize');
+    await f.control('start');
+    root.appendChild(f.paragraph(300));
+    await f.rescan();
+    const waiting = f.paragraph(400);
+    root.appendChild(waiting);
+    await f.rescan();
+    assert.equal(f.pending.length, 2);
+    section.computedStyle = {};
+    f.mutation({ type: 'attributes', target: section });
+    await f.settle();
+    f.advance();
+    await flushMicrotasks();
+    assert.equal(f.pending.length, 2);
+    f.mutation({ type: 'attributes', target: section });
+    f.advance();
+    await flushMicrotasks();
+    assert.deepEqual(f.pending[2]?.message.records.map(record => record.template),
+      [earlier.textContent, waiting.textContent]);
+    await f.operation.stop();
+  },
+}, {
+  name: 'an initially unsupported paragraph recovers after a relevant edit or explicit scan',
+  async fn() {
+    for (const explicit of [true, false]) {
+      const f = createOperationFixture();
+      const paragraph = f.paragraph(350);
+      const unsupported = f.document.createElement('custom-card');
+      unsupported.textContent = 'Unsupported formatting.';
+      paragraph.appendChild(unsupported);
+      paragraph.appendChild(f.document.createTextNode(' Closing sentence.'));
+      f.document.body.appendChild(paragraph);
+      await f.control('authorize');
+      await f.control('start');
+      assert.match(f.operation.getStatus().error, /could not|unsupported/i);
+      paragraph.removeChild(unsupported);
+      if (explicit) await f.rescan();
+      else {
+        f.mutation({ type: 'childList', target: paragraph, removedNodes: [unsupported] });
+        f.advance();
+        await flushMicrotasks();
+      }
+      assert.ok(f.pending.flatMap(entry => entry.message.records).some(record => record.template === paragraph.textContent));
+      assert.equal(f.operation.getStatus().error, '');
+      await f.operation.stop();
+    }
+  },
+}, {
   name: 'an admitted paragraph survives scroll and translation of a different block',
   async fn() {
     const f = createOperationFixture();
@@ -1315,5 +1374,25 @@ exports.tests.push({
     await flushMicrotasks();
     assert.equal(f.operation.getStatus().status, 'active');
     assert.equal(f.operation.getStatus().error, '');
+  },
+});
+
+exports.tests.push({
+  name: 'a panel Original text can acknowledge an earlier floating Original text with no Operation ID',
+  async fn() {
+    const endings = [];
+    const f = createOperationFixture({ endOperation: async message => {
+      endings.push(message.operationId);
+      return { ok: endings.length !== 2 };
+    } });
+    await f.control('authorize');
+    await f.control('start');
+    await f.operation.stop();
+    await assert.rejects(f.operation.restore(true));
+    assert.equal(f.operation.getStatus().endUnconfirmed, true);
+    await f.operation.restore();
+    assert.deepEqual(endings, [1, null, null]);
+    assert.equal(f.operation.getStatus().endUnconfirmed, undefined);
+    assert.equal(f.operation.getStatus().status, 'original');
   },
 });

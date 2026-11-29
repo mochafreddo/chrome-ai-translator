@@ -56,7 +56,9 @@ function domPanel() {
       onActivated: { addListener(listener) { activated = listener; } } },
     runtime: { onMessage: { addListener(listener) { notified = listener; } },
       async sendMessage(message) {
-        sent.push(message);
+        if (message.type === 'RESERVE_INLINE_TRANSLATION_CONTROL') return { ok: true, order: { epoch: 'fixture', sequence: 1 } };
+        const { order, ...request } = message;
+        sent.push(request);
         if (message.type === 'GET_SETTINGS') return { ok: true, settings };
         return send(message);
       } },
@@ -198,7 +200,12 @@ function modulePanel() {
       return tab ? { ...tab, documentId: 'doc-' + tab.id } : null;
     },
     readDocumentId: async tabId => 'doc-' + tabId,
-    sendMessage(message) { sent.push(message); return send(message); },
+    sendMessage(message) {
+      if (message.type === 'RESERVE_INLINE_TRANSLATION_CONTROL') return { ok: true, order: { epoch: 'fixture', sequence: 1 } };
+      const { order, ...request } = message;
+      sent.push(request);
+      return send(request);
+    },
     render(display) { displayed = display; renders += 1; },
   });
   const receive = controller.receive;

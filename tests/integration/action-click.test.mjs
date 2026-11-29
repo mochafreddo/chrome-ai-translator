@@ -26,7 +26,7 @@
 
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import {
+import { createBrowserSessionId,
   closeSessionBrowser,
   createChecks,
   launchExtensionBrowser,
@@ -35,7 +35,7 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EXTENSION_DIR = join(HERE, '..', '..', 'extension');
-const SESSION = 'chrome-ai-translator-integration';
+const SESSION = createBrowserSessionId('integration');
 const PAGE_URL = 'https://example.com/';
 
 const { check, failures, finish } = createChecks('action click');

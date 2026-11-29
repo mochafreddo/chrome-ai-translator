@@ -14,7 +14,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
+import { createBrowserSessionId,
   closeSessionBrowser,
   createChecks,
   launchExtensionBrowser,
@@ -25,7 +25,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
 const EXTENSION_DIR = join(ROOT, 'extension');
 const FIXTURE = join(HERE, 'fixtures', 'disclosure-summary.html');
-const SESSION = 'chrome-ai-translator-disclosure-summary';
+const SESSION = createBrowserSessionId('disclosure-summary');
 
 const { check, failures, finish } = createChecks('disclosure summary');
 

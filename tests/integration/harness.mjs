@@ -39,9 +39,12 @@
 // reshaping another's.
 
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { promisify } from 'node:util';
+
+export const createBrowserSessionId = prefix => `${prefix}-${randomUUID().slice(0, 12)}`;
 
 export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

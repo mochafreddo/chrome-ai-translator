@@ -478,18 +478,24 @@ function createBackgroundWorker(platform = {}) {
       set: (tabId, error) => setTabState(tabId, { inlineTranslationError: error }),
     },
     describeFailure: describeInlineTranslationControlFailure,
+    classifyInjectionFailure: classifyContentScriptFailure,
     captureDocument: inlineDocuments.captureDocument,
   };
   const invocation = workerInvocation.createWorkerInvocation(invocationOptions);
   async function invokeForTab(trigger, tabId) {
-    const invocationWork = inlineDocuments.beginInvocation(tabId);
+    const control = trigger === 'command' ? inlineDocuments.beginControl(tabId) : null;
+    const invocationWork = control ? null : inlineDocuments.beginInvocation(tabId);
+    const invocationCurrent = () => invocationWork?.isCurrent() ?? true;
+    const isCurrent = documentId => invocationCurrent() &&
+      (!control || control.isCurrent(documentId));
     const currentInvocation = workerInvocation.createWorkerInvocation({
       ...invocationOptions,
-      isCurrent: invocationWork.isCurrent,
+      isCurrent,
+      controlOrder: control && { epoch: workerEpoch, sequence: control.sequence },
       async documentUnavailable() {
         let tab;
         try { tab = await getChrome().tabs.get(tabId); } catch { return; }
-        if (!invocationWork.isCurrent()) return;
+        if (!isCurrent()) return;
         const url = String(tab?.url || '');
         const restricted = url && (!ORDINARY_WEB_PAGE_URL_PATTERN.test(url) || WEB_STORE_URL_PATTERN.test(url));
         const message = restricted
@@ -502,7 +508,7 @@ function createBackgroundWorker(platform = {}) {
       inlineErrors: {
         get: invocationOptions.inlineErrors.get,
         set: (id, error) => {
-          if (invocationWork.isCurrent()) {
+          if (isCurrent()) {
             setTabState(id, { inlineTranslationError: error });
           }
         },
@@ -511,7 +517,7 @@ function createBackgroundWorker(platform = {}) {
     try {
       await currentInvocation.invoke(trigger, tabId);
     } finally {
-      invocationWork.release();
+      invocationWork?.release();
     }
   }
   const sendInlineInstruction = invocation.sendInstruction;
@@ -524,27 +530,24 @@ function createBackgroundWorker(platform = {}) {
     tabId,
     control,
     send = sendInlineInstruction,
-    expectedDocumentId = null
+    expectedDocumentId = null,
+    reservedOrder = null
   ) {
     const { steps } = planInlineTranslationControl(control);
     if (!steps.length) {
       throw new Error(`Unknown inline translation control: ${control}`);
     }
-    const controlWork = inlineDocuments.beginControl(tabId);
-    try {
-      const documentId = await inlineDocuments.captureDocument(tabId, expectedDocumentId);
-      for (const step of steps) {
-        if (!controlWork.isCurrent()) return;
-        await send(tabId, step, documentId);
-      }
-      if (!controlWork.isCurrent()) return;
-      // A control the tab has just carried out disproves a recorded failure to reach it, and
-      // the Inline Translation Shortcut is only one of three ways into this feature. The
-      // panel reports the control's own outcome itself, from the click it is still holding.
-      clearInlineTranslationError(tabId);
-    } finally {
-      controlWork.release();
+    const order = reservedOrder || {
+      epoch: workerEpoch, sequence: inlineDocuments.beginControl(tabId, expectedDocumentId).sequence,
+    };
+    if (order.epoch !== workerEpoch) throw new Error('The extension restarted. Try the translation control again.');
+    const documentId = await inlineDocuments.captureDocument(tabId, expectedDocumentId);
+    const current = () => inlineDocuments.isCurrentControl(tabId, documentId, order.sequence);
+    for (const step of steps) {
+      if (!current()) return;
+      await send(tabId, step, documentId, step === steps.at(-1) ? order : undefined);
     }
+    if (current()) clearInlineTranslationError(tabId);
   }
 
   async function requestTranslation({
@@ -788,10 +791,17 @@ function createBackgroundWorker(platform = {}) {
           });
           return;
         }
+        if (msg?.type === 'RESERVE_INLINE_TRANSLATION_CONTROL') {
+          if (sender?.tab || !Number.isInteger(msg.tabId) || typeof msg.documentId !== 'string' ||
+              !msg.documentId) throw documentEnded();
+          const { sequence } = inlineDocuments.beginControl(msg.tabId, msg.documentId);
+          sendResponse({ ok: true, order: { epoch: workerEpoch, sequence } });
+          return;
+        }
         if (msg?.type === 'RUN_INLINE_TRANSLATION_CONTROL') {
           try {
             if (sender?.tab || typeof msg.documentId !== 'string' || !msg.documentId) throw documentEnded();
-            await runInlineTranslationControl(msg.tabId, msg.control, sendInlineInstruction, msg.documentId);
+            await runInlineTranslationControl(msg.tabId, msg.control, sendInlineInstruction, msg.documentId, msg.order);
             sendResponse({ ok: true });
           } catch (e) {
             sendResponse({
@@ -818,9 +828,18 @@ function createBackgroundWorker(platform = {}) {
           }
           return;
         }
+        if (msg?.type === 'CONFIRM_INLINE_TRANSLATION_CONTROL') {
+          if (!Number.isInteger(sender?.tab?.id) || sender.frameId !== 0 || !sender.documentId) throw documentEnded();
+          sendResponse({ ok: true, current: msg.order?.epoch === workerEpoch &&
+            Number.isSafeInteger(msg.order.sequence) &&
+            inlineDocuments.isCurrentControl(sender.tab.id, sender.documentId, msg.order.sequence) });
+          return;
+        }
         if (msg?.type === 'END_INLINE_TRANSLATION_OPERATION') {
           if (!Number.isInteger(sender?.tab?.id) || sender.frameId !== 0 || !sender.documentId ||
-              !Number.isSafeInteger(msg.operationId) || msg.operationId <= 0) throw documentEnded();
+              (msg.operationId !== null &&
+                (!Number.isSafeInteger(msg.operationId) || msg.operationId <= 0))) throw documentEnded();
+          if (msg.readerGesture === true) inlineDocuments.beginControl(sender.tab.id, sender.documentId);
           await inlineDocuments.endOperation(sender.tab.id, sender.documentId, msg.operationId);
           sendResponse({ ok: true });
           return;
@@ -889,8 +908,8 @@ function createBackgroundWorker(platform = {}) {
           return;
         }
         if (msg?.type === 'SAVE_SETTINGS') {
-          await settingsLifecycle.save(msg.settings || {});
-          sendResponse({ ok: true });
+          const buttonVisibility = await settingsLifecycle.save(msg.settings || {});
+          sendResponse({ ok: true, ...(buttonVisibility && { buttonVisibility }) });
           return;
         }
         if (msg?.type === 'CLEAR_API_KEY') {
