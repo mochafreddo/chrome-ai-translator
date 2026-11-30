@@ -7,7 +7,7 @@ import domTree from '../dom-tree.js';
 import background from '../../extension/background.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
+import { createBrowserSessionId,
   browser,
   createChecks,
   launchExtensionBrowser,
@@ -18,7 +18,7 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
 const EXTENSION_DIR = join(ROOT, 'extension');
-const SESSION = 'chrome-ai-translator-ai-hero-responsive-labels';
+const SESSION = createBrowserSessionId('ai-hero-responsive-labels');
 const PAGE_URL = 'https://www.aihero.dev/skills-to-tickets';
 const { check, failures, finish } = createChecks('ai hero responsive labels');
 

@@ -249,7 +249,8 @@ exports.tests = [
         runtime: {
           onMessage: { addListener() {} },
           openOptionsPage() {},
-          async sendMessage(message) {
+          async sendMessage({ order, ...message }) {
+            if (message.type === 'RESERVE_INLINE_TRANSLATION_CONTROL') return { ok: true, order: { epoch: 'fixture', sequence: 1 } };
             if (message.type === 'GET_SETTINGS') {
               return { ok: true, settings: { targetLanguage: 'Korean' } };
             }

@@ -7,11 +7,11 @@ import { fileURLToPath } from 'node:url';
 import viewportHarness from '../viewport-harness.js';
 import domTree from '../dom-tree.js';
 import background from '../../extension/background.js';
-import { browser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
+import { createBrowserSessionId, browser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EXTENSION_DIR = join(HERE, '..', '..', 'extension');
-const SESSION = 'chrome-ai-translator-github-skill-page';
+const SESSION = createBrowserSessionId('github-skill-page');
 const ORIGINAL_PAGE_URL = 'https://github.com/mattpocock/skills/blob/main/skills/engineering/ask-matt/SKILL.md';
 const REPORTED_PAGE_URL = 'https://github.com/garrytan/gstack/blob/main/test-audit/SKILL.md';
 const { check, failures, finish } = createChecks('github skill page');

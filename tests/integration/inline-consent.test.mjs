@@ -85,7 +85,7 @@ async function main() {
   assert.ok(await until(() => ctx.page.evaluate("Boolean(document.getElementById('chrome-ai-translator-inline'))"), 5000, 100));
   const panelTarget = await ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
   assert.ok(panelTarget, 'Extension-owned panel is available');
-  const initial = await ctx.page.evaluate('document.querySelector("main").textContent');
+  let initial = await ctx.page.evaluate('document.querySelector("main").textContent');
   assert.equal(typeof initial, 'string', 'Fixture exposes its main article text');
 
   for (const variant of ['host', 'ancestor']) {
@@ -109,6 +109,22 @@ async function main() {
     assert.ok(await until(() => ctx.page.evaluate("Boolean(document.getElementById('chrome-ai-translator-inline'))"), 5000, 100));
   }
   const before = requests.length;
+  await ctx.page.evaluate(`(() => {
+    const article = document.querySelector("main");
+    for (const [text, clip] of [
+      ['A plain control paragraph remains visible.', 'none'],
+      ['A partly clipped control paragraph remains visible.', 'inset(0 5% 0 0)'],
+      ['A fully clipped paragraph must remain private.', 'inset(50%)'],
+    ]) {
+      const section = document.createElement('section');
+      section.style.clipPath = clip;
+      const p = document.createElement('p');
+      p.textContent = text;
+      section.append(p);
+      article.prepend(section);
+    }
+  })()`);
+  initial = await ctx.page.evaluate('document.querySelector("main").textContent');
   const currentPanel = await ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
   const panel = await ctx.attach(currentPanel.id);
   assert.ok(await until(() => panel.evaluate("!document.getElementById('btnInlineTranslate').disabled"), 10000, 100),
@@ -117,6 +133,11 @@ async function main() {
   assert.ok(await until(() => requests.length > before, 10000, 100), 'Panel button starts a model request');
   assert.ok(await until(() => ctx.page.evaluate('/[가-힣]/.test(document.querySelector("main").textContent)'), 10000, 100),
     'Legitimate panel start applies mock translation');
+  const submitted = requests.slice(before).flatMap(body => JSON.parse(body.input).records.map(record => record.template));
+  assert.ok(submitted.some(text => text.includes('A plain control paragraph')), 'Plain visibility control was submitted');
+  assert.ok(submitted.some(text => text.includes('A partly clipped control paragraph')), 'Visible clipped control was submitted');
+  assert.ok(!submitted.some(text => text.includes('A fully clipped paragraph')), 'Fully clipped prose was not submitted');
+  console.log('PASS inline consent - fully clipped prose stays out of requests');
   await worker.evaluate(`(() => {
     globalThis.endedOperations = [];
     chrome.runtime.onMessage.addListener(message => {

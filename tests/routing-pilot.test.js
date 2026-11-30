@@ -217,3 +217,79 @@ exports.tests.push({
     assert.ok(reported.groups[0].totalCost > 0);
   },
 });
+
+exports.tests.push({
+  name: 'both routing CLIs fail a completed but ineligible comparison and retain evidence',
+  fn() {
+    const { spawnSync } = require('node:child_process');
+    const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
+    const { tmpdir } = require('node:os');
+    const { join } = require('node:path');
+    const adapter = `
+      import { MODEL, routeRequest } from './routing-pilot.mjs';
+      import { PRICE_CAP } from './routing-budget.mjs';
+      import { getResponseMetadata } from './model-request-evidence.mjs';
+
+      export function createBrowserAdapter({ transport }) {
+        const requests = new Map();
+        let callbacks;
+        const send = async ({ body }) => ({
+          status: 200, text: async () => JSON.stringify({
+            status: 'completed', model: body.model, usage: { cost: 0.0001,
+              output_tokens_details: { reasoning_tokens: 0 } },
+          }),
+        });
+        return {
+          live: transport.live,
+          withTransport: execute => execute(send),
+          async prepare(value) { callbacks = value; },
+          async execute(entry, record) {
+            const template = entry.policy === 'throughput' ? 'Different input' : 'Original input';
+            const body = routeRequest({ model: MODEL, reasoning: { effort: 'none' }, store: false,
+              provider: { require_parameters: true, data_collection: 'deny', zdr: true, max_price: PRICE_CAP },
+              input: JSON.stringify({ records: [{ id: 'block', template, atoms: [], repair: null }] }),
+              instructions: 'Translate to Korean.', max_output_tokens: 4096 }, entry.policy);
+            await callbacks.request({ body, networkId: entry.id,
+              fulfill: async ({ text, status }) => {
+                requests.set(entry.id, { valid: true });
+                if (!transport.live) await callbacks.accountResponse(getResponseMetadata(JSON.parse(text), entry.id, status));
+              },
+              fail() { throw new Error('Synthetic routing adapter unexpectedly failed'); },
+            });
+            Object.assign(record, { success: true, elapsedMs: 1,
+              outcomes: { translated: 1, partial: 0, pending: 0, changed: 0, failed: 0 } });
+            return { source: template, translated: '번역', complete: true };
+          },
+          async settle() {},
+          evidence: () => ({ requestIds: new Set(requests.keys()), responses: requests, reasoningTokens: [] }),
+          async close() {},
+        };
+      }
+    `;
+    const preload = `
+      import { registerHooks } from 'node:module';
+      globalThis.fetch = async () => ({ ok: true, json: async () => ({ data: { endpoints: [{ context_length: 1048576 }] } }) });
+      registerHooks({ load(url, context, nextLoad) {
+        return url.endsWith('/routing-pilot-browser.mjs')
+          ? { format: 'module', shortCircuit: true, source: ADAPTER_SOURCE } : nextLoad(url, context);
+      } });
+    `.replace('ADAPTER_SOURCE', JSON.stringify(adapter));
+    const root = mkdtempSync(join(tmpdir(), 'routing-cli-ineligible-'));
+    try {
+      for (const mode of ['mock', 'live']) {
+        const output = join(root, mode);
+        const cli = join(__dirname, 'integration', 'routing-pilot.' + mode + '.mjs');
+        const result = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload),
+          cli, '--output', output, ...(mode === 'live' ? ['--budget-usd', '2'] : [])],
+        { encoding: 'utf8', timeout: 10000 });
+        assert.ifError(result.error);
+        const summary = JSON.parse(readFileSync(join(output, 'summary.json')));
+        const completion = JSON.parse(readFileSync(join(output, 'completion.json')));
+        assert.equal(summary.completePlan, true, result.stderr);
+        assert.equal(summary.comparisonEligible, false);
+        assert.equal(completion.budget.reservedUsd, 0);
+        assert.equal(result.status, 1, mode + ' CLI accepted an ineligible comparison');
+      }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  },
+});

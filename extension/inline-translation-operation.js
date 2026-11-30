@@ -39,6 +39,8 @@
     let endUnconfirmed = false;
     let progress = '';
     let error = '';
+    let blockFeedback = '';
+    const unconfirmed = 'The worker could not confirm that translation stopped.';
 
     function isCurrent(store) {
       return current === store && session.isCurrent(store.id);
@@ -47,9 +49,7 @@
     function update() {
       const { counts, reason } = session.progress();
       progress = formatProgress(counts, session.status);
-      const feedback = [reason, current?.serviceError, current?.diagnosticsUnavailable ? 'Diagnostics could not be saved.' : '']
-        .filter(Boolean).join('\n');
-      if (feedback) error = feedback;
+      blockFeedback = reason;
       onChange();
     }
 
@@ -123,6 +123,7 @@
       workerOperationId = store.id;
       endUnconfirmed = false;
       error = '';
+      blockFeedback = '';
       store.transport = transport.createInlineLocalDiagnosticTransport({
         outbox: session.outbox,
         operationId: store.id,
@@ -143,8 +144,10 @@
       return store;
     }
 
-    async function prepare(requested) {
+    async function prepare(requested, confirmStart) {
       const response = await sendMessage({ type: 'GET_SETTINGS' });
+      if (preparation !== requested) return;
+      if (confirmStart && !(await confirmStart())) return;
       if (preparation !== requested) return;
       if (!response?.ok) throw new Error(response?.error?.message || 'Unable to load extension settings.');
       const settings = sessions.createSettingsSnapshot(response.settings);
@@ -163,7 +166,7 @@
       store.scanner.start(root);
     }
 
-    function start() {
+    function start(confirmStart) {
       const requested = preparation = {};
       error = '';
       onChange();
@@ -185,24 +188,23 @@
         onChange();
         return;
       }
-      prepare(requested).catch(failure => {
+      prepare(requested, confirmStart).catch(failure => {
         if (preparation !== requested) return;
         error = failure?.message || String(failure);
         onChange();
       });
     }
 
-    async function endWorkerOperation() {
+    async function endWorkerOperation(readerGesture) {
       const operationId = workerOperationId;
-      if (operationId === null) return;
-      const unconfirmed = 'The worker could not confirm that translation stopped.';
+      if (operationId === null && !readerGesture && !endUnconfirmed) return;
       try {
-        const response = await sendMessage({ type: 'END_INLINE_TRANSLATION_OPERATION', operationId });
+        const response = await sendMessage({ type: 'END_INLINE_TRANSLATION_OPERATION', operationId,
+          ...(readerGesture && { readerGesture }) });
         if (!response?.ok) throw new Error(unconfirmed);
       } catch (failure) {
         if (workerOperationId === operationId) {
           endUnconfirmed = true;
-          error = unconfirmed;
           onChange();
         }
         throw failure;
@@ -211,25 +213,24 @@
         workerOperationId = null;
         if (endUnconfirmed) {
           endUnconfirmed = false;
-          if (error === unconfirmed) error = '';
           onChange();
         }
       }
     }
 
-    function stop() {
+    function stop(readerGesture = false) {
       preparation = null;
       session.stop();
       current?.scanner.stop();
       current?.transport.stop();
       update();
-      return endWorkerOperation();
+      return endWorkerOperation(readerGesture);
     }
 
     return Object.freeze({
       authorize() { authorizedUntil = now() + AUTH_MS; },
       start, stop,
-      restore() {
+      restore(readerGesture = false) {
         preparation = null;
         current?.scanner.stop();
         session.restore();
@@ -238,10 +239,16 @@
         current = null;
         progress = '';
         error = '';
+        blockFeedback = '';
         onChange();
-        return endWorkerOperation();
+        return endWorkerOperation(readerGesture);
       },
-      getStatus: () => ({ status: session.status, progress, error, ...(endUnconfirmed && { endUnconfirmed }) }),
+      getStatus: () => ({
+        status: session.status, progress,
+        error: [endUnconfirmed && unconfirmed, error, blockFeedback, current?.serviceError,
+          current?.diagnosticsUnavailable && 'Diagnostics could not be saved.'].filter(Boolean).join('\n'),
+        ...(endUnconfirmed && { endUnconfirmed }),
+      }),
     });
   }
 

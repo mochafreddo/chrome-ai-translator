@@ -6,6 +6,7 @@ import { inlineQualityCompleted, summarizeQuality } from './model-quality-observ
 const require = createRequire(import.meta.url);
 const inlineTemplate = require('../../extension/inline-template.js');
 const { parseCompletedResponse } = require('../../extension/openai-response.js');
+const PRESERVED_EXPRESSION_FIELDS = ['source', 'meaning', 'sourceStart', 'sourceEnd', 'outputStart', 'outputEnd', 'meaningStart', 'meaningEnd'];
 
 export function resolveQualityOutput(path) {
   const target = resolve(path);
@@ -212,7 +213,7 @@ function assertSchema(schema, count, boundsRequired) {
     fail('Inline translation schema fields are invalid.');
   }
   const expressions = item.properties.preservedExpressions;
-  const fields = ['source', 'meaning', 'sourceStart', 'sourceEnd', 'outputStart', 'outputEnd', 'meaningStart', 'meaningEnd'];
+  const fields = PRESERVED_EXPRESSION_FIELDS;
   if (!sameKeys(expressions, ['type', 'items']) || expressions.type !== 'array' ||
       !sameKeys(expressions.items, ['type', 'additionalProperties', 'properties', 'required']) ||
       expressions.items.type !== 'object' || expressions.items.additionalProperties !== false ||
@@ -434,6 +435,13 @@ export function validateQualityOutput(outputText, inputRecords, { structure = tr
     if (!sameKeys(item, ['id', 'template', 'preservedExpressions']) || !Array.isArray(item.preservedExpressions) || typeof item.id !== 'string' || !item.id ||
         typeof item.template !== 'string' || !expected.has(item.id) || returned.has(item.id)) {
       fail('Model output has an invalid translation item.');
+    }
+    for (const expression of item.preservedExpressions) {
+      if (!sameKeys(expression, PRESERVED_EXPRESSION_FIELDS) ||
+          PRESERVED_EXPRESSION_FIELDS.some((field, index) => index < 2
+            ? typeof expression[field] !== 'string' : !Number.isInteger(expression[field]))) {
+        fail('Model output has an invalid preserved expression.');
+      }
     }
     returned.set(item.id, item.template);
   }

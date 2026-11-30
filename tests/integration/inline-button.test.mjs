@@ -4,11 +4,11 @@ import { fileURLToPath } from 'node:url';
 import viewportHarness from '../viewport-harness.js';
 import domTree from '../dom-tree.js';
 import background from '../../extension/background.js';
-import { browser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
+import { createBrowserSessionId, browser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
 import { parseBrowserCheckMode } from './browser-check-mode.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SESSION = 'chrome-ai-translator-inline-button';
+const SESSION = createBrowserSessionId('inline-button');
 const PAGE_URL = 'https://aiforui.dev/';
 const mode = parseBrowserCheckMode(process.argv.slice(2));
 const { check, failures, finish } = createChecks('inline button');

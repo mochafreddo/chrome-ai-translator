@@ -50,7 +50,8 @@ function getInlineTranslationPanelViewModel({
   // is a separate axis, and holding it on one tab grants nothing on another. So the
   // section dims all three and asks for the one thing that does help, rather than taking a
   // click and reporting the failure afterwards.
-  if (invocationErrorCode === 'content_script_not_ready' || invocationErrorCode === 'document.unavailable') {
+  if (['content_script_not_ready', 'content_script_injection_failed', 'document.unavailable']
+    .includes(invocationErrorCode)) {
     return {
       startText,
       startDisabled: true,
@@ -230,14 +231,17 @@ function createTabStateController({ queryActiveTab, readDocumentId, sendMessage:
     const requestedControl = inlineControl = {};
     forgetControlError();
     paint();
-    let requestedSelection = selection;
+    const requestedSelection = selection;
     try {
+      const reservation = Promise.resolve(sendMessage({
+        type: 'RESERVE_INLINE_TRANSLATION_CONTROL', tabId,
+      })).catch(() => null);
       if (!(await resolveTab())) return;
-      if (inlineControl !== requestedControl) return;
-      const requestedTab = tabId;
-      requestedSelection = selection;
+      const reserved = await reservation;
+      if (selection !== requestedSelection || inlineControl !== requestedControl) return;
+      if (!reserved?.ok || !reserved.order) throw new Error('Inline translation did not answer on this tab.');
       const response = await sendMessage({
-        type: 'RUN_INLINE_TRANSLATION_CONTROL', tabId: requestedTab, control,
+        type: 'RUN_INLINE_TRANSLATION_CONTROL', tabId, control, order: reserved.order,
       });
       if (selection !== requestedSelection || inlineControl !== requestedControl) return;
       if (!response?.ok) {

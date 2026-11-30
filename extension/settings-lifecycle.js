@@ -65,7 +65,8 @@
     function change({ settings = {}, clearApiKey = false, service = 'openai' } = {}) {
       const keyService = getEffectiveModelSettings({ service }).service;
       const generation = ++settingsChangeGeneration;
-      if (readButtonVisibility(settings) === BUTTON_VISIBILITY.ALL_PAGES) {
+      const requestsAllPages = readButtonVisibility(settings) === BUTTON_VISIBILITY.ALL_PAGES;
+      if (requestsAllPages) {
         allPagesAccessGeneration = generation;
       }
       // Read inside the ordered mutation: queued saves and install normalization must see
@@ -73,10 +74,15 @@
       const nextMutation = settingsMutation.catch(() => {}).then(async () => {
         const current = await read();
         const next = mergeSettingsWithExisting(current, settings);
+        const visibilitySaved = !requestsAllPages || await hasAllSitesAccess().catch(() => false);
+        if (!visibilitySaved) next.buttonVisibility = current.buttonVisibility;
         if (clearApiKey) delete next[keyService === 'openrouter' ? 'openrouterApiKey' : 'apiKey'];
         await getChrome().storage.local.set({ settings: next });
         if (clearApiKey && keyService === 'openai') await getChrome().storage.local.remove('openai_api_key');
-        await syncButtonVisibilityRegistrationSafely(next, generation);
+        const applied = await syncButtonVisibilityRegistrationSafely(next, generation);
+        if (requestsAllPages) return {
+          value: next.buttonVisibility, saved: visibilitySaved, applied: visibilitySaved && applied,
+        };
       });
       settingsMutation = nextMutation;
       return nextMutation;
@@ -138,8 +144,7 @@
 
     async function syncButtonVisibilityRegistrationSafely(settings = null, generation = settingsChangeGeneration) {
       try {
-        await syncButtonVisibilityRegistration(settings, generation);
-        return true;
+        return await syncButtonVisibilityRegistration(settings, generation);
       } catch {
         return false;
       }
@@ -173,7 +178,7 @@
             await chrome.permissions.remove({ origins: ALL_SITES_ORIGINS });
           }
         } catch {}
-        return;
+        return true;
       }
 
       // Registering the content script across pages is what lets the button appear without the
@@ -181,34 +186,35 @@
       // own UI can revoke without the options page ever hearing about it.
       if (!(await hasAllSitesAccess())) {
         await unregisterAllPagesContentScript();
-        return;
+        return false;
       }
 
-      const allPagesContentScript = getAllPagesContentScript();
+      let access;
       try {
-        if (
-          chrome.scripting.updateContentScripts &&
-          (await getRegisteredAllPagesContentScript())
-        ) {
-          if (await updateAllPagesContentScript(allPagesContentScript)) return;
-        }
-      } catch {}
+        const script = getAllPagesContentScript();
+        let registered = false;
+        try {
+          if (chrome.scripting.updateContentScripts && await getRegisteredAllPagesContentScript()) {
+            registered = await updateAllPagesContentScript(script);
+          }
+        } catch {}
 
-      try {
-        await chrome.scripting.registerContentScripts([allPagesContentScript]);
-      } catch (error) {
-        if (isDuplicateInlineContentScriptError(error)) {
-          if (await updateAllPagesContentScript(allPagesContentScript)) return;
+        if (!registered) {
           try {
-            await chrome.scripting.unregisterContentScripts({
-              ids: [INLINE_CONTENT_SCRIPT_ID],
-            });
-            await chrome.scripting.registerContentScripts([allPagesContentScript]);
-          } catch {}
-          return;
+            await chrome.scripting.registerContentScripts([script]);
+          } catch (error) {
+            if (!isDuplicateInlineContentScriptError(error)) throw error;
+            if (!(await updateAllPagesContentScript(script))) {
+              await chrome.scripting.unregisterContentScripts({ ids: [INLINE_CONTENT_SCRIPT_ID] });
+              await chrome.scripting.registerContentScripts([script]);
+            }
+          }
         }
-        throw error;
+      } finally {
+        access = await hasAllSitesAccess();
+        if (!access) await unregisterAllPagesContentScript();
       }
+      return access;
     }
 
     return {

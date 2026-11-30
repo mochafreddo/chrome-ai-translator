@@ -79,7 +79,7 @@ The floating menu opens translation controls and offers Stop and Original text d
 
 Links, emphasis, and code retain their page-owned objects where the translation contract preserves them. Inline Translation can also translate prose around an explicit `type="button"` with simple text and formatting inside it. The button label, click behavior, focus and current page state are preserved, while the button can move with the translated word order. Submit/reset buttons and complex controls remain unsupported. Inline Translation skips unsupported or oversized blocks rather than translating fragments. An eligible missing emphasis pair may be omitted from a translated sentence; restoration keeps the original emphasis available.
 
-If the site replaces the article while keeping the same document open, automatic submission pauses. Choose **Scan visible text** to translate the current article with the same session budget.
+If the selected article root is detached while the same document stays open, automatic submission pauses. Choose **Scan visible text** to translate the current article with the same session budget.
 
 Stop and **Original text** keep the page visit's cache and Session Budget. Reloading or leaving the page clears them. The budget guards runaway work; it does not cap your spending across page visits. See [limits and accounting](docs/architecture.md#limits-and-accounting) for the implementation constraints.
 

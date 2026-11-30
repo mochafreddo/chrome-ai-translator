@@ -36,7 +36,8 @@ async function openPage({ previous, tabId = 90, documentId = 'test-document', be
         documentUrl: 'chrome-extension://test/text-translation.html' }] : [];
     } },
     webNavigation: { async getFrame() { return null; } },
-    storage: { local: { async get() { return { settings: stored }; } }, session: {
+    storage: { local: { async get() { return { settings: stored }; },
+      async set({ settings }) { Object.assign(stored, structuredClone(settings)); } }, session: {
       async get(key) { return { [key]: structuredClone(session[key]) }; },
       async set(value) {
         storage.writes.push(structuredClone(value));
@@ -1234,5 +1235,52 @@ exports.tests.push({
     assert.equal(restored.element('translatedText').lang, 'ko');
     assert.equal(restored.element('translatedText').value, '원문');
     assert.equal(restored.requests.length, 1);
+  },
+});
+
+exports.tests.push({
+  name: 'Text Translation preserves internal Unicode separators and rejects loss or substitution',
+  async fn() {
+    for (const translation of ['번역입니다.', '첫 줄\u2029둘째 줄\u2028셋째 줄', '첫 줄\u2028둘째 줄\u2029셋째 줄']) {
+      const page = await openPage();
+      page.source('  First line\u2028Second line\u2029Third line  ');
+      await page.start();
+      page.requests[0].respond(translation);
+      await page.flush();
+      const retained = translation.includes('\u2028둘째');
+      assert.equal(page.element('status').textContent, retained ? 'Translation complete.' : 'Translation failed.');
+      assert.equal(page.element('translatedText').value, retained ? '  ' + translation + '  ' : '');
+    }
+  },
+});
+
+exports.tests.push({
+  name: 'Options and Text Translation preserve each other’s independently edited defaults in both save orders',
+  async fn() {
+    const { withOptionsScreen } = require('./options-helpers.test');
+    for (const textFirst of [true, false]) {
+      const text = await openPage();
+      await withOptionsScreen(async ({ element, flush }) => {
+        assert.equal(element('model').value, 'test-model');
+        text.element('reasoningEffort').value = 'high';
+        text.event('reasoningEffort', 'change');
+        text.element('service').value = 'openrouter';
+        text.event('service', 'change');
+        element('model').value = 'options-edited-model';
+        element('model').listeners.input();
+        const saveText = async () => { text.event('btnSaveDefaults', 'click'); await text.flush(); };
+        const saveOptions = async () => { element('btnSave').listeners.click(); await flush(); };
+        for (const save of textFirst ? [saveText, saveOptions] : [saveOptions, saveText]) await save();
+        const { settings } = await text.send({ type: 'GET_SETTINGS' });
+        assert.equal(settings.model, 'options-edited-model');
+        assert.equal(settings.reasoningEffort, 'high');
+        const sent = text.messages.find(message => message.type === 'SAVE_SETTINGS' && message.settings.service === 'openrouter');
+        assert.equal(Object.hasOwn(sent.settings, 'model'), false);
+        assert.equal(sent.settings.reasoningEffort, 'high');
+        await text.send({ type: 'SAVE_SETTINGS', settings: { reasoningEffort: 'medium' } });
+        await saveText();
+        assert.equal((await text.send({ type: 'GET_SETTINGS' })).settings.reasoningEffort, 'medium');
+      }, { sendSettings: text.send });
+    }
   },
 });

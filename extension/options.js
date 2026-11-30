@@ -93,21 +93,9 @@ function checkChoice(inputs, value) {
   }
 }
 
-// Only the all-pages choice needs access to every site. Choosing either of the others gives
-// that access back, which is what unchecking the old checkbox did.
-//
-// The answer is whether the save may go ahead, which is not the same as whether the access
-// changed. A refused request stops it, because the choice cannot be honoured. A revocation
-// that reports otherwise does not: the worker unregisters the content script for both of
-// those choices regardless, so the button stays off the page either way.
 async function applyButtonVisibilityAccess(chromeApi, visibility) {
-  if (visibility === BUTTON_VISIBILITY.ALL_PAGES) {
-    return Boolean(
-      await chromeApi.permissions.request({ origins: ALL_SITES_ORIGINS })
-    );
-  }
-  await chromeApi.permissions.remove({ origins: ALL_SITES_ORIGINS });
-  return true;
+  return visibility !== BUTTON_VISIBILITY.ALL_PAGES ||
+    Boolean(await chromeApi.permissions.request({ origins: ALL_SITES_ORIGINS }));
 }
 
 function formatDiagnosticRun(run) {
@@ -165,11 +153,13 @@ async function save() {
     service: readCheckedChoice(elServices, 'openai'),
     targetLanguage: elTargetLanguage.value.trim() || 'Korean',
     tone: elTone.value,
-    model: elModel.value.trim() || DEFAULT_MODEL,
-    reasoningEffort: elReasoningEffort.value,
     buttonVisibility,
   };
 
+  const submittedOpenai = { ...openaiEdits };
+  if (submittedOpenai.model) next.model = elModel.value.trim() || DEFAULT_MODEL;
+  if (submittedOpenai.reasoningEffort) next.reasoningEffort = elReasoningEffort.value;
+  const submittedVisibility = visibilityEditRevision;
   const submittedRevision = keyEditRevision;
   const key = elApiKey.value.trim();
   if (key) next[next.service === 'openrouter' ? 'openrouterApiKey' : 'apiKey'] = key;
@@ -178,7 +168,7 @@ async function save() {
 
   if (!(await accessApplied)) {
     const prev = await getPublicSettings();
-    checkChoice(elButtonVisibility, readButtonVisibility(prev));
+    if (submittedVisibility === visibilityEditRevision) checkChoice(elButtonVisibility, readButtonVisibility(prev));
     setError(
       'Showing the floating translate button on every web page needs access to all sites. Nothing was saved.'
     );
@@ -194,6 +184,20 @@ async function save() {
     throw new Error('Failed to save settings');
   }
   if (key) clearSubmittedInput(next.service, submittedRevision);
+  for (const field of Object.keys(submittedOpenai)) {
+    if (openaiEdits[field] === submittedOpenai[field]) delete openaiEdits[field];
+  }
+  if (resp.buttonVisibility?.applied === false) {
+    const result = resp.buttonVisibility;
+    if (!result.saved && submittedVisibility === visibilityEditRevision) {
+      checkChoice(elButtonVisibility, result.value);
+    }
+    setStatus(result.saved ? 'Settings saved. Floating button not applied.' : 'Other settings saved.');
+    setError(result.saved
+      ? 'The floating translate button could not be enabled on every web page. Select Save to retry.'
+      : 'Access to all sites was lost. The previous floating button setting was kept. Select the all-sites option and save again.');
+    return;
+  }
   setStatus('Saved.');
   setTimeout(() => setStatus(''), 1200);
 }
@@ -237,19 +241,27 @@ function disableSettingsActions(disabled) {
 }
 
 let keyEditRevision = 0;
+let visibilityEditRevision = 0;
+const openaiEdits = {};
+const settingsInputs = [elApiKey, elTargetLanguage, elTone, elModel, elReasoningEffort,
+  ...elServices, ...elButtonVisibility];
 
 async function initializeSettings() {
   const retry = document.getElementById('btnRetrySettings');
-  retry.hidden = true;
+  retry.disabled = true;
   disableSettingsActions(true);
+  for (const input of settingsInputs) input.disabled = true;
   try {
     await load();
   } catch {
     retry.hidden = false;
+    retry.disabled = false;
     setError('Failed to load settings');
     return;
   }
   setError('');
+  retry.hidden = true;
+  for (const input of settingsInputs) input.disabled = false;
   disableSettingsActions(false);
   await loadInlineLogs();
 }
@@ -272,6 +284,9 @@ if (hasDocument) {
   // extension defaulted to yesterday is the same quiet lie as a stale fallback.
   elModel.placeholder = DEFAULT_MODEL;
   elApiKey.addEventListener('input', () => { keyEditRevision += 1; });
+  elModel.addEventListener('input', () => { openaiEdits.model = Symbol(); });
+  elReasoningEffort.addEventListener('change', () => { openaiEdits.reasoningEffort = Symbol(); });
+  for (const input of elButtonVisibility) input.addEventListener('change', () => { visibilityEditRevision += 1; });
   for (const input of elServices) input.addEventListener('change', updateService);
 
   btnSave.addEventListener('click', () => runSettingsAction(save, 'Failed to save settings'));

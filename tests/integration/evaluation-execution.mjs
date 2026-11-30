@@ -32,6 +32,7 @@ export async function runEvaluation({ output, experiment, adapter, budget }) {
       if (!record) { halted = true; return; }
       if (record.accounted || record.accounting) return;
       record.accounting = true;
+      if (live && metadata.responseId) record.responseId = metadata.responseId;
       try {
         let cost = metadata.cost;
         let generation = null;
@@ -161,7 +162,9 @@ export async function runEvaluation({ output, experiment, adapter, budget }) {
         requestedOutputTokenCaps: records.flatMap(run => run.requests).reduce((sum, record) => sum + record.maxOutputTokens, 0) });
       save('blinded-review.json', reviews.sort((a, b) => a.reviewId.localeCompare(b.reviewId)));
       save('review-mapping.json', mapping);
-      return { completePlan: completedPlan, ...(experiment.census ? { records, budget: budget.snapshot() } : {}) };
+      return { completePlan: completedPlan, ...(Object.hasOwn(summary, 'comparisonEligible') && {
+        comparisonEligible: summary.comparisonEligible,
+      }), ...(experiment.census ? { records, budget: budget.snapshot() } : {}) };
     } finally {
       const interrupted = halted;
       halted = true;

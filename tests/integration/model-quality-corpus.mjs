@@ -6,6 +6,15 @@ import { fileURLToPath } from 'node:url';
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
+const WMT_DOCUMENT_IDS = Object.freeze([
+  'en-ko_KR_#_news_#_en.ndtv.com.357237',
+  'en-ko_KR_#_news_#_guardian.229338',
+  'en-ko_KR_#_social_#_114151944720213193',
+  'en-ko_KR_#_social_#_114157282362077575',
+  'en-ko_KR_#_literary_#_rink_rats_chapter1',
+  'en-ko_KR_#_literary_#_rink_rats_chapter2',
+]);
+
 export function loadCompatibilityCorpus() {
   const file = join(FIXTURES, 'model-quality/compatibility.html');
   return { pages: [{ id: 'compatibility', file, sha256: hash(readFileSync(file)),
@@ -32,7 +41,9 @@ export function loadQualityCorpus(wmtManifestPath) {
   for (const page of application.fixtures) add(applicationDir, `application-${page.id}`, page.path, page.output.sha256, page.source.url);
   const wmtFile = realpathSync(wmtManifestPath);
   const wmt = JSON.parse(readFileSync(wmtFile));
-  if (wmt.source_sha256 !== '33b14dc670e28225ce742290718c513c1545c2c500d33667a4d01d776ca58dbc' || !Array.isArray(wmt.pages) || wmt.pages.length !== 6) {
+  if (wmt.source_sha256 !== '33b14dc670e28225ce742290718c513c1545c2c500d33667a4d01d776ca58dbc' ||
+      !Array.isArray(wmt.pages) || wmt.pages.length !== WMT_DOCUMENT_IDS.length ||
+      !WMT_DOCUMENT_IDS.every(id => wmt.pages.some(page => page?.doc_id === id))) {
     throw new Error('The confirmed six-document WMT snapshot is required.');
   }
   for (const page of wmt.pages) add(dirname(wmtFile), page.id, page.file, page.fixture_sha256, page.doc_id);

@@ -14,7 +14,7 @@ if (args.length === 1 && args[0] === '--plan') {
 } else if (args.length === 2 && args[0] === '--output') {
   const result = await runEvaluation({ output: resolve(args[1]), experiment: createRoutingExperiment(),
     adapter: createBrowserAdapter({ transport: createMockTransport() }), budget: createBudget({ inputTokenLimit: 1048576 }) });
-  if (!result.completePlan) process.exitCode = 1;
+  if (!result.completePlan || !result.comparisonEligible) process.exitCode = 1;
 } else {
   throw new Error('Use --plan or --output <new-private-directory>. This command supports intercepted mock responses only.');
 }

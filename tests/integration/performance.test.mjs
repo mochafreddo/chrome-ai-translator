@@ -17,9 +17,13 @@ let ctx;
 try {
   fixture = await serveFixture(join(HERE, 'fixtures', 'inline-translation.html'));
   ctx = await launchExtensionBrowser({ session, url: fixture.url, extensionDir });
-  await ctx.cdp.send('Emulation.setDeviceMetricsOverride', {
+  const metrics = await ctx.cdp.send('Emulation.setDeviceMetricsOverride', {
     width: 1280, height: 900, deviceScaleFactor: 1, mobile: false,
   }, ctx.page.sessionId);
+  assert.ok(metrics && !Object.hasOwn(metrics, '__error') && !metrics.__timeout,
+    'Chrome refused the performance viewport override');
+  const viewport = await ctx.page.evaluate('[innerWidth, innerHeight]');
+  assert.deepEqual(viewport, [1280, 900], 'Performance page has an unexpected CSS viewport');
   for (const name of ['default-model.js', 'placeholder-tokens.js', 'inline-template.js', 'inline-block.js', 'inline-request.js',
     'inline-diagnostics-protocol.js', 'inline-translation-session.js', 'inline-viewport.js']) {
     await ctx.page.evaluate(readFileSync(join(extensionDir, name), 'utf8'));
@@ -66,7 +70,7 @@ try {
       Range.prototype.getBoundingClientRect = rangeRect;
     }
   })()`);
-  console.log(JSON.stringify({ browser: ctx.browserVersion, viewport: [1280, 900],
+  console.log(JSON.stringify({ browser: ctx.browserVersion, viewport,
     fixture: '4800 overlapping visible paragraphs', ...result }));
   assert.equal(result?.uniqueBlocks, 4800);
   assert.equal(result.admissions, 4800);

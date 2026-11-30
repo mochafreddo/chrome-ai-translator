@@ -8,7 +8,7 @@ import viewportHarness from '../viewport-harness.js';
 import background from '../../extension/background.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
+import { createBrowserSessionId,
   browser,
   createChecks,
   launchExtensionBrowser,
@@ -18,7 +18,7 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
 const EXTENSION_DIR = join(ROOT, 'extension');
-const SESSION = 'chrome-ai-translator-ai-hero-grill-with-docs';
+const SESSION = createBrowserSessionId('ai-hero-grill-with-docs');
 const PAGE_URL = 'https://www.aihero.dev/skills-grill-with-docs';
 const { check, failures, finish } = createChecks('ai hero grill-with-docs');
 

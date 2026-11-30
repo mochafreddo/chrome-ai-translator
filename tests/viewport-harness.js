@@ -11,8 +11,9 @@ function createViewportProbe(session, platform = globalThis,
       get status() { return session.status; },
       isCurrent: session.isCurrent,
       resetQueue: session.resetQueue,
-      admit(block) {
-        const record = session.admit(block);
+      hasInitialRejections: session.hasInitialRejections,
+      admit(block, revisit) {
+        const record = session.admit(block, revisit);
         if (record) records.push(record);
         return record;
       },

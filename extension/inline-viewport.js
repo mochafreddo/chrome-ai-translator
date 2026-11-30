@@ -47,6 +47,11 @@
     let mutationSweep = false;
     let rescanAfterCurrentSweep = false;
     let orderAfterAttributeChange = false;
+    let orderNextSweep = false;
+    let revisitAll = false;
+    let revisitAfterSweep = false;
+    let revisitTargets = new Set();
+    let nextRevisitTargets = new Set();
     let timer = null;
     let observer = null;
     let scrollTargets = [];
@@ -147,6 +152,17 @@
       return false;
     }
 
+    function hasEmptyInsetClip(clipPath) {
+      const inset = /^inset\(([^()]*)\)(?: border-box)?$/.exec(clipPath)?.[1];
+      if (!inset) return false;
+      const sides = inset.split(' round ')[0].trim().split(/\s+/);
+      if (sides.length > 4 || !sides.every(side => /^(?:-?\d*\.?\d+%|0(?:px)?)$/.test(side))) {
+        return false;
+      }
+      const [top, right = top, bottom = top, left = right] = sides.map(Number.parseFloat);
+      return top + bottom >= 100 || left + right >= 100;
+    }
+
     function isElementHidden(el, candidate, reads) {
       if (!el || !(el instanceof platform.HTMLElement)) return false;
       const style = getInlineStyle(el, reads);
@@ -161,6 +177,7 @@
         style.display === 'none' ||
         style.visibility === 'hidden' ||
         style.opacity === '0' ||
+        (style.display !== 'contents' && hasEmptyInsetClip(style.clipPath)) ||
         (tinyClippedBox && !hasUnclippedPositionedDescendant(el, candidate, reads)) ||
         el.hidden ||
         el.getAttribute('aria-hidden') === 'true'
@@ -233,11 +250,7 @@
     }
 
     function isWithinRoot(node) {
-      if (!node?.isConnected) return false;
-      for (let current = node; current; current = current.parentNode) {
-        if (current === root) return true;
-      }
-      return false;
+      return Boolean(node?.isConnected) && isWithin(node, root);
     }
 
     function collectVisibleBlocks() {
@@ -312,12 +325,23 @@
       return targets;
     }
 
+    function isWithin(node, ancestor) {
+      for (let current = node; current; current = current.parentNode) {
+        if (current === ancestor) return true;
+      }
+      return false;
+    }
+
     function scan() {
       if (!root?.isConnected || !isCurrent()) return;
       const blocks = collectVisibleBlocks();
+      const targets = [...revisitTargets];
       for (const block of blocks) {
         if (!isCurrent()) break;
-        if (isWithinRoot(block)) session.admit(block);
+        if (!isWithinRoot(block)) continue;
+        const revisit = revisitAll || targets.some(target =>
+          isWithin(block, target) || isWithin(target, block));
+        session.admit(block, revisit);
       }
       if (!isCurrent()) return;
       if (blocks.size && orderAfterAttributeChange) session.orderPending?.();
@@ -326,13 +350,16 @@
       if (!isCurrent()) return;
       if (scanStack) rescan();
       else {
+        orderAfterAttributeChange = false;
+        revisitAll = revisitAfterSweep;
+        revisitAfterSweep = false;
+        revisitTargets = nextRevisitTargets;
+        nextRevisitTargets = new Set();
         mutationSweep = false;
-        if (rescanAfterCurrentSweep) {
+        if (rescanAfterCurrentSweep || revisitAll) {
           rescanAfterCurrentSweep = false;
           mutationSweep = true;
           rescan();
-        } else if (timer === null) {
-          orderAfterAttributeChange = false;
         }
       }
       onScan();
@@ -345,6 +372,10 @@
         if (timer !== scheduledTimer) return;
         timer = null;
         if (!isCurrent()) return;
+        if (!scanStack && orderNextSweep) {
+          orderAfterAttributeChange = true;
+          orderNextSweep = false;
+        }
         scan();
       }, 250);
       timer = scheduledTimer;
@@ -353,6 +384,7 @@
     function onViewportChange() {
       if (!isCurrent()) return;
       scanStack = null;
+      revisitAfterSweep = false;
       mutationSweep = true;
       rescanAfterCurrentSweep = false;
       rescan();
@@ -370,8 +402,15 @@
         timer = null;
         return;
       }
-      if (!records?.length || records.some(record => isWithinRoot(record.target))) {
-        if (records?.some(record => record.type === 'attributes' && isWithinRoot(record.target))) orderAfterAttributeChange = true;
+      const relevant = records?.filter(record => isWithinRoot(record.target)) || [];
+      if (!records?.length || relevant.length) {
+        for (const record of relevant) {
+          revisitTargets.add(record.target);
+          if (mutationSweep) nextRevisitTargets.add(record.target);
+          if (record.type !== 'attributes') continue;
+          orderAfterAttributeChange = true;
+          if (mutationSweep) orderNextSweep = true;
+        }
         if (!mutationSweep) {
           onViewportChange();
           return;
@@ -381,9 +420,10 @@
       }
     }
 
-    function start(articleRoot) {
+    function start(articleRoot, explicit = false) {
       if (root || !isCurrent()) return;
       root = articleRoot;
+      revisitAll = explicit;
       scrollTargets = getInlineViewportScrollTargets(root);
       for (const target of scrollTargets) {
         target.addEventListener('scroll', onViewportChange, { passive: true, capture: true });
@@ -401,6 +441,11 @@
 
     function stopWatching() {
       orderAfterAttributeChange = false;
+      orderNextSweep = false;
+      revisitAll = false;
+      revisitAfterSweep = false;
+      revisitTargets.clear();
+      nextRevisitTargets.clear();
       scanStack = null;
       mutationSweep = false;
       rescanAfterCurrentSweep = false;
@@ -423,7 +468,7 @@
       stopWatching();
       rootPaused = false;
       root = null;
-      start(articleRoot);
+      start(articleRoot, true);
     }
 
     function stop() {
@@ -447,7 +492,11 @@
       return false;
     }
 
-    return { start, selectRoot, rescan, stop, isEligibleElement: hasEligibleOwnProse,
+    return { start, selectRoot, rescan() {
+      revisitAll = true;
+      if (scanStack && session.hasInitialRejections()) revisitAfterSweep = true;
+      rescan();
+    }, stop, isEligibleElement: hasEligibleOwnProse,
       canDispatch: () => !orderAfterAttributeChange };
   }
 

@@ -88,7 +88,8 @@ function scannerFixture(root, session = createActiveInlineTranslationState().ses
       isCurrent: session.isCurrent,
       resetQueue() { resets += 1; session.resetQueue(); },
       orderPending: session.orderPending,
-      admit(block) { admissions.push(block); return session.admit(block); },
+      hasInitialRejections: session.hasInitialRejections,
+      admit(block, revisit) { admissions.push(block); return session.admit(block, revisit); },
     },
     platform,
     onScan() { scans += 1; onScan(); },
@@ -1154,3 +1155,30 @@ exports.tests = [
     },
   }
 ];
+
+exports.tests.push({
+  name: 'manual scans keep a long cursor moving while an earlier local rejection waits for reconsideration',
+  fn() {
+    const { document, element, text } = createTestDocument();
+    const custom = element('custom-layout', text('Unsupported local markup.'));
+    const earlier = element('p', text('An earlier paragraph. '), custom, text(' Its final sentence.'));
+    const fillers = Array.from({ length: 3 }, () => element('p', ...Array.from({ length: 1000 }, () => text('Hi '))));
+    const tail = element('p', text('A visible paragraph at the far end.'));
+    const root = element('article', earlier, ...fillers, tail);
+    document.body.appendChild(root);
+    const f = scannerFixture(root);
+    try {
+      f.viewport.start(root);
+      assert.equal(f.session.progress().counts.failed, 1);
+      for (let step = 0; step < 3; step++) {
+        f.viewport.rescan();
+        f.advance();
+      }
+      assert.equal(f.admissions.includes(tail), true, 'repeated Scan should still reach later prose');
+      earlier.removeChild(custom);
+      f.viewport.rescan();
+      for (let step = 0; f.timers.size && step < 6; step++) f.advance();
+      assert.equal(f.session.progress().counts.failed, 0, 'a follow-up sweep should reconsider the earlier rejection');
+    } finally { f.viewport.stop(); }
+  },
+});

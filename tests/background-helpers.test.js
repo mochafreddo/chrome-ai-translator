@@ -254,6 +254,14 @@ function createPageChrome({
   };
 }
 
+function instructionPayload({ order, ...message }) {
+  if (order) {
+    assert.match(order.epoch, /^[0-9a-f-]{36}$/);
+    assert.ok(Number.isSafeInteger(order.sequence) && order.sequence > 0);
+  }
+  return message;
+}
+
 function createInvocationWorker(settings = {}) {
   const calls = [];
   const broadcasts = [];
@@ -266,7 +274,7 @@ function createInvocationWorker(settings = {}) {
   chrome.tabs.query = async (options) => { calls.push(['query', options]); return [{ id: 4201 }]; };
   const answer = chrome.tabs.sendMessage;
   chrome.tabs.sendMessage = async (tabId, message) => {
-    calls.push(['message', tabId, message]);
+    calls.push(['message', tabId, instructionPayload(message)]);
     return answer(tabId, message);
   };
   const worker = helpers.createBackgroundWorker({ chrome, fetch: async () => {
@@ -832,7 +840,7 @@ exports.tests = [
       chrome.scripting.executeScript = async (options) => calls.push(['inject', options]);
       const answer = chrome.tabs.sendMessage;
       chrome.tabs.sendMessage = async (tabId, message) => {
-        calls.push(['message', tabId, message]);
+        calls.push(['message', tabId, instructionPayload(message)]);
         return answer(tabId, message);
       };
       const worker = helpers.createBackgroundWorker({ chrome, fetch: async () => {
@@ -883,7 +891,7 @@ exports.tests = [
         onStateMessage: (message) => broadcasts.push(message),
       });
       chrome.tabs.sendMessage = async (tabId, message) => {
-        pageMessages.push({ tabId, ...message });
+        pageMessages.push({ tabId, ...instructionPayload(message) });
         return undefined;
       };
       const worker = helpers.createBackgroundWorker({ chrome });
@@ -911,7 +919,7 @@ exports.tests = [
       chrome.tabs.query = async () => [{ id: 4201 }];
       let readiness;
       chrome.tabs.sendMessage = async (tabId, message) => {
-        pageMessages.push({ tabId, ...message });
+        pageMessages.push({ tabId, ...instructionPayload(message) });
         return message.type === 'GET_INLINE_TRANSLATION_STATE' ? readiness : { ok: true };
       };
       const worker = helpers.createBackgroundWorker({ chrome });
@@ -1135,6 +1143,22 @@ exports.tests = [
     },
   })),
   {
+    name: 'permission lost before save preserves visibility and still saves unrelated fields',
+    async fn() {
+      const { send } = createSettingsWorker({
+        settings: { buttonVisibility: 'onInvocation' },
+        chrome: { permissions: { contains: async () => false } },
+      });
+      const response = await send({ type: 'SAVE_SETTINGS', settings: { model: 'saved', buttonVisibility: 'allPages' } });
+      assert.deepEqual(response, { ok: true, buttonVisibility: {
+        value: 'onInvocation', saved: false, applied: false,
+      } });
+      const { settings } = await send({ type: 'GET_SETTINGS' });
+      assert.equal(settings.model, 'saved');
+      assert.equal(settings.buttonVisibility, 'onInvocation');
+    },
+  },
+  {
     name: 'registration failure leaves settings saved and public reads conceal storage errors',
     async fn() {
       let failRead = false;
@@ -1145,7 +1169,8 @@ exports.tests = [
           scripting: { registerContentScripts: async () => { throw new Error('registration failure'); } },
         },
       });
-      assert.deepEqual(await send({ type: 'SAVE_SETTINGS', settings: { model: 'saved', buttonVisibility: 'allPages' } }), { ok: true });
+      assert.deepEqual(await send({ type: 'SAVE_SETTINGS', settings: { model: 'saved', buttonVisibility: 'allPages' } }),
+        { ok: true, buttonVisibility: { value: 'allPages', saved: true, applied: false } });
       assert.equal((await send({ type: 'GET_SETTINGS' })).settings.model, 'saved');
       failRead = true;
       const response = await send({ type: 'GET_SETTINGS' });
@@ -2530,34 +2555,33 @@ exports.tests = [
       );
     },
   },
-  {
-    name: 'shortcut continues ordinary preparation failures and reports only its refused start',
+  ...[false, true].map(existing => ({
+    name: 'injection failure with an ' + (existing ? 'answering' : 'unreachable') + ' same-document script',
     async fn() {
-      const { worker, chrome, calls, broadcasts, invoke } = createInvocationWorker({ buttonVisibility: 'onInvocation' });
-      chrome.scripting.executeScript = async (options) => {
-        calls.push(['inject', options]);
-        throw new Error('Cannot access contents of the page');
+      const { chrome, calls, broadcasts, invoke } = createInvocationWorker({ buttonVisibility: 'onInvocation' });
+      chrome.scripting.executeScript = async () => {
+        throw new Error('Cannot access contents of the page at url "file:///fixture.html"');
       };
-      chrome.tabs.sendMessage = async (tabId, message) => {
+      const answer = chrome.tabs.sendMessage;
+      chrome.tabs.sendMessage = async (tabId, message, options) => {
+        assert.equal(options.documentId, 'document-4201');
+        if (existing || message.type !== 'GET_INLINE_TRANSLATION_STATE') return answer(tabId, message);
         calls.push(['message', tabId, message]);
-        throw new Error('Could not establish connection. Receiving end does not exist.');
+        throw new Error('Receiving end does not exist.');
       };
       await invoke('command');
-      assert.deepEqual(calls.filter(([kind]) => kind === 'message'), [
-        ['message', 4201, { type: 'RUN_INLINE_INSTRUCTION', instruction: 'grantInlineTranslationAuthorization' }],
-        ['message', 4201, { type: 'RUN_INLINE_INSTRUCTION', instruction: 'mountFloatingTranslateButton' }],
-        ['message', 4201, { type: 'RUN_INLINE_INSTRUCTION', instruction: 'startInlineTranslation' }],
-      ]);
-      assert.equal(broadcasts.length, 1);
-      assert.match(broadcasts[0].state.inlineTranslationError.message, /Click the extension icon on this tab/);
-      assert.equal(broadcasts[0].state.error, undefined);
-      assert.deepEqual((await collectWorkerResponses(worker, [{ type: 'GET_STATE', tabId: 4201 }]))[0].state,
-        broadcasts[0].state);
-      broadcasts.length = 0;
-      await invoke('action');
-      assert.deepEqual(broadcasts, []);
+      const messages = calls.filter(([kind]) => kind === 'message').map(([, , message]) => message);
+      assert.equal(messages[0].type, 'GET_INLINE_TRANSLATION_STATE');
+      if (existing) {
+        assert.equal(messages.at(-1).instruction, 'startInlineTranslation');
+        assert.deepEqual(broadcasts, []);
+      } else {
+        assert.equal(messages.length, 1);
+        assert.equal(broadcasts.at(-1).state.inlineTranslationError.code, 'content_script_injection_failed');
+        assert.match(broadcasts.at(-1).state.inlineTranslationError.message, /Allow access to file URLs/);
+      }
     },
-  },
+  })),
   ...['grantInlineTranslationAuthorization', 'mountFloatingTranslateButton'].map((refusedInstruction) => ({
     name: `shortcut still starts after the page refuses ${refusedInstruction}`,
     async fn() {
@@ -2586,11 +2610,6 @@ exports.tests = [
       };
       await invoke('command');
       assert.equal(broadcasts.length, 1);
-      const inject = chrome.scripting.executeScript;
-      chrome.scripting.executeScript = async () => { throw new Error('Cannot access contents of the page'); };
-      await invoke('action');
-      assert.equal(broadcasts.length, 1);
-      if (recovery !== 'start') chrome.scripting.executeScript = inject;
       refuseStart = false;
       if (recovery === 'control') {
         assert.deepEqual(await collectWorkerResponses(worker, [
@@ -2767,7 +2786,7 @@ exports.tests.push(...['stop', 'restore', 'start'].map((control) => ({
       return { documentId: `document-${tabId}` };
     } }, tabs: {
       sendMessage(tabId, message) {
-        sent.push({ tabId, ...message });
+        sent.push({ tabId, ...instructionPayload(message) });
         return sent.length === 1 ? waiting : Promise.resolve({ ok: true });
       },
     } } });
@@ -3271,3 +3290,160 @@ exports.tests.push(...['stop', 'restore'].map(control => ({
     assert.equal(calls, 1);
   },
 })));
+
+exports.tests.push(...['stop', 'restore'].map(control => ({
+  name: `a panel ${control} keeps an earlier delayed shortcut from submitting`,
+  async fn() {
+    const { createOperationFixture, flushMicrotasks } = require('./inline-translation-operation.test');
+    const page = createOperationFixture();
+    const chrome = createPageChrome({ settings: BLOCK_BATCH_SETTINGS });
+    chrome.tabs.sendMessage = (_tabId, message) => new Promise(resolve =>
+      contentHelpers.handleInlineContentMessage(message, resolve, page));
+    const worker = helpers.createBackgroundWorker({ chrome });
+    page.sendMessage = message => sendTextMessage(worker, message, { tab: { id: 4201 }, frameId: 0, documentId: 'document-4201' });
+    const panel = next => sendTextMessage(worker, {
+      type: 'RUN_INLINE_TRANSLATION_CONTROL', tabId: 4201, documentId: 'document-4201', control: next,
+    }, {});
+    const inject = chrome.scripting.executeScript;
+    let release;
+    let entered;
+    const injectionStarted = new Promise(resolve => { entered = resolve; });
+    chrome.scripting.executeScript = () => new Promise(resolve => { release = resolve; entered(); });
+    const shortcut = worker.handlers.onCommand('translate-inline', { id: 4201 });
+    await injectionStarted;
+    assert.deepEqual(await panel(control), { ok: true });
+    chrome.scripting.executeScript = inject;
+    release();
+    await shortcut;
+    await flushMicrotasks();
+    assert.equal(page.pending.length, 0, 'superseded shortcut submitted a request');
+    assert.deepEqual(await panel('start'), { ok: true });
+    await flushMicrotasks();
+    assert.equal(page.pending.length, 1);
+  },
+})));
+
+exports.tests.push(...['stop', 'restore'].map(control => ({
+  name: 'floating ' + control + ' invalidates a shortcut instruction already en route',
+  async fn() {
+    const { createOperationFixture, flushMicrotasks } = require('./inline-translation-operation.test');
+    const { createContentPage } = require('./content-harness');
+    const chrome = createPageChrome({ settings: BLOCK_BATCH_SETTINGS });
+    const worker = helpers.createBackgroundWorker({ chrome });
+    const f = createOperationFixture();
+    const sendMock = f.adapters.sendMessage;
+    const sender = { tab: { id: 4201 }, frameId: 0, documentId: 'document-4201' };
+    let ended;
+    const endedIds = [];
+    f.adapters.sendMessage = message => {
+      if (message.type === 'CONFIRM_INLINE_TRANSLATION_CONTROL') return sendTextMessage(worker, message, sender);
+      if (message.type === 'END_INLINE_TRANSLATION_OPERATION') {
+        endedIds.push(message.operationId);
+        return ended = sendTextMessage(worker, message, sender);
+      }
+      return sendMock(message);
+    };
+    const page = createContentPage(f);
+    page.inject();
+    const panel = next => sendTextMessage(worker, {
+      type: 'RUN_INLINE_TRANSLATION_CONTROL', tabId: 4201, documentId: sender.documentId, control: next,
+    }, {});
+    chrome.tabs.sendMessage = async (_tabId, message) => page.message(message);
+    assert.deepEqual(await panel('start'), { ok: true });
+    await page.instruct('mountFloatingTranslateButton');
+    await flushMicrotasks();
+    assert.equal(f.pending.length, 1);
+    if (control === 'restore') assert.deepEqual(await panel('stop'), { ok: true });
+    assert.equal(page.button(control).disabled, false);
+
+    let release;
+    let entered;
+    const held = new Promise(resolve => { release = resolve; });
+    const dispatched = new Promise(resolve => { entered = resolve; });
+    const send = chrome.tabs.sendMessage;
+    chrome.tabs.sendMessage = async (tabId, message) => {
+      if (message.instruction === 'startInlineTranslation') { entered(); await held; }
+      return send(tabId, message);
+    };
+    const shortcut = worker.handlers.onCommand('translate-inline', { id: 4201 });
+    await dispatched;
+    page.button(control).click();
+    assert.deepEqual(await ended, { ok: true });
+    assert.equal(endedIds.at(-1), control === 'restore' ? null : 1);
+    assert.equal(page.snapshot().status, control === 'restore' ? 'original' : 'stopped');
+    chrome.tabs.sendMessage = send;
+    release();
+    await shortcut;
+    await flushMicrotasks();
+    assert.equal(f.pending.length, 1, 'earlier shortcut caused a new submission');
+    assert.deepEqual(await panel('start'), { ok: true });
+    await flushMicrotasks();
+    assert.equal(f.pending.length, 2);
+  },
+})));
+
+exports.tests.push({
+  name: 'a panel Start reserves its document before a delayed query so Floating Stop still wins',
+  async fn() {
+    const { createTabStateController } = require('../extension/sidepanel');
+    const { createOperationFixture, flushMicrotasks } = require('./inline-translation-operation.test');
+    const { createContentPage } = require('./content-harness');
+    const f = createOperationFixture();
+    const chrome = createPageChrome({ settings: BLOCK_BATCH_SETTINGS });
+    const worker = helpers.createBackgroundWorker({ chrome });
+    const sender = { tab: { id: 4201 }, frameId: 0, documentId: 'document-4201' };
+    const sendMock = f.adapters.sendMessage;
+    let end;
+    f.adapters.sendMessage = message => {
+      if (message.type === 'CONFIRM_INLINE_TRANSLATION_CONTROL') return sendTextMessage(worker, message, sender);
+      if (message.type === 'END_INLINE_TRANSLATION_OPERATION') return end = sendTextMessage(worker, message, sender);
+      return sendMock(message);
+    };
+    const page = createContentPage(f);
+    page.inject();
+    chrome.tabs.sendMessage = async (_tabId, message) => page.message(message);
+    const tab = { id: 4201, documentId: sender.documentId };
+    let query = async () => tab;
+    const panel = createTabStateController({
+      queryActiveTab: () => query(),
+      sendMessage: message => sendTextMessage(worker, message, {}),
+      render() {},
+    });
+    await panel.start(10);
+    await panel.runInlineControl('start');
+    await page.instruct('mountFloatingTranslateButton');
+    await flushMicrotasks();
+    assert.equal(f.pending.length, 1);
+
+    let release;
+    query = () => new Promise(resolve => { release = resolve; });
+    const earlier = panel.runInlineControl('start');
+    page.button('stop').click();
+    assert.deepEqual(await end, { ok: true });
+    query = async () => tab;
+    release(tab);
+    await earlier;
+    await flushMicrotasks();
+    assert.equal(page.snapshot().status, 'stopped');
+    assert.equal(f.pending.length, 1);
+    await panel.runInlineControl('start');
+    await flushMicrotasks();
+    assert.equal(f.pending.length, 2);
+
+    await panel.runInlineControl('stop');
+    f.holdSettings();
+    await panel.runInlineControl('start');
+    const pendingLoad = f.settingsRequests[0];
+    assert.ok(pendingLoad);
+    query = () => new Promise(resolve => { release = resolve; });
+    const restoration = panel.runInlineControl('restore');
+    pendingLoad.resolve({ ok: true, settings: BLOCK_BATCH_SETTINGS });
+    await flushMicrotasks();
+    assert.equal(page.snapshot().status, 'stopped', 'a reserved restore must prevent Start from finishing');
+    assert.equal(f.pending.length, 2);
+    query = async () => tab;
+    release(tab);
+    await restoration;
+    assert.equal(page.snapshot().status, 'original');
+  },
+});

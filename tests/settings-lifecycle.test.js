@@ -802,3 +802,29 @@ exports.tests = [
     },
   })),
 ];
+
+exports.tests.push(...[false, true].map(rejects => ({
+  name: 'all-pages access loss clears registration whether its update ' + (rejects ? 'rejects' : 'succeeds'),
+  async fn() {
+    let granted = true;
+    let registered = { id: 'inline-translator-auto-show' };
+    const { lifecycle } = createLifecycle({ settings: { buttonVisibility: 'allPages' },
+      chrome: {
+        permissions: { contains: async () => granted },
+        scripting: {
+          async getRegisteredContentScripts() { return registered ? [registered] : []; },
+          async updateContentScripts() {
+            granted = false;
+            if (rejects) throw new Error('Access was revoked.');
+          },
+          async registerContentScripts() { throw new Error('Permission denied.'); },
+          async unregisterContentScripts() { registered = null; },
+        },
+      },
+    });
+    assert.deepEqual(await lifecycle.save({ buttonVisibility: 'allPages' }),
+      { value: 'allPages', saved: true, applied: false });
+    assert.equal(registered, null);
+    assert.equal((await lifecycle.read()).buttonVisibility, 'allPages');
+  },
+})));

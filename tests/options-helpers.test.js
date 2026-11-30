@@ -25,10 +25,11 @@ function createChoiceInputs(checkedValue = null) {
   return ['never', 'onInvocation', 'allPages'].map((value) => ({
     value,
     checked: value === checkedValue,
+    addEventListener() {},
   }));
 }
 
-async function withOptionsScreen(check, { granted = true, confirmed = true, readSettings, response = { ok: true } } = {}) {
+async function withOptionsScreen(check, { granted = true, confirmed = true, readSettings, sendSettings, response = { ok: true } } = {}) {
   const modulePath = require.resolve('../extension/options.js');
   const originalModule = require.cache[modulePath];
   const originals = { document: global.document, chrome: global.chrome, window: global.window,
@@ -61,6 +62,7 @@ async function withOptionsScreen(check, { granted = true, confirmed = true, read
     runtime: { async sendMessage(message) {
       messages.push(message);
       events.push(message.type);
+      if (sendSettings) return sendSettings(message);
       if (message.type === 'GET_SETTINGS' && readSettings) return readSettings();
       if (message.type === 'GET_SETTINGS') return { ok: true, settings: {
         apiKey: '***', openrouterApiKey: '***', model: 'current-model', reasoningEffort: 'low',
@@ -85,6 +87,7 @@ async function withOptionsScreen(check, { granted = true, confirmed = true, read
   }
 }
 
+exports.withOptionsScreen = withOptionsScreen;
 exports.name = 'options helpers';
 exports.tests = [
   {
@@ -94,6 +97,7 @@ exports.tests = [
       await withOptionsScreen(async ({ element, messages, events, flush }) => {
         assert.equal(element('btnSave').disabled, true);
         assert.equal(element('btnClear').disabled, true);
+        assert.equal(element('apiKey').disabled, true);
         element('btnSave').listeners.click();
         element('btnClear').listeners.click();
         await flush();
@@ -104,6 +108,7 @@ exports.tests = [
         assert.equal(element('targetLanguage').value, 'French');
         assert.equal(element('btnSave').disabled, false);
         assert.equal(element('btnClear').disabled, false);
+        assert.equal(element('apiKey').disabled, false);
       }, { readSettings: () => ++reads === 1 ? { ok: false } : { ok: true, settings: { targetLanguage: 'French' } } });
     },
   },
@@ -115,6 +120,8 @@ exports.tests = [
         assert.equal(element('reasoningEffort').value, 'low');
         element('model').value = 'custom-openai';
         element('reasoningEffort').value = 'high';
+        element('model').listeners.input?.();
+        element('reasoningEffort').listeners.change?.();
         element('apiKey').value = 'do-not-carry-between-services';
         helpers.checkChoice(services, 'openrouter');
         services[1].listeners.change();
@@ -350,7 +357,7 @@ exports.tests = [
         assert.deepEqual(messages, [
           { type: 'GET_SETTINGS' },
           { type: 'SAVE_SETTINGS', settings: {
-            service: 'openai', targetLanguage: 'Japanese', tone: 'formal', model: 'current-model', reasoningEffort: 'low',
+            service: 'openai', targetLanguage: 'Japanese', tone: 'formal',
             buttonVisibility: 'onInvocation',
           } },
         ]);
@@ -372,7 +379,7 @@ exports.tests = [
     },
   },
   {
-    name: 'gives access to all sites back for the other two choices',
+    name: 'leaves access reconciliation to the worker for the other two choices',
     async fn() {
       const fakeChrome = createPermissionsChrome();
 
@@ -382,10 +389,7 @@ exports.tests = [
           true
         );
       }
-      assert.deepEqual(fakeChrome.calls, [
-        ['remove', ALL_SITES],
-        ['remove', ALL_SITES],
-      ]);
+      assert.deepEqual(fakeChrome.calls, []);
     },
   },
   {
@@ -493,3 +497,18 @@ exports.tests = [
     },
   },
 ];
+
+exports.tests.push(...[true, false].map(saved => ({
+  name: 'Options reports the all-pages application outcome when visibility was ' + (saved ? 'saved' : 'kept'),
+  async fn() {
+    await withOptionsScreen(async ({ element, inputs, flush }) => {
+      helpers.checkChoice(inputs, 'allPages');
+      element('btnSave').listeners.click();
+      await flush();
+      assert.equal(inputs.find(input => input.checked).value, saved ? 'allPages' : 'onInvocation');
+      assert.equal(element('status').textContent, saved ? 'Settings saved. Floating button not applied.' : 'Other settings saved.');
+      assert.match(element('errorBox').textContent, saved ? /Save to retry/ : /previous floating button setting was kept/);
+      assert.equal(element('btnSave').disabled, false);
+    }, { response: { ok: true, buttonVisibility: { saved, value: saved ? 'allPages' : 'onInvocation', applied: false } } });
+  },
+})));

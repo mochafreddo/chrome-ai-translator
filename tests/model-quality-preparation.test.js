@@ -10,6 +10,14 @@ const { runEvaluation } = require('./integration/evaluation-execution.mjs');
 const { createQualityExperiment, resolveQualityOutput } = require('./integration/model-quality.mjs');
 const { createBudget } = require('./integration/routing-budget.mjs');
 
+const APPROVED_DOCUMENT_IDS = [
+  'en-ko_KR_#_news_#_en.ndtv.com.357237',
+  'en-ko_KR_#_news_#_guardian.229338',
+  'en-ko_KR_#_social_#_114151944720213193',
+  'en-ko_KR_#_social_#_114157282362077575',
+  'en-ko_KR_#_literary_#_rink_rats_chapter1',
+  'en-ko_KR_#_literary_#_rink_rats_chapter2',
+];
 const WMT_SOURCE_SHA256 = '33b14dc670e28225ce742290718c513c1545c2c500d33667a4d01d776ca58dbc';
 const hash = value => createHash('sha256').update(value).digest('hex');
 
@@ -26,7 +34,7 @@ function withTemporaryWmt(test) {
       id: `synthetic-${index}`,
       file: filename,
       fixture_sha256: hash(contents),
-      doc_id: `synthetic-doc-${index}`,
+      doc_id: APPROVED_DOCUMENT_IDS[index - 1],
       reference_file: `reference-must-not-be-read-${index}.txt`,
     });
   }
@@ -118,6 +126,17 @@ exports.tests = [{
       assert.equal(corpus.pages.some(page => 'reference_file' in page), false);
     });
     assert.equal(existsSync(temporaryRoot), false);
+  },
+}, {
+  name: 'rejects an unapproved or repeated WMT document ID even when HTML hashes match',
+  fn() {
+    withTemporaryWmt(({ manifestPath, manifest, pages }) => {
+      for (const docId of ['unapproved-document', pages[0].doc_id]) {
+        pages[1].doc_id = docId;
+        writeFileSync(manifestPath, JSON.stringify(manifest), { mode: 0o600 });
+        assert.throws(() => loadQualityCorpus(manifestPath), /confirmed six-document WMT snapshot/);
+      }
+    });
   },
 }, {
   name: 'rejects a changed frozen fixture hash',

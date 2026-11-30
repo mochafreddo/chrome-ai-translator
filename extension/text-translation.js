@@ -14,6 +14,8 @@
   let selectedService = 'openai';
   let revision = 0;
   let departed = false;
+  const openaiEdits = {};
+  let savingDefaults = false;
 
   async function retain(clear = false) {
     if (!ready || departed) return;
@@ -55,6 +57,7 @@
     get('sourceText').disabled = !ready || Boolean(active);
     get('btnTranslate').disabled = !ready || Boolean(active);
     get('btnStop').disabled = !active;
+    get('btnSaveDefaults').disabled = !ready || Boolean(active) || savingDefaults;
     get('btnClear').disabled = !ready;
     get('btnResume').disabled = !ready || Boolean(active) ||
       !job?.canResume(source, settings);
@@ -249,6 +252,12 @@
     displayService();
     retainInBackground();
   });
+  get('model').addEventListener('input', () => {
+    if (ready && selectedService === 'openai') openaiEdits.model = Symbol();
+  });
+  get('reasoningEffort').addEventListener('change', () => {
+    if (ready && selectedService === 'openai') openaiEdits.reasoningEffort = Symbol();
+  });
   get('sourceText').addEventListener('input', inputChanged);
   get('translationSettings').addEventListener('input', inputChanged);
   get('translationSettings').addEventListener('change', inputChanged);
@@ -278,18 +287,34 @@
     }
   });
   get('btnSaveDefaults').addEventListener('click', async () => {
-    if (!ready || active) return;
+    if (!ready || active || savingDefaults) return;
     get('errorBox').hidden = true;
+    savingDefaults = true;
+    get('btnSaveDefaults').disabled = true;
     try {
       const settings = readSettings();
       rememberOpenai();
-      const response = await chrome.runtime.sendMessage({ type: 'SAVE_SETTINGS', settings: {
-        service: settings.service, model: openaiModel, reasoningEffort: openaiReasoningEffort,
-        targetLanguage: settings.targetLanguage, tone: settings.tone,
-      } });
+      const submitted = { ...openaiEdits };
+      const next = { service: settings.service, targetLanguage: settings.targetLanguage, tone: settings.tone };
+      if (submitted.model) {
+        if (!openaiModel.trim() || openaiModel.length > contract.MAX_SETTING_LENGTH) {
+          throw new Error('Choose a valid OpenAI model.');
+        }
+        next.model = openaiModel.trim();
+      }
+      if (submitted.reasoningEffort) next.reasoningEffort = openaiReasoningEffort;
+      const response = await chrome.runtime.sendMessage({ type: 'SAVE_SETTINGS', settings: next });
       if (!response?.ok) throw new Error('Could not save defaults. Try again.');
-      get('status').textContent = 'Defaults saved.';
-    } catch (error) { showError(error); }
+      for (const field of Object.keys(submitted)) {
+        if (openaiEdits[field] === submitted[field]) delete openaiEdits[field];
+      }
+      if (!active) get('status').textContent = 'Defaults saved.';
+    } catch (error) {
+      showError(error);
+    } finally {
+      savingDefaults = false;
+      get('btnSaveDefaults').disabled = Boolean(active);
+    }
   });
   window.addEventListener('pagehide', () => {
     departed = true;

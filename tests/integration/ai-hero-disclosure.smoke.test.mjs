@@ -14,7 +14,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
+import { createBrowserSessionId,
   browser,
   createChecks,
   launchExtensionBrowser,
@@ -24,7 +24,7 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
 const EXTENSION_DIR = join(ROOT, 'extension');
-const SESSION = 'chrome-ai-translator-ai-hero-disclosure';
+const SESSION = createBrowserSessionId('ai-hero-disclosure');
 const PAGE_URL = 'https://www.aihero.dev/a-complete-guide-to-agents-md';
 
 const { check, failures, finish } = createChecks('ai hero disclosure');

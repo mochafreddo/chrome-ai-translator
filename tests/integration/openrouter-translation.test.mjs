@@ -78,8 +78,14 @@ async function main() {
       choice.checked = true;
       choice.dispatchEvent(new Event('change'));
       document.getElementById('apiKey').value = ${JSON.stringify(key)};
-      document.getElementById('model').value = 'custom-openai-browser';
-      document.getElementById('reasoningEffort').value = 'high';
+      if (choice.value === 'openai') {
+        const model = document.getElementById('model');
+        model.value = 'custom-openai-browser';
+        model.dispatchEvent(new Event('input'));
+        const effort = document.getElementById('reasoningEffort');
+        effort.value = 'high';
+        effort.dispatchEvent(new Event('change'));
+      }
       document.querySelector('input[name="buttonVisibility"][value="onInvocation"]').checked = true;
       document.getElementById('btnSave').click();
     })()`);
@@ -158,7 +164,15 @@ async function main() {
       globalThis.originalHtml = root.innerHTML;
       return root.textContent;
     })()`);
-    const click = id => panel.evaluate(`document.getElementById(${JSON.stringify(id)}).click()`);
+    async function click(id) {
+      const clicked = await until(() => panel.evaluate(`(() => {
+        const button = document.getElementById(${JSON.stringify(id)});
+        if (button.disabled) return false;
+        button.click();
+        return true;
+      })()`), 5000, 100);
+      if (!clicked) throw new Error(`The panel did not enable ${id}.`);
+    }
     const state = () => panel.evaluate(`({ status: document.getElementById('inlineStatus').textContent,
       error: document.getElementById('inlineError').hidden ? '' : document.getElementById('inlineError').textContent })`);
     const translated = () => page.evaluate("/[가-힣]/.test(document.querySelector('main').textContent)");
