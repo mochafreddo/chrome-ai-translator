@@ -51,6 +51,7 @@ These descriptive records retain their original paths so existing references con
 
 | Record | Baseline or context |
 | --- | --- |
+| [12월 1일 코드베이스 검토 후속 설계](design/codebase-review-remediation-2026-12-01.md) | `1a5aec5`의 발견 사항 13건에 대한 설계와 검증 범위 확정 |
 | [11월 29일 코드베이스 검토 후속 설계](design/codebase-review-remediation-2026-11-29.md) | `bb69028`의 발견 사항 18건에 대한 설계와 검증 범위 확정 |
 | [코드베이스 전체 검토 후속 설계](design/codebase-review-remediation-2026-11-27.md) | `0ff80c6`의 발견 사항 14건에 대한 설계와 검증 범위 확정 |
 | [Arena 호출 문구와 단계 참조 설계 인터뷰](design/arena-invocation-phrases-and-phase-references-2026-11-27.md) | Arena 문서의 Partial Translation 3건 재현, 호출 문구 원문·한국어 뜻 병기와 단계 참조 번역 설계 확정 |
