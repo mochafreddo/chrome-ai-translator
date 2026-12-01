@@ -639,7 +639,8 @@ exports.tests = [
       granted = true; // The later Options gesture grants access before sending its save.
       const second = lifecycle.save({ buttonVisibility: 'allPages' });
       release();
-      await Promise.all([first, second]);
+      const outcomes = await Promise.all([first, second]);
+      assert.deepEqual(outcomes[0], { value: 'never', saved: true, applied: false });
       assert.equal((await lifecycle.read()).buttonVisibility, 'allPages');
       assert.equal(granted, true);
       assert.equal(registered, true);

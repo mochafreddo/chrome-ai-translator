@@ -25,20 +25,6 @@
     'KBD',
     'SAMP',
   ]);
-  const INLINE_EXCLUDED_ROLES = new Set([
-    'navigation',
-    'banner',
-    'contentinfo',
-    'complementary',
-    'search',
-    'form',
-    'button',
-    'menu',
-    'menubar',
-    'tablist',
-    'toolbar',
-  ]);
-
   function createInlineViewport({ session, platform = globalThis, onScan = () => {} }) {
     const operationId = session.operationId;
     let root = null;
@@ -70,8 +56,7 @@
     function isInlineTranslationExcludedElement(el) {
       if (!el) return false;
       if (isInlineTranslationExcludedTag(el.tagName)) return true;
-      const role = String(el.getAttribute?.('role') || '').toLowerCase();
-      return INLINE_EXCLUDED_ROLES.has(role);
+      return inlineBlockCodec.hasExcludedRole(el);
     }
 
     function hasEditableAttribute(element) {
@@ -135,19 +120,13 @@
       return reads.rects.get(el);
     }
 
-    function hasUnclippedPositionedDescendant(el, candidate, reads) {
-      const stack = candidate ? [candidate] : getInlineChildNodes(el);
-      while (stack.length) {
-        const node = stack.pop();
-        if (!node || node === el || !(node instanceof platform.HTMLElement)) continue;
+    function escapesOverflowClip(el, candidate, reads) {
+      for (let node = candidate; node && node !== el; node = node.parentElement) {
         const position = getInlineStyle(node, reads).position;
-        if (position === 'fixed' || position === 'absolute') {
-          let container = node.offsetParent;
-          while (container && container !== el) container = container.parentElement;
-          if (!container) return true;
-        }
-        if (candidate) stack.push(node.parentElement);
-        else stack.push(...getInlineChildNodes(node));
+        if (position !== 'fixed' && position !== 'absolute') continue;
+        let container = node.offsetParent;
+        while (container && container !== el) container = container.parentElement;
+        if (!container) return true;
       }
       return false;
     }
@@ -178,7 +157,7 @@
         style.visibility === 'hidden' ||
         style.opacity === '0' ||
         (style.display !== 'contents' && hasEmptyInsetClip(style.clipPath)) ||
-        (tinyClippedBox && !hasUnclippedPositionedDescendant(el, candidate, reads)) ||
+        (tinyClippedBox && candidate && !escapesOverflowClip(el, candidate, reads)) ||
         el.hidden ||
         el.getAttribute('aria-hidden') === 'true'
       );
@@ -245,10 +224,6 @@
       return rect ? !isInlineRectInViewport(rect, viewport) : false;
     }
 
-    function getInlineChildNodes(node) {
-      return Array.from(node?.childNodes || []);
-    }
-
     function isWithinRoot(node) {
       return Boolean(node?.isConnected) && isWithin(node, root);
     }
@@ -257,36 +232,35 @@
       const limit = 1200;
       const viewport = getInlineViewportInfo();
       const reads = { styles: new Map(), rects: new Map() };
-      const queuedBlocks = new Set();
-      const stack = scanStack || [root];
+      const queuedBlocks = new Map();
+      const stack = scanStack || [{ children: [root], next: 0 }];
       let inspected = 0;
 
-      while (stack.length) {
-        const node = stack.pop();
+      while (stack.length && inspected < limit) {
+        const frame = stack.at(-1);
+        if (frame.next >= frame.children.length || (frame.parent && !isWithinRoot(frame.parent))) {
+          stack.pop();
+          continue;
+        }
+        const node = frame.children[frame.next++];
+        inspected += 1;
         if (!isWithinRoot(node)) continue;
         if (isInlineTextNode(node)) {
-          if (inspected >= limit) {
-            stack.push(node);
-            break;
-          }
-          inspected += 1;
           if (
             !shouldSkipInlineBlockCandidateTextNode(node, reads) &&
             isInlineTextNodeInViewport(node, viewport, reads)
           ) {
             const block = findInlineSemanticBlock(node, root);
             if (block && !queuedBlocks.has(block)) {
-              queuedBlocks.add(block);
+              queuedBlocks.set(block, node);
             }
           }
           continue;
         }
 
         if (shouldSkipInlineElementSubtree(node, viewport, reads)) continue;
-        const children = getInlineChildNodes(node);
-        for (let index = children.length - 1; index >= 0; index -= 1) {
-          stack.push(children[index]);
-        }
+        const children = node.childNodes;
+        if (children?.length) stack.push({ parent: node, children, next: 0 });
       }
 
       scanStack = stack.length ? stack : null;
@@ -336,12 +310,12 @@
       if (!root?.isConnected || !isCurrent()) return;
       const blocks = collectVisibleBlocks();
       const targets = [...revisitTargets];
-      for (const block of blocks) {
+      for (const [block, candidate] of blocks) {
         if (!isCurrent()) break;
         if (!isWithinRoot(block)) continue;
         const revisit = revisitAll || targets.some(target =>
           isWithin(block, target) || isWithin(target, block));
-        session.admit(block, revisit);
+        session.admit(block, revisit, candidate);
       }
       if (!isCurrent()) return;
       if (blocks.size && orderAfterAttributeChange) session.orderPending?.();
@@ -362,7 +336,7 @@
           rescan();
         }
       }
-      onScan();
+      onScan(timer !== null);
     }
 
     function rescan() {
@@ -477,16 +451,25 @@
       stopWatching();
     }
 
-    function hasEligibleOwnProse(block) {
+    function hasEligibleOwnProse(block, candidate) {
       const reads = { styles: new Map(), rects: new Map() };
-      const stack = getInlineChildNodes(block);
-      while (stack.length) {
-        const node = stack.pop();
+      if (candidate) return candidate.isConnected && findInlineSemanticBlock(candidate, root) === block &&
+        !shouldSkipInlineBlockCandidateTextNode(candidate, reads);
+      const stack = [{ children: block.childNodes, next: 0 }];
+      let inspected = 0;
+      while (stack.length && inspected < inlineBlockCodec.MAX_STRUCTURE_NODES) {
+        const frame = stack.at(-1);
+        if (frame.next >= frame.children.length) {
+          stack.pop();
+          continue;
+        }
+        const node = frame.children[frame.next++];
+        inspected += 1;
         if (isInlineTextNode(node)) {
           if (!shouldSkipInlineBlockCandidateTextNode(node, reads)) return true;
         } else if (!isInlineTranslationExcludedElement(node) && !inlineBlockCodec.isSemanticBlockElement(node) &&
           !inlineBlockCodec.isBlockChildContainerElement(node)) {
-          for (const child of node.childNodes || []) stack.push(child);
+          if (node.childNodes?.length) stack.push({ children: node.childNodes, next: 0 });
         }
       }
       return false;

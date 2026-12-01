@@ -31,13 +31,27 @@ try {
   const result = await ctx.page.evaluate(`(() => {
     document.body.innerHTML = '<main style="position:relative;width:1000px;height:600px"></main>';
     const root = document.querySelector('main');
-    for (let index = 0; index < 4800; index++) {
+    const paragraph = (parent, label, positioning) => {
       const p = document.createElement('p');
-      p.style.cssText = 'position:absolute;top:10px;left:10px';
-      p.textContent = 'This is a visible paragraph with ordinary article prose.';
-      root.appendChild(p);
+      p.style.cssText = positioning;
+      p.textContent = label;
+      parent.appendChild(p);
+      return p;
+    };
+    paragraph(root, 'First visible paragraph.', 'position:absolute;top:10px;left:10px');
+    const clip = document.createElement('div');
+    clip.style.cssText = 'width:1px;height:1px;overflow:hidden';
+    root.appendChild(clip);
+    for (let index = 0; index < 4800; index++) {
+      (index < 2400 ? clip : root).appendChild(document.createElement('div'));
     }
-    let styles = 0, rectangles = 0, scans = 0;
+    paragraph(clip, 'Clipped paragraph.', '');
+    paragraph(clip, 'Fixed visible paragraph.', 'position:fixed;top:10px;left:10px');
+    paragraph(root, 'Last visible paragraph.', 'position:absolute;top:10px;left:10px');
+    const wide = paragraph(root, 'Wide paragraph with own prose.', 'position:absolute;top:10px;left:10px');
+    for (let index = 0; index < 5000; index++) wide.appendChild(document.createElement('span'));
+    let styles = 0, rectangles = 0;
+    const scans = [];
     const getStyle = window.getComputedStyle.bind(window);
     const elementRect = Element.prototype.getBoundingClientRect;
     const rangeRect = Range.prototype.getBoundingClientRect;
@@ -45,24 +59,32 @@ try {
     Element.prototype.getBoundingClientRect = function() { rectangles++; return elementRect.call(this); };
     Range.prototype.getBoundingClientRect = function() { rectangles++; return rangeRect.call(this); };
     const timers = new Map();
-    let next = 0, admissions = 0;
-    const seen = new Set();
-    const visit = { operationId: 1, status: 'active', isCurrent: () => true,
-      resetQueue() {}, admit(block) { admissions++; seen.add(block); } };
+    let next = 0;
+    const admissions = [];
+    const visit = ChromeAiTranslatorInlineTranslationSession.createInlineTranslationSession();
+    visit.begin({ targetLanguage: 'Korean' });
     const viewport = ChromeAiTranslatorInlineViewport.createInlineViewport({
-      session: visit, onScan() { scans++; },
+      session: { ...visit, admit(block, revisit, candidate) {
+        const record = visit.admit(block, revisit, candidate);
+        if (record) admissions.push(record.state === 'failed' ? record.code : record.template);
+      } }, onScan() {
+        scans.push({ styles, rectangles, admitted: admissions.length });
+        styles = 0;
+        rectangles = 0;
+      },
       platform: { window, document, HTMLElement, MutationObserver,
         setTimeout(fn) { const id = ++next; timers.set(id, fn); return id; },
         clearTimeout(id) { timers.delete(id); } },
     });
     try {
+      visit.selectRoot(root, viewport.isEligibleElement);
       viewport.start(root);
       while (timers.size) {
-        if (scans > 20) throw new Error('Continuation did not finish');
+        if (scans.length > 20) throw new Error('Continuation did not finish');
         const [id, fn] = timers.entries().next().value;
         timers.delete(id); fn();
       }
-      return { styles, rectangles, scans, admissions, uniqueBlocks: seen.size };
+      return { scans, admissions, sent: visit.takeBatch().map(record => record.template) };
     } finally {
       viewport.stop();
       window.getComputedStyle = getStyle;
@@ -71,12 +93,14 @@ try {
     }
   })()`);
   console.log(JSON.stringify({ browser: ctx.browserVersion, viewport,
-    fixture: '4800 overlapping visible paragraphs', ...result }));
-  assert.equal(result?.uniqueBlocks, 4800);
-  assert.equal(result.admissions, 4800);
-  assert.equal(result.scans, 4);
-  assert.ok(result.styles < 10000, 'Style reads are bounded by one synchronous scan');
-  assert.ok(result.rectangles < 15000, 'Rectangle reads avoid repeated ancestor and prefix work');
+    fixture: '4800 empty elements across a clipped and an unclipped subtree', scans: result?.scans }));
+  assert.ok(result?.scans.length > 1, 'The initial scan must yield before reaching the tail');
+  assert.equal(result.scans[0].admitted, 1, 'The first paragraph is available before continuation');
+  assert.ok(result.scans.every(scan => scan.styles <= 1250 && scan.rectangles <= 1250),
+    'Per-scan style and rectangle reads include traversal under the small clipping box');
+  const valid = ['First visible paragraph.', 'Fixed visible paragraph.', 'Last visible paragraph.'];
+  assert.deepEqual(result.admissions, [...valid, 'runtime.unsupported_block']);
+  assert.deepEqual(result.sent, valid, 'The wide candidate is refused without stopping later scan work');
   console.log('PASS performance - bounded DOM continuation and synchronous layout reads');
   const cached = await ctx.page.evaluate(`(() => {
     document.body.innerHTML = '<main></main>';

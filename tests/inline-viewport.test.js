@@ -89,7 +89,7 @@ function scannerFixture(root, session = createActiveInlineTranslationState().ses
       resetQueue() { resets += 1; session.resetQueue(); },
       orderPending: session.orderPending,
       hasInitialRejections: session.hasInitialRejections,
-      admit(block, revisit) { admissions.push(block); return session.admit(block, revisit); },
+      admit(block, revisit, candidate) { admissions.push(block); return session.admit(block, revisit, candidate); },
     },
     platform,
     onScan() { scans += 1; onScan(); },
@@ -588,7 +588,11 @@ exports.tests = [
       const paragraphs = Array.from({ length: 4800 }, () => element('p', text('Visible prose.')));
       const root = element('div', ...paragraphs);
       document.body.appendChild(root);
-      const children = root.childNodes;
+      let childReads = 0;
+      const children = new Proxy(root.childNodes, { get(list, key) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) childReads += 1;
+        return Reflect.get(list, key);
+      } });
       let expansions = 0;
       Object.defineProperty(root, 'childNodes', { get() { expansions += 1; return children; } });
       const f = scannerFixture(root);
@@ -602,13 +606,14 @@ exports.tests = [
       }
       try {
         f.viewport.start(root);
-        for (let index = 0; f.timers.size && index < 4; index += 1) f.advance();
-        assert.equal(f.timers.size, 0, 'the long DOM must finish in four scans');
+        assert.ok(childReads <= 1200, 'the first scan must not enumerate all siblings');
+        for (let index = 0; f.timers.size && index < 9; index += 1) f.advance();
+        assert.equal(f.timers.size, 0, 'the long DOM must finish within the expected number of scans');
         console.log('VIEWPORT_WORK ' + JSON.stringify({ fixture: '4800-visible-paragraphs',
           viewport: [500, 300], scans: f.scans, expansions, styles, rects }));
         assert.equal(f.admissions.length, paragraphs.length);
         assert.ok(f.admissions.every((block, index) => block === paragraphs[index]));
-        assert.equal(f.scans, 4);
+        assert.equal(f.scans, 9);
         assert.equal(expansions, 1, 'continuation must retain its pending traversal');
       } finally { f.viewport.stop(); }
     },
@@ -1180,5 +1185,63 @@ exports.tests.push({
       for (let step = 0; f.timers.size && step < 6; step++) f.advance();
       assert.equal(f.session.progress().counts.failed, 0, 'a follow-up sweep should reconsider the earlier rejection');
     } finally { f.viewport.stop(); }
+  },
+});
+
+exports.tests.push({
+  name: 'admission does not enumerate a wide Semantic Block a second time',
+  fn() {
+    const { document, element, text } = createTestDocument();
+    const wide = element('p', text('Own prose before the empty formatting.'));
+    for (let index = 0; index < 5000; index++) wide.appendChild(element('span'));
+    const tail = element('p', text('Later eligible prose.'));
+    const root = element('div', wide, tail);
+    document.body.appendChild(root);
+    let reads = 0;
+    const children = new Proxy(wide.childNodes, { get(list, key) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+      return Reflect.get(list, key);
+    } });
+    Object.defineProperty(wide, 'childNodes', { value: children });
+    const f = scannerFixture(root);
+    f.session.selectRoot(root, f.viewport.isEligibleElement);
+    try {
+      f.viewport.start(root);
+      assert.ok(reads <= 1200, 'admission must not copy the wide paragraph’s entire child list');
+      assert.equal(f.session.progress().counts.failed, 1);
+      assert.equal(f.admissions.includes(tail), false);
+      for (let index = 0; f.timers.size && index < 8; index++) f.advance();
+      assert.equal(f.timers.size, 0);
+      assert.deepEqual(f.session.takeBatch().map(record => record.template), ['Later eligible prose.']);
+    } finally {
+      f.viewport.stop();
+    }
+  },
+});
+
+exports.tests.push({
+  name: 'a queued block that becomes too wide is refused without copying its children',
+  fn() {
+    const { document, element, text } = createTestDocument();
+    const changed = element('p', text('Own prose before new formatting.'));
+    const sibling = element('p', text('The stable sibling is still eligible.'));
+    const root = element('div', changed, sibling);
+    document.body.appendChild(root);
+    const f = scannerFixture(root);
+    f.session.selectRoot(root, f.viewport.isEligibleElement);
+    try {
+      f.viewport.start(root);
+      assert.equal(f.session.progress().counts.pending, 2);
+      for (let index = 0; index < 5000; index++) changed.appendChild(element('span'));
+      let reads = 0;
+      Object.defineProperty(changed, 'childNodes', { value: new Proxy(changed.childNodes, { get(list, key) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+        return Reflect.get(list, key);
+      } }) });
+      assert.deepEqual(f.session.takeBatch().map(record => record.template), ['The stable sibling is still eligible.']);
+      assert.ok(reads <= 10, 'a block that exceeds the structure limit must not be copied');
+    } finally {
+      f.viewport.stop();
+    }
   },
 });

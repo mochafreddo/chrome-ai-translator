@@ -937,7 +937,8 @@ exports.tests = [
           const contents = block.textContent;
           const result = applied ? codec.restoreBlock(parent.snapshot) :
             codec.applyTranslatedTemplate(parent.snapshot, '1단계');
-          assert.deepEqual(result, { ok: false, errorCode: 'block_changed' }, `${mutation}, applied=${applied}`);
+          const errorCode = applied && mutation === 'hidden' ? 'restore_hidden' : 'block_changed';
+          assert.deepEqual(result, { ok: false, errorCode }, `${mutation}, applied=${applied}`);
           assert.deepEqual(block.childNodes, graph);
           assert.equal(block.textContent, contents);
         }
@@ -3482,3 +3483,40 @@ exports.createPrydwenSkillFixture = createPrydwenSkillFixture;
 exports.createMiseRecipeFixture = createMiseRecipeFixture;
 exports.createReasoningFixture = createReasoningFixture;
 exports.LINGUISTIC_SLASH_PROSE = LINGUISTIC_SLASH_PROSE;
+
+exports.tests.push({
+  name: 'overlapping Inline source paths retain independent occurrences',
+  fn() {
+    const { document, element, text } = createTestDocument();
+    const block = element('p', text('Read /opt/app and /opt/app/logs.'));
+    document.body.appendChild(block);
+    const item = codec.serializeBlock(block);
+    assert.equal(item.ok, true);
+    assert.deepEqual(item.contract.sourceSyntax, [
+      { value: '/opt/app', count: 1 }, { value: '/opt/app/logs', count: 1 },
+    ]);
+    assert.equal(inlineTemplate.validateSourceTemplate(item.template, item.contract).ok, true);
+    assert.equal(inlineTemplate.stripSourceSyntax('Read /opt/app and /opt/app/logs.').includes('/logs'), false);
+    assert.equal(codec.applyTranslatedTemplate(item.snapshot, '/opt/app2 및 /opt/app/logs를 읽으세요.').ok, false);
+    assert.equal(codec.applyTranslatedTemplate(item.snapshot, '/opt/app 및 /opt/app/logs 를 읽으세요.').ok, true);
+  },
+}, {
+  name: 'CLI-led descriptive labels stay eligible and nested navigation invalidates its block',
+  fn() {
+    for (const command of ['npm run build', 'npm ci --ignore-scripts', 'npm run test -- --watch',
+      'git add .', 'git add src/index.js', 'gh pr list', 'gh pr list --limit 5']) {
+      assert.equal(codec.isCodeLikeInlineText(command), true, command);
+    }
+    assert.equal(codec.isCodeLikeInlineText('https://example.test/docs'), true);
+    assert.equal(codec.isCodeLikeInlineText('npm packages can be installed locally.'), false);
+    assert.equal(codec.isCodeLikeInlineText('npm run build is faster locally.'), false);
+    assert.equal(codec.isProtectedAtomicLinkLabel('git status shows pending changes.'), false);
+    assert.equal(codec.isProtectedAtomicLinkLabel('npm packages can be installed locally.'), false);
+    const { document, element, text } = createTestDocument();
+    const menu = element('span', text('Navigation menu'));
+    menu.setAttribute('role', 'navigation');
+    const paragraph = element('p', text('Read the documentation.'), menu);
+    document.body.appendChild(paragraph);
+    assert.equal(codec.serializeBlock(paragraph).ok, false);
+  },
+});

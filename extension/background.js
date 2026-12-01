@@ -379,11 +379,14 @@ function createBackgroundWorker(platform = {}) {
     return frame.documentId;
   }
 
+  function isTextTranslationPage(url) {
+    return typeof url === 'string' && url.split('#', 1)[0] === getChrome().runtime.getURL('text-translation.html');
+  }
+
   async function getTextDocumentId(tabId) {
-    const url = getChrome().runtime.getURL('text-translation.html');
     const contexts = await getChrome().runtime.getContexts({ contextTypes: ['TAB'], tabIds: [tabId] });
     const matches = contexts.filter(context => context.tabId === tabId && context.frameId === 0 &&
-      context.documentUrl === url && typeof context.documentId === 'string' && context.documentId);
+      isTextTranslationPage(context.documentUrl) && typeof context.documentId === 'string' && context.documentId);
     if (matches.length !== 1) throw documentEnded();
     return matches[0].documentId;
   }
@@ -733,7 +736,7 @@ function createBackgroundWorker(platform = {}) {
         if (['GET_TEXT_TRANSLATION_STATE', 'SAVE_TEXT_TRANSLATION_STATE', 'CLEAR_TEXT_TRANSLATION_STATE',
           'TRANSLATE_TEXT', 'STOP_TEXT_TRANSLATION'].includes(msg?.type) &&
             (!Number.isInteger(sender?.tab?.id) || sender.frameId !== 0 || !sender.documentId ||
-              sender.url !== getChrome().runtime.getURL('text-translation.html'))) {
+              sender.id !== getChrome().runtime.id || !isTextTranslationPage(sender.url))) {
           throw new Error('Text Translation requires its own extension page.');
         }
         if (msg?.type === 'GET_TEXT_TRANSLATION_STATE') {

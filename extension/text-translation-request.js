@@ -38,7 +38,7 @@
       let end = Math.min(start + MAX_REQUEST_CHARACTERS, characters.length);
       if (end < characters.length) {
         const candidate = characters.slice(start, end).join('');
-        const paragraphs = [...candidate.matchAll(/(?:\r\n|\r(?!\n)|\n)(?:[ \t]*(?:\r\n|\r(?!\n)|\n))+/g)];
+        const paragraphs = [...candidate.matchAll(/\u2029|(?:\r\n|\r(?!\n)|\n)(?:[ \t]*(?:\r\n|\r(?!\n)|\n))+/g)];
         const boundary = paragraphs.at(-1);
         if (boundary) end = start + Array.from(candidate.slice(0, boundary.index + boundary[0].length)).length;
         if (characters[end - 1] === '\r' && characters[end] === '\n') end -= 1;
@@ -73,6 +73,10 @@
   function parseResult(output, source) {
     let result;
     try { result = JSON.parse(output); } catch { throw new Error('The service returned an invalid text translation.'); }
+    return normalizeResult(result, source);
+  }
+
+  function normalizeResult(result, source) {
     if (!result || typeof result.translation !== 'string' || !result.translation.trim() ||
         !(result.sourceLanguage === null || (typeof result.sourceLanguage === 'string' &&
           result.sourceLanguage.trim() && result.sourceLanguage.length <= 200))) {
@@ -90,7 +94,7 @@
       sourceLanguage: result.sourceLanguage };
   }
 
-  const api = { MAX_SOURCE_CHARACTERS, MAX_SETTING_LENGTH, SETTINGS_KEYS, normalizeSettings, validateSource, splitSource, prepare, parseResult };
+  const api = { MAX_SOURCE_CHARACTERS, MAX_REQUEST_CHARACTERS, MAX_SETTING_LENGTH, SETTINGS_KEYS, normalizeSettings, validateSource, splitSource, prepare, parseResult, normalizeResult };
   globalScope.ChromeAiTranslatorTextTranslationRequest = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(globalThis);

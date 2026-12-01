@@ -58,6 +58,8 @@
     return state === 'translated' || state === 'translated_with_warning';
   }
 
+  const { validateSourceTemplate } = globalScope.ChromeAiTranslatorInlineTemplate ||
+    (typeof module !== 'undefined' && module.exports ? require('./inline-template.js') : {});
   const { measureRecord } =
     globalScope.ChromeAiTranslatorInlineRequest ||
     (typeof module !== 'undefined' && module.exports ? require('./inline-request.js') : {});
@@ -234,6 +236,8 @@
     const recoverableRejection = existing?.state === 'failed' &&
       existing.code === 'runtime.unsupported_block' &&
       (existing.snapshot || revisitInitialRejections);
+    if (recoverableRejection && !revisitInitialRejections && existing.snapshot &&
+        inlineBlockCodec.matchesOriginalOwnership(existing.snapshot)) return null;
     if (existing) {
       if (queuePosition < 0 && existing.state === 'original' && !existing.retryOf &&
         inlineBlockCodec.matchesOriginalOwnership(existing.snapshot)) {
@@ -276,9 +280,9 @@
     return !operation.rootDetached;
   }
 
-  function isEligibleBlock(operation, block) {
+  function isEligibleBlock(operation, block, candidate = null) {
     return block?.isConnected && isWithinSelectedRoot(operation, block) &&
-      (!operation.isEligibleElement || operation.isEligibleElement(block));
+      (!operation.isEligibleElement || operation.isEligibleElement(block, candidate));
   }
 
   function isWithinSelectedRoot(operation, block) {
@@ -337,7 +341,7 @@
         operation.queue.shift();
         record.state = 'failed';
         record.code = 'runtime.session_too_large';
-        queueLocalDiagnostic(operation, record, record.code, {
+        queueLocalDiagnostic(operation, null, record.code, {
           recordCost: cost,
           sessionCost: operation.session.spent,
           limit: INLINE_BLOCK_SESSION_MAX_RECORD_COST,
@@ -345,6 +349,13 @@
         continue;
       }
       if (batch.length && batchCost + reservedCost > limit) break;
+      if (!validateSourceTemplate(record.template, record.contract).ok) {
+        operation.queue.shift();
+        record.state = 'failed';
+        record.code = 'runtime.unsupported_block';
+        queueLocalDiagnostic(operation, null, record.code);
+        continue;
+      }
 
       operation.queue.shift();
       record.state = 'translating';
@@ -689,6 +700,7 @@
     let spent = 0;
     const cacheBySettings = new Map();
     let translatedRecords = [];
+    const pendingRestores = new Map();
     const budget = {
       get spent() { return spent; },
       charge(cost) { spent += cost; },
@@ -739,10 +751,13 @@
       for (const record of translatedRecords) {
         const blockElement = record.snapshot?.blockElement;
         if (!blockElement?.isConnected || !isTranslatedState(record.state)) continue;
+        if (pendingRestores.get(blockElement) === record) operation.byBlock.set(blockElement, record);
         const owned = inlineBlockCodec.matchesAppliedOwnership(record.snapshot);
         if ((record.translationSettingsSignature || '') !== signature) {
           if (owned && inlineBlockCodec.restoreBlock(record.snapshot).ok) {
             record.state = 'original';
+            pendingRestores.delete(blockElement);
+            if (operation.byBlock.get(blockElement) === record) operation.byBlock.delete(blockElement);
           }
           continue;
         }
@@ -768,6 +783,7 @@
     // the page has changed since cannot be put back and is left marked changed.
     function restore() {
       const restoredBlocks = new Set();
+      pendingRestores.clear();
       for (const record of [...new Set([...translatedRecords, ...operation.records])]) {
         // A record with no snapshot never reached the page — a block that could not be
         // serialized is one — so there is nothing to put back, but it still goes back to
@@ -779,7 +795,12 @@
           blockElement.isConnected &&
           !restoredBlocks.has(blockElement)
         ) {
-          if (!inlineBlockCodec.restoreBlock(record.snapshot).ok) {
+          const result = inlineBlockCodec.restoreBlock(record.snapshot);
+          if (result.errorCode === 'restore_hidden') {
+            pendingRestores.set(blockElement, record);
+            continue;
+          }
+          if (!result.ok) {
             record.state = 'stale';
             record.code = 'runtime.page_changed';
             continue;
@@ -788,7 +809,7 @@
         }
         record.state = 'original';
       }
-      translatedRecords = [];
+      translatedRecords = [...pendingRestores.values()];
       status = 'original';
       operationId += 1;
       operation = createOperation(operationId, null, null, budget);
@@ -844,6 +865,9 @@
       get operationId() {
         return operationId;
       },
+      get pendingRestoreCount() {
+        return [...pendingRestores].filter(([block, record]) => block.isConnected && isTranslatedState(record.state)).length;
+      },
       // The current operation's local diagnostics, oldest first. The content script's
       // send-and-retry loop takes them from the front.
       get outbox() {
@@ -863,8 +887,15 @@
       begin,
       stop,
       restore,
-      admit: (blockElement, revisitInitialRejections) => isEligibleBlock(operation, blockElement)
-        ? admitBlock(operation, blockElement, revisitInitialRejections) : null,
+      admit(blockElement, revisitInitialRejections, candidate) {
+        if (!isEligibleBlock(operation, blockElement, candidate)) return null;
+        const pending = pendingRestores.get(blockElement);
+        if (pending) {
+          if (inlineBlockCodec.matchesAppliedGraph(pending.snapshot)) return null;
+          pendingRestores.delete(blockElement);
+        }
+        return admitBlock(operation, blockElement, revisitInitialRejections);
+      },
       hasInitialRejections: () => operation.records.some(record =>
         record.state === 'failed' && record.code === 'runtime.unsupported_block' && !record.snapshot),
       takeBatch: () => takeBatch(operation),

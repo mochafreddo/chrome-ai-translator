@@ -1,7 +1,7 @@
 (function initSettingsLifecycle(globalScope) {
   const { ALL_SITES_ORIGINS, BUTTON_VISIBILITY, readButtonVisibility } =
     globalScope.ChromeAiTranslatorButtonVisibility || require('./button-visibility.js');
-  const { DEFAULT_MODEL, getEffectiveModelSettings } =
+  const { DEFAULT_MODEL, normalizeOpenAIModel, getEffectiveModelSettings } =
     globalScope.ChromeAiTranslatorDefaultModel || require('./default-model.js');
 
   const DEFAULT_SETTINGS = {
@@ -26,6 +26,7 @@
       }
     }
     merged.service = getEffectiveModelSettings(merged).service;
+    merged.model = normalizeOpenAIModel(merged.model) || DEFAULT_MODEL;
     // Reading settings is the one place the older `inlineAutoShow` boolean can still arrive
     // from storage, so it is the place it stops being visible: nothing downstream, and
     // nothing written back, knows about it.
@@ -65,6 +66,7 @@
     function change({ settings = {}, clearApiKey = false, service = 'openai' } = {}) {
       const keyService = getEffectiveModelSettings({ service }).service;
       const generation = ++settingsChangeGeneration;
+      const explicitVisibility = Object.hasOwn(settings, 'buttonVisibility');
       const requestsAllPages = readButtonVisibility(settings) === BUTTON_VISIBILITY.ALL_PAGES;
       if (requestsAllPages) {
         allPagesAccessGeneration = generation;
@@ -80,7 +82,7 @@
         await getChrome().storage.local.set({ settings: next });
         if (clearApiKey && keyService === 'openai') await getChrome().storage.local.remove('openai_api_key');
         const applied = await syncButtonVisibilityRegistrationSafely(next, generation);
-        if (requestsAllPages) return {
+        if (explicitVisibility) return {
           value: next.buttonVisibility, saved: visibilitySaved, applied: visibilitySaved && applied,
         };
       });
@@ -168,17 +170,15 @@
 
       if (visibility !== BUTTON_VISIBILITY.ALL_PAGES) {
         await unregisterAllPagesContentScript();
-        // Giving the access back belongs here as well as on the options page: an install
-        // migrating off the old checkbox reaches never without the reader opening options at
-        // all, and the access that checkbox asked for would otherwise outlive it.
-        try {
-          // A newer Options gesture may have granted access while this older write waited.
-          // Keep registration ordered even if that newer write fails, but do not revoke its grant.
-          if (generation >= allPagesAccessGeneration && chrome.permissions?.remove) {
-            await chrome.permissions.remove({ origins: ALL_SITES_ORIGINS });
-          }
-        } catch {}
-        return true;
+        // A newer Options gesture may have granted access while this older write waited.
+        if (generation < allPagesAccessGeneration) return false;
+        try { await chrome.permissions?.remove?.({ origins: ALL_SITES_ORIGINS }); } catch {}
+        if (!chrome.scripting.getRegisteredContentScripts || !chrome.permissions?.contains) return false;
+        const [registered, ...grants] = await Promise.all([
+          getRegisteredAllPagesContentScript(),
+          ...ALL_SITES_ORIGINS.map(origin => chrome.permissions.contains({ origins: [origin] })),
+        ]);
+        return generation >= allPagesAccessGeneration && !registered && grants.every(granted => granted === false);
       }
 
       // Registering the content script across pages is what lets the button appear without the

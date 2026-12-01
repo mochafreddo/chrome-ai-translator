@@ -74,7 +74,16 @@
     'tablist',
     'toolbar',
     'form',
+    'navigation',
+    'banner',
+    'contentinfo',
+    'complementary',
+    'search',
   ]);
+
+  function hasExcludedRole(node) {
+    return EXCLUDED_ROLES.has(getAttribute(node, 'role').trim().toLowerCase());
+  }
   const MAX_STRUCTURE_NODES = 4096;
   const MAX_STRUCTURE_DEPTH = 256;
   const MAX_FINGERPRINT_CHARS = 120000;
@@ -87,7 +96,7 @@
   function isCodeLikeInlineText(text) {
     const value = String(text || '').trim();
     if (!value) return true;
-    if (/^https?:\/\//i.test(value)) return true;
+    if (/^https?:\/\/\S+$/i.test(value)) return true;
     if (
       /^[\w./-]+$/i.test(value) &&
       inlineTemplate.hasSourcePathFileExtension(value)
@@ -95,11 +104,14 @@
       return true;
     }
     if (/^--?[a-z0-9][a-z0-9-]*(=.*)?$/i.test(value)) return true;
-    if (
-      /^(npm|pnpm|yarn|node|git|gh|curl|cd|ls|cat|grep|rg|mkdir|rm|cp|mv)\b/.test(
-        value
-      )
-    ) {
+    if (/^\$ [a-z]\S*(?: +[^\r\n\u2028\u2029]+)?$/.test(value)) return true;
+    const command =
+      /^(?:npm|pnpm|yarn) (?:(?:run|exec) [\w:-]+|(?:install|add|remove|i)(?: [\w@/-]+)?|ci|build|test|start)(?= |$)/.exec(value) ||
+      /^git (?:(?:checkout|merge|rebase|switch) [\w/-]+|branch(?: [\w/-]+)?|add|clone|commit|diff|fetch|log|pull|push|restore|status)(?= |$)/.exec(value) ||
+      /^gh (?:(?:pr|issue) (?:list|status|view(?: \d+)?)|repo (?:list|view))(?= |$)/.exec(value) ||
+      /^(?:npm|pnpm|yarn|git|gh)(?= --?[\w-])|^(?:node|curl|cd|ls|cat|grep|rg|mkdir|rm|cp|mv)(?= )/.exec(value);
+    if (command &&
+        /^(?: +(?:--|--?[\w-]+(?:=\S+| +\d+)?|\.{1,2}|[.~]{1,2}\/\S+|\/\S+|https?:\/\/\S+|(?:[\w.-]+\/)*[\w-]+\.[\w-]+|"[^"\r\n]+"|'[^'\r\n]+'))*$/.test(value.slice(command[0].length))) {
       return true;
     }
     if (/^[A-Z0-9_./-]{1,24}$/.test(value)) return true;
@@ -200,7 +212,8 @@
   }
 
   function isTransparentWrapper(wrapper) {
-    if (getTagName(wrapper) !== 'DIV' || isSemanticBlockElement(wrapper)) return false;
+    if (getTagName(wrapper) !== 'DIV' || isSemanticBlockElement(wrapper) ||
+        wrapper.childNodes.length >= MAX_STRUCTURE_NODES) return false;
     if (getChildNodes(wrapper).some((child) => getTagName(child) === 'DIV')) return false;
     return wrapper.getAttributeNames().every((name) =>
       ['class', 'id', 'style'].includes(name) || name.startsWith('data-'));
@@ -766,6 +779,11 @@
     return Boolean(normalizeVisibleLabel(node.textContent));
   }
 
+  function isHiddenForRestoration(node) {
+    return node.hidden || hasAttribute(node, 'hidden') ||
+      getAttribute(node, 'aria-hidden').toLowerCase() === 'true' || hasHiddenComputedStyle(node);
+  }
+
   function classifyUnsupportedElement(node) {
     if (node?.nodeType !== 1) return describeLocalRejection('unsupported_descendant', node);
     const tagName = getTagName(node);
@@ -776,13 +794,7 @@
     if (INTERACTIVE_TAGS.has(tagName) && !supportedButton) {
       return describeLocalRejection('interactive_content', node);
     }
-    if (node?.hidden || hasAttribute(node, 'hidden')) {
-      return describeLocalRejection('hidden_content', node);
-    }
-    if (getAttribute(node, 'aria-hidden').toLowerCase() === 'true') {
-      return describeLocalRejection('hidden_content', node);
-    }
-    if (hasHiddenComputedStyle(node)) {
+    if (isHiddenForRestoration(node)) {
       return describeLocalRejection('hidden_content', node);
     }
     if (isEffectivelyEditable(node)) {
@@ -797,7 +809,7 @@
     if (!supportedButton && hasAttribute(node, 'onclick')) {
       return describeLocalRejection('interactive_content', node);
     }
-    if (!supportedButton && EXCLUDED_ROLES.has(getAttribute(node, 'role').toLowerCase())) {
+    if (!supportedButton && hasExcludedRole(node)) {
       return describeLocalRejection('interactive_content', node);
     }
     return null;
@@ -859,7 +871,7 @@
       // Attribute-driven paragraph boundaries can change without replacing a node.
       if (isSemanticBlockElement(current) && !append('BLOCK:')) return null;
       if (!append(`${getTagName(current)}[`)) return null;
-      const children = getChildNodes(current);
+      const children = current.childNodes || [];
       scheduledNodes += children.length;
       if (scheduledNodes > MAX_STRUCTURE_NODES) return null;
       stack.push({ node: current, depth: item.depth, closing: true });
@@ -902,9 +914,12 @@
     if (!isSemanticBlockElement(block)) {
       return createUnsupportedResult(describeLocalRejection('invalid_root', block));
     }
+    const tooWide = node => node.childNodes.length >= MAX_STRUCTURE_NODES;
+    if (tooWide(block)) return createUnsupportedResult(describeLocalRejection('structure_limit_exceeded', block));
     const recipe = findMiseRecipe(block);
     const prydwenParagraph = isPrydwenGuideParagraph(block);
     const proseContainer = recipe?.proseContainer || findTransparentWrapper(block) || block;
+    if (tooWide(proseContainer)) return createUnsupportedResult(describeLocalRejection('structure_limit_exceeded', block));
     const blockChildNodes = new Set(getChildNodes(proseContainer).filter(isBlockChild));
     if (recipe) blockChildNodes.add(recipe.codeContainer);
     const sourceFingerprint = getStructureFingerprint(block, blockChildNodes);
@@ -1232,11 +1247,11 @@
   function matchesOriginalOwnership(snapshot) {
     const block = snapshot?.blockElement;
     if (!block?.isConnected) return false;
-    if (!matchesSupportedClassification(snapshot)) return false;
     const fingerprint = getStructureFingerprint(block, snapshot.blockChildNodes);
     if (fingerprint == null || hashText(fingerprint) !== snapshot.originalSignature) {
       return false;
     }
+    if (!matchesSupportedClassification(snapshot)) return false;
     for (const container of snapshot.originalContainers || []) {
       if (!sameNodeList(container.node, container.children)) return false;
     }
@@ -1458,10 +1473,9 @@
     }
   }
 
-  function matchesAppliedOwnership(snapshot) {
+  function matchesAppliedGraph(snapshot) {
     const block = snapshot?.blockElement;
     if (!block?.isConnected || !snapshot?.appliedOwnership) return false;
-    if (!matchesSupportedClassification(snapshot)) return false;
     const fingerprint = getStructureFingerprint(block, snapshot.blockChildNodes);
     if (
       fingerprint == null ||
@@ -1477,8 +1491,32 @@
     );
   }
 
+  function matchesAppliedOwnership(snapshot) {
+    return matchesAppliedGraph(snapshot) && matchesSupportedClassification(snapshot);
+  }
+
   function restoreBlock(snapshot) {
-    if (!matchesAppliedOwnership(snapshot)) {
+    if (!matchesAppliedGraph(snapshot)) return validationError('block_changed');
+    const block = snapshot.blockElement;
+    if (isHiddenForRestoration(block)) return validationError('restore_hidden');
+    for (let ancestor = block.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      const style = ancestor.ownerDocument.defaultView?.getComputedStyle?.(ancestor);
+      if (ancestor.hidden || hasAttribute(ancestor, 'hidden') ||
+          getAttribute(ancestor, 'aria-hidden').toLowerCase() === 'true' ||
+          style?.display === 'none' || style?.contentVisibility === 'hidden' || style?.opacity === '0') {
+        return validationError('restore_hidden');
+      }
+    }
+    if (!matchesSupportedClassification(snapshot)) {
+      for (const { atomKind, node } of snapshot.entries.values()) {
+        if (node.nodeType === 1 && atomKind !== 'button' && !snapshot.opaqueAtomNodes.has(node) &&
+            isNodeWithinBlock(node, block) && isHiddenForRestoration(node)) {
+          return validationError('restore_hidden');
+        }
+      }
+      if (snapshot.proseContainer !== block && isHiddenForRestoration(snapshot.proseContainer)) {
+        return validationError('restore_hidden');
+      }
       return validationError('block_changed');
     }
     try {
@@ -1491,10 +1529,13 @@
 
   return {
     CODEC_VERSION,
+    MAX_STRUCTURE_NODES,
     applyTranslatedTemplate,
+    matchesAppliedGraph,
     matchesAppliedOwnership,
     matchesOriginalOwnership,
     isSemanticBlockElement,
+    hasExcludedRole,
     isPreservedOnlyBlock,
     isBlockChildContainerElement,
     serializeBlock,

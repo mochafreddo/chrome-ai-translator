@@ -25,8 +25,8 @@
     const counts = new Map();
     const add = (literal) => {
       const normalized = String(literal || '');
-      if (!normalized) return;
-      const count = String(value || '').split(normalized).length - 1;
+      if (!normalized || counts.has(normalized)) return;
+      const count = sourceSyntaxOccurrences(text, normalized).length;
       if (count > 0) counts.set(normalized, count);
     };
     const text = String(value || '');
@@ -60,14 +60,17 @@
   }
 
   function stripSourceSyntax(value, contextualLiterals = []) {
-    let text = String(value || '');
-    for (const literal of getSourceSyntaxLiterals(
-      text,
-      contextualLiterals
-    ).keys()) {
-      text = text.split(literal).join(' ');
+    const text = String(value || '');
+    const spans = [...getSourceSyntaxLiterals(text, contextualLiterals).keys()]
+      .flatMap(literal => sourceSyntaxOccurrences(text, literal))
+      .sort((left, right) => left.start - right.start);
+    let result = '';
+    let consumed = 0;
+    for (const { start, end } of spans) {
+      if (start >= consumed) result += text.slice(consumed, start) + ' ';
+      consumed = Math.max(consumed, end);
     }
-    return text;
+    return result + text.slice(consumed);
   }
 
   function isSourceSyntaxContinuation(text, index, direction) {
@@ -78,23 +81,22 @@
     return /[\p{L}\p{N}]/u.test(adjacent);
   }
 
-  function countPreservedSourceSyntax(text, expected) {
-    let count = 0;
+  function sourceSyntaxOccurrences(text, expected) {
+    const spans = [];
     let from = 0;
     while (from <= text.length - expected.length) {
-      const index = text.indexOf(expected, from);
-      if (index < 0) break;
-      const before = index - 1;
-      const after = index + expected.length;
-      if (
-        !isSourceSyntaxContinuation(text, before, -1) &&
-        !isSourceSyntaxContinuation(text, after, 1)
-      ) {
-        count += 1;
+      const start = text.indexOf(expected, from);
+      if (start < 0) break;
+      const end = start + expected.length;
+      if (!isSourceSyntaxContinuation(text, start - 1, -1) &&
+          !isSourceSyntaxContinuation(text, end, 1)) {
+        spans.push({ start, end });
+        from = end;
+      } else {
+        from = start + 1;
       }
-      from = index + expected.length;
     }
-    return count;
+    return spans;
   }
 
   function escapeRegExp(value) {
@@ -132,7 +134,7 @@
         !item.value ||
         !Number.isInteger(item.count) ||
         item.count < 1 ||
-        countPreservedSourceSyntax(template, item.value) !== item.count
+        sourceSyntaxOccurrences(template, item.value).length !== item.count
       ) {
         return validationError('source_syntax_changed');
       }
@@ -253,7 +255,6 @@
 
       const protectedValues = entries.flatMap(entry =>
         entry.kind === 'wrapper' ? [] : [entry.token, entry.openToken, entry.closeToken]).concat(
-        sourceSyntax.map(item => item.value),
         (contract?.literalTokens || []).map(item => item.value),
         [...getTokenLikeLiterals(source), ...getTokenLikeLiterals(output)]
           .filter(value => !wrapperTokens.includes(value))
@@ -265,6 +266,8 @@
           if (index !== -1 && start < index + token.length && index < end &&
               (start > index || end < index + token.length)) return false;
         }
+        if (sourceSyntax.some(item => sourceSyntaxOccurrences(text, item.value).some(span =>
+          start < span.end && span.start < end))) return false;
         for (const value of protectedValues) {
           let index = text.indexOf(value);
           while (index !== -1) {

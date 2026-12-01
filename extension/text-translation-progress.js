@@ -1,5 +1,5 @@
 (function initTextTranslationProgress(globalScope) {
-  const { MAX_SETTING_LENGTH, SETTINGS_KEYS, normalizeSettings, splitSource } =
+  const { MAX_REQUEST_CHARACTERS, MAX_SETTING_LENGTH, SETTINGS_KEYS, normalizeSettings, validateSource, splitSource, normalizeResult } =
     globalScope.ChromeAiTranslatorTextTranslationRequest || require('./text-translation-request.js');
 
   function createJob({ source, settings, units, results, status }) {
@@ -47,16 +47,23 @@
 
   function readJob(saved, interrupted) {
     const source = saved.source;
-    const units = splitSource(source);
-    if (!Array.isArray(saved.units) || JSON.stringify(saved.units) !== JSON.stringify(units) ||
+    validateSource(source);
+    const { units } = saved;
+    if (!Array.isArray(units) || !units.length || units.length > source.length ||
+        Array.from(units).some((unit, index) => typeof unit !== 'string' || !unit ||
+          Array.from(unit).length > MAX_REQUEST_CHARACTERS ||
+          (unit.endsWith('\r') && units[index + 1]?.[0] === '\n') ||
+          (/[\uD800-\uDBFF]$/.test(unit) && /^[\uDC00-\uDFFF]/.test(units[index + 1]?.[0] || ''))) ||
+        units.join('') !== source ||
         !Array.isArray(saved.results) || saved.results.length > units.length ||
         !['running', 'stopped', 'failed', 'complete'].includes(saved.status) ||
         (saved.status === 'complete' && saved.results.length !== units.length)) {
       throw new Error('Invalid retained progress.');
     }
-    const results = saved.results.map(result => {
-      if (typeof result?.translation !== 'string' || !(result.sourceLanguage === null ||
-          (typeof result.sourceLanguage === 'string' && result.sourceLanguage.length <= 200))) {
+    const results = Array.from(saved.results, (result, index) => {
+      const unit = units[index];
+      const expected = unit.trim() ? normalizeResult(result, unit) : { translation: unit, sourceLanguage: null };
+      if (result?.translation !== expected.translation || result?.sourceLanguage !== expected.sourceLanguage) {
         throw new Error('Invalid retained result.');
       }
       return { translation: result.translation, sourceLanguage: result.sourceLanguage };

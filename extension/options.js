@@ -193,8 +193,11 @@ async function save() {
       checkChoice(elButtonVisibility, result.value);
     }
     setStatus(result.saved ? 'Settings saved. Floating button not applied.' : 'Other settings saved.');
+    const failure = buttonVisibility === BUTTON_VISIBILITY.ALL_PAGES
+      ? 'The floating translate button could not be enabled on every web page.'
+      : 'Could not confirm removal of automatic button registration and all-sites access.';
     setError(result.saved
-      ? 'The floating translate button could not be enabled on every web page. Select Save to retry.'
+      ? failure + ' Select Save to retry.'
       : 'Access to all sites was lost. The previous floating button setting was kept. Select the all-sites option and save again.');
     return;
   }

@@ -9,6 +9,10 @@
   const DEFAULT_MODEL = 'gpt-5.6-luna';
 
   const OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
+  function normalizeOpenAIModel(value) {
+    return String(value ?? '').trim();
+  }
+
   function getEffectiveModelSettings(settings = {}) {
     if (settings.service !== undefined && !['openai', 'openrouter'].includes(settings.service)) {
       throw Object.assign(new Error('Unsupported translation service.'), { code: 'settings.service_unsupported' });
@@ -16,7 +20,7 @@
     const service = settings.service === 'openrouter' ? 'openrouter' : 'openai';
     return {
       service,
-      model: service === 'openrouter' ? OPENROUTER_MODEL : String(settings.model || DEFAULT_MODEL),
+      model: service === 'openrouter' ? OPENROUTER_MODEL : (normalizeOpenAIModel(settings.model) || DEFAULT_MODEL),
       reasoningEffort: service === 'openrouter' ? 'none' : String(settings.reasoningEffort || 'none'),
     };
   }
@@ -46,7 +50,7 @@
       ? `${service === 'openrouter' ? 'OpenRouter' : 'OpenAI'} returned an invalid or incomplete translation response.` : '';
   }
 
-  const api = { DEFAULT_MODEL, OPENROUTER_MODEL, getEffectiveModelSettings, getServiceFailureMessage };
+  const api = { DEFAULT_MODEL, OPENROUTER_MODEL, normalizeOpenAIModel, getEffectiveModelSettings, getServiceFailureMessage };
   globalScope.ChromeAiTranslatorDefaultModel = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(globalThis);
