@@ -4,7 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { createBackgroundWorker } = require('../extension/background.js');
 
-async function openPage({ previous, tabId = 90, documentId = 'test-document', beforeReady } = {}) {
+async function openPage({ previous, tabId = 90, documentId = 'test-document', beforeReady, fragment = '' } = {}) {
   const elements = new Map();
   const requests = previous?.requests || [];
   const messages = previous?.messages || [];
@@ -22,9 +22,10 @@ async function openPage({ previous, tabId = 90, documentId = 'test-document', be
   const session = previous?.session || {};
   const frames = previous?.frames || new Map();
   frames.set(tabId, documentId);
+  frames.set(`url:${tabId}`, 'chrome-extension://test/text-translation.html' + fragment);
   const storage = previous?.storage || { writes: [], held: [] };
   const platform = previous?.platform || { chrome: {
-    runtime: { getURL: path => `chrome-extension://test/${path}`, async sendMessage() {},
+    runtime: { id: 'test', getURL: path => `chrome-extension://test/${path}`, async sendMessage() {},
       async getContexts({ tabIds: [tabId] }) {
       let documentId = frames.get(tabId);
       if (frames.hold) await new Promise(resolve => {
@@ -33,7 +34,7 @@ async function openPage({ previous, tabId = 90, documentId = 'test-document', be
       });
       if (frames.observeAfterHold) documentId = frames.get(tabId);
       return documentId ? [{ tabId, frameId: 0, documentId,
-        documentUrl: 'chrome-extension://test/text-translation.html' }] : [];
+        documentUrl: frames.get(`url:${tabId}`) }] : [];
     } },
     webNavigation: { async getFrame() { return null; } },
     storage: { local: { async get() { return { settings: stored }; },
@@ -57,7 +58,7 @@ async function openPage({ previous, tabId = 90, documentId = 'test-document', be
   const chrome = { runtime: { sendMessage(message) {
     messages.push(message);
     return new Promise(resolve => workerRef.current.handlers.onMessage(message,
-      { tab: { id: tabId }, frameId: 0, documentId, url: 'chrome-extension://test/text-translation.html' },
+      { id: 'test', tab: { id: tabId }, frameId: 0, documentId, url: 'chrome-extension://test/text-translation.html' + fragment },
       response => {
         if (holdDelivery && message.type === 'TRANSLATE_TEXT') deliveries.push(() => resolve(response));
         else resolve(response);
@@ -1282,5 +1283,110 @@ exports.tests.push({
         assert.equal((await text.send({ type: 'GET_SETTINGS' })).settings.reasoningEffort, 'medium');
       }, { sendSettings: text.send });
     }
+  },
+});
+
+exports.tests.push({
+  name: 'a bookmarked Text Translation page restores its draft with a fragment',
+  async fn() {
+    const page = await openPage();
+    page.source('A retained draft');
+    await page.flush();
+    const bookmarked = await page.reload({ fragment: '#sourceText' });
+    assert.equal(bookmarked.element('sourceText').value, 'A retained draft');
+  },
+}, {
+  name: 'a paragraph separator splits new work while restored work keeps older request boundaries',
+  async fn() {
+    const page = await openPage();
+    const firstParagraph = 'a'.repeat(6000) + '\u2029';
+    const following = 'b'.repeat(7000) + '😀' + '\r\nC';
+    page.source(firstParagraph + following);
+    await page.start();
+    assert.equal(page.requests[0].body.input, firstParagraph);
+    page.requests[0].respond('앞');
+    await page.flush();
+    await page.stop();
+    const saved = page.session['text-translation:90'].state.job;
+    const oldPrefix = (firstParagraph + following).slice(0, 12000);
+    const oldSuffix = (firstParagraph + following).slice(12000);
+    saved.units = [oldPrefix, oldSuffix];
+    saved.results = [{ translation: '앞\u2029중간', sourceLanguage: 'English' }];
+    const restored = await page.reload();
+    assert.equal(restored.element('translatedText').value, '앞\u2029중간');
+    await restored.resume();
+    assert.deepEqual(restored.requests.map(request => request.body.input), [firstParagraph, following, oldSuffix]);
+    restored.requests[2].respond('뒤\r\n끝');
+    await restored.flush();
+    assert.equal(restored.element('translatedText').value, '앞\u2029중간뒤\r\n끝');
+  },
+}, {
+  name: 'padded OpenAI models have the same saved default, dispatch and resume meaning',
+  async fn() {
+    const page = await openPage();
+    page.element('model').value = '  selected-model  ';
+    page.event('model', 'input');
+    page.event('translationSettings', 'input');
+    page.event('btnSaveDefaults', 'click');
+    await page.flush();
+    assert.equal((await page.send({ type: 'GET_SETTINGS' })).settings.model, 'selected-model');
+    page.source('a'.repeat(8000) + '\n\n' + 'b'.repeat(8000));
+    await page.start();
+    assert.equal(page.requests[0].body.model, 'selected-model');
+    page.requests[0].respond('앞');
+    await page.flush();
+    await page.stop();
+    page.element('model').value = 'selected-model';
+    page.event('translationSettings', 'input');
+    assert.equal(page.element('btnResume').disabled, false);
+    await page.resume();
+    assert.equal(page.requests[2].body.model, 'selected-model');
+    await page.stop();
+    page.element('service').value = 'openrouter';
+    page.event('service', 'change');
+    await page.start();
+    assert.equal(page.requests[3].body.model, require('../extension/default-model.js').OPENROUTER_MODEL);
+    await page.stop();
+    page.element('service').value = 'openai';
+    page.event('service', 'change');
+    assert.equal(page.element('model').value, 'selected-model');
+  },
+});
+
+exports.tests.push({
+  name: 'the bookmarked page still checks extension, exact path, top frame and native tab ownership',
+  async fn() {
+    const page = await openPage();
+    const sender = { id: 'test', tab: { id: 90 }, frameId: 0, documentId: 'test-document',
+      url: 'chrome-extension://test/text-translation.html#sourceText' };
+    const send = from => new Promise(resolve => page.worker.handlers.onMessage(
+      { type: 'GET_TEXT_TRANSLATION_STATE' }, from, resolve));
+    for (const invalid of [
+      { id: 'different-extension' }, { frameId: 1 }, { documentId: 'departed-document' },
+      { tab: { id: 91 } }, { url: 'chrome-extension://test/options.html#sourceText' },
+      { url: 'chrome-extension://test/text-translation.html?mode=other#sourceText' },
+    ]) assert.equal((await send({ ...sender, ...invalid })).ok, false);
+    page.frames.set('url:90', 'chrome-extension://test/options.html#sourceText');
+    assert.equal((await send(sender)).ok, false);
+    page.frames.set('url:90', sender.url);
+    assert.equal((await send(sender)).ok, true);
+  },
+});
+
+exports.tests.push({
+  name: 'retained completed portions must still preserve their source line-break shape',
+  async fn() {
+    const page = await openPage();
+    const first = 'a'.repeat(4000) + '\n' + 'b'.repeat(4000) + '\u2029';
+    page.source(first + 'c'.repeat(6000));
+    await page.start();
+    page.requests[0].respond('앞\n뒤');
+    await page.flush();
+    await page.stop();
+    const state = page.session['text-translation:90'].state;
+    state.job.results[0].translation = '앞뒤';
+    assert.equal((await page.send({ type: 'GET_TEXT_TRANSLATION_STATE' })).ok, false);
+    assert.equal(page.requests.length, 2);
+    assert.equal(state.job.results[0].translation, '앞뒤');
   },
 });

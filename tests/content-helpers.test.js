@@ -593,3 +593,56 @@ exports.tests.push(
     },
   },
 );
+
+exports.tests.push({
+  name: 'both surfaces can retry Original text after a temporarily hidden paragraph returns',
+  async fn() {
+    for (const finishing of ['panel', 'page-edit', 'restart', 'hidden-restart', 'hidden-wrapper', 'hidden-wrapper-restart', 'hidden-link']) {
+      const f = createOperationFixture();
+      const page = createContentPage(f);
+      page.inject();
+      await page.instruct('mountFloatingTranslateButton');
+      await page.instruct('grantInlineTranslationAuthorization');
+      await page.instruct('startInlineTranslation');
+      await flushMicrotasks();
+      const original = f.block.textContent;
+      await f.settle();
+      const translation = f.block.textContent;
+      assert.notEqual(original, translation);
+      const hidden = finishing === 'hidden-link' ? f.link : finishing.startsWith('hidden-wrapper') ? f.strong : f.block;
+      hidden.hidden = true;
+      page.button('restore').click();
+      await flushMicrotasks();
+      assert.equal(f.block.textContent, translation);
+      const snapshot = page.snapshot();
+      const panel = sidepanel.getInlineTranslationPanelViewModel({ snapshot });
+      assert.match(panel.statusText, /1 block awaiting original text restoration/i);
+      assert.equal(panel.restoreDisabled, false);
+      assert.equal(page.button('restore').disabled, false);
+      const replacement = f.document.createTextNode(translation);
+      if (finishing === 'page-edit') f.block.replaceChildren(replacement);
+      if (finishing.startsWith('hidden-') && finishing.endsWith('-restart')) {
+        f.setSettings({ apiKey: 'synthetic-test-key', targetLanguage: 'Japanese' });
+        await page.instruct('startInlineTranslation');
+        await flushMicrotasks();
+        hidden.hidden = false;
+        await page.instruct('startInlineTranslation');
+        f.advance();
+        await flushMicrotasks();
+        assert.equal(f.pending.length, 1, 'the first translation must not be sent as new source');
+      }
+      hidden.hidden = false;
+      if (finishing === 'restart') {
+        f.setSettings({ apiKey: 'synthetic-test-key', targetLanguage: 'Japanese' });
+        await page.instruct('startInlineTranslation');
+        await flushMicrotasks();
+        assert.equal(Object.hasOwn(page.snapshot(), 'pendingRestoreCount'), false);
+      } else {
+        await page.instruct('restoreInlineOriginal');
+        assert.equal(sidepanel.getInlineTranslationPanelViewModel({ snapshot: page.snapshot() }).restoreDisabled, true);
+      }
+      assert.equal(f.block.textContent, finishing === 'page-edit' ? translation : original);
+      if (finishing === 'page-edit') assert.equal(f.block.childNodes[0], replacement);
+    }
+  },
+});

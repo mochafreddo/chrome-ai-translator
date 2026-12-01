@@ -248,6 +248,7 @@
         error: [endUnconfirmed && unconfirmed, error, blockFeedback, current?.serviceError,
           current?.diagnosticsUnavailable && 'Diagnostics could not be saved.'].filter(Boolean).join('\n'),
         ...(endUnconfirmed && { endUnconfirmed }),
+        ...(session.pendingRestoreCount && { pendingRestoreCount: session.pendingRestoreCount }),
       }),
     });
   }

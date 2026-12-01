@@ -145,12 +145,12 @@ function getInlineTranslatorUiModel(
   state = inlineState,
   settings = state?.translationSettings || INLINE_TRANSLATION_SETTINGS_DEFAULTS
 ) {
-  const { status = 'original', endUnconfirmed } = state?.operation?.getStatus() || {};
+  const { status = 'original', endUnconfirmed, pendingRestoreCount } = state?.operation?.getStatus() || {};
   const targetLanguage =
     settings?.targetLanguage || INLINE_TRANSLATION_SETTINGS_DEFAULTS.targetLanguage;
   const menuOpen = Boolean(state?.menuOpen);
   const { isActive, canStop, canRestore } =
-    inlineTranslationControls.getInlineTranslationControlAvailability(status, endUnconfirmed);
+    inlineTranslationControls.getInlineTranslationControlAvailability(status, endUnconfirmed, pendingRestoreCount);
 
   return {
     toggleText: isActive

@@ -574,3 +574,107 @@ exports.tests.push({
     assert.equal(worker.requests.length, 1);
   },
 });
+
+exports.tests.push({
+  name: 'Inline discovery keeps valid siblings and sends eligible prose to the provider',
+  async fn() {
+    const { createOperationFixture, flushMicrotasks } = require('./inline-translation-operation.test');
+    const { createContentPage } = require('./content-harness');
+    const f = createOperationFixture();
+    const { document } = f;
+    const text = value => document.createTextNode(value);
+    const element = (tag, ...children) => {
+      const node = document.createElement(tag);
+      for (const child of children) node.appendChild(child);
+      return node;
+    };
+    document.body.removeChild(f.block);
+    const menu = element('span', text('Secondary menu items'));
+    menu.setAttribute('role', ' navigation ');
+    const a = element('a', text('npm packages can be installed locally.'));
+    a.setAttribute('href', 'https://example.test/guide');
+    const button = element('button', text('Details'));
+    button.setAttribute('type', 'button');
+    button.setAttribute('role', 'button');
+    const inert = element('span');
+    inert.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(element('p', text('Consult /opt/app and /opt/app/logs.')));
+    document.body.appendChild(element('p', text('Read the literal ⟦other:'), text('token⟧ exactly.')));
+    document.body.appendChild(element('p', text('Hidden navigation block '), menu));
+    document.body.appendChild(element('p', text('npm run build')));
+    document.body.appendChild(element('p', text('https://example.test/docs')));
+    document.body.appendChild(element('p', text('npm run build is faster locally.')));
+    document.body.appendChild(element('p', text('Read more or '), button, inert, text(' about this process: '), a));
+    const worker = createWorker(records => records.map(({ id, template }) => ({ id, template })));
+    const refusals = [];
+    f.adapters.sendMessage = message => {
+      if (message.type === protocol.messages.recordLocal) refusals.push(...message.diagnostics);
+      return worker.send(message);
+    };
+    const page = createContentPage(f);
+    page.inject();
+    await page.instruct('grantInlineTranslationAuthorization');
+    await page.instruct('startInlineTranslation');
+    await flushMicrotasks(512);
+    const request = worker.requests[0];
+    assert.ok(request, 'valid siblings reach the provider despite the invalid source template');
+    const records = JSON.parse(request.body.input).records;
+    assert.equal(records.length, 3);
+    assert.equal(records[0].template, 'Consult /opt/app and /opt/app/logs.');
+    assert.equal(records[1].template, 'npm run build is faster locally.');
+    assert.match(records[2].template, /npm packages can be installed locally\./);
+    assert.ok(records[2].atoms.some(atom => atom.label === 'Details'));
+    assert.ok(records[2].atoms.some(atom => atom.kind === 'span' && atom.preserveText === false));
+    assert.equal(refusals.length, 2);
+    f.viewportEvent();
+    f.advance();
+    await flushMicrotasks(512);
+    assert.equal(refusals.length, 2);
+    await page.instruct('stopInlineTranslation');
+  },
+}, {
+  name: 'Session Budget refusals reach diagnostic summary through normal and Stop flushing',
+  async fn() {
+    const { createInlineLocalDiagnosticTransport } = require('../extension/inline-local-diagnostic-transport');
+    const { document, element, text } = createTestDocument();
+    const paragraph = length => {
+      const block = element('p', text('word '.repeat(length / 5).trim()));
+      document.body.appendChild(block);
+      return block;
+    };
+    for (const flush of ['flush', 'stop']) {
+      const visit = createInlineTranslationSession();
+      visit.begin(SETTINGS);
+      for (let index = 0; index < 38; index++) {
+        visit.admit(paragraph(4000));
+        const batch = visit.takeBatch();
+        if (batch.length) visit.settle(batch, null);
+      }
+      visit.stop();
+      visit.begin(SETTINGS);
+      for (let index = 0; index < 101; index++) visit.admit(paragraph(3000));
+      assert.deepEqual(visit.takeBatch(), []);
+      const worker = createWorker(() => { throw new Error('No model calls are expected'); });
+      const pending = [];
+      const messages = [];
+      const transport = createInlineLocalDiagnosticTransport({ outbox: visit.outbox, crypto: webcrypto,
+        operationId: visit.operationId, settingsSnapshot: SETTINGS,
+        sendMessage(message) { messages.push(message); const promise = worker.send(message); pending.push(promise); return promise; },
+      });
+      transport[flush]();
+      assert.equal(pending.length, 1);
+      assert.ok((await Promise.all(pending)).every(response => response.ok));
+      const run = worker.storageWrites.flatMap(values => Object.values(values)).find(value => value?.summary);
+      assert.equal(run.summary.attemptedBlocks, 101);
+      assert.equal(run.summary.failedBlocks, 101);
+      assert.equal(run.summary.modelRequestAttempts, 0);
+      assert.equal(run.blocks.length, 100);
+      for (const item of messages[0].diagnostics) {
+        assert.deepEqual(Object.keys(item).sort(), ['code', 'evidence']);
+        assert.equal(item.code, 'runtime.session_too_large');
+        assert.ok(Object.values(item.evidence).every(Number.isFinite));
+      }
+      transport.stop();
+    }
+  },
+});

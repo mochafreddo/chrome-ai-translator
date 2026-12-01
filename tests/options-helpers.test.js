@@ -512,3 +512,61 @@ exports.tests.push(...[true, false].map(saved => ({
     }, { response: { ok: true, buttonVisibility: { saved, value: saved ? 'allPages' : 'onInvocation', applied: false } } });
   },
 })));
+
+exports.tests.push({
+  name: 'Options reports registration and individual permission failures from the worker and retries the saved choice',
+  async fn() {
+    const { createBackgroundWorker } = require('../extension/background.js');
+    let settings = { buttonVisibility: 'allPages' };
+    let registration = true;
+    let grants = new Set(ALL_SITES);
+    let failure;
+    const checked = [];
+    const worker = createBackgroundWorker({ chrome: {
+      storage: { local: { async get() { return { settings }; }, async set(value) { settings = value.settings; } } },
+      scripting: {
+        async unregisterContentScripts() {
+          if (failure === 'registration') throw new Error('Synthetic unregister refusal');
+          if (!registration) throw new Error('Already absent');
+          registration = false;
+        },
+        async getRegisteredContentScripts() {
+          return registration ? [{ id: 'inline-translator-auto-show' }] : [];
+        },
+      },
+      permissions: {
+        async remove() {
+          grants = new Set(failure === 'partial' ? [ALL_SITES[0]] : []);
+          return false;
+        },
+        async contains({ origins }) {
+          checked.push(origins);
+          if (failure === 'unknown') throw new Error('Synthetic verification failure');
+          return origins.every(origin => grants.has(origin));
+        },
+      },
+    } });
+    await withOptionsScreen(async ({ element, inputs, flush }) => {
+      for (const scenario of ['registration', 'partial', 'unknown', null]) {
+        failure = scenario;
+        checked.length = 0;
+        if (scenario) {
+          registration = true;
+          grants = new Set(ALL_SITES);
+        }
+        for (const input of inputs) input.checked = input.value === 'never';
+        element('btnSave').listeners.click();
+        await flush();
+        assert.equal(settings.buttonVisibility, 'never');
+        assert.deepEqual(checked, ALL_SITES.map(origin => [origin]));
+        if (scenario) {
+          assert.match(element('status').textContent, /Settings saved/);
+          assert.match(element('errorBox').textContent, /Select Save to retry/);
+        } else {
+          assert.equal(element('status').textContent, 'Saved.');
+          assert.equal(element('errorBox').hidden, true);
+        }
+      }
+    }, { sendSettings: message => new Promise(resolve => worker.handlers.onMessage(message, {}, resolve)) });
+  },
+});

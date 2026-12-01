@@ -3261,7 +3261,8 @@ exports.tests.push(...['stop', 'restore'].map(control => ({
     const sender = { tab: { id: 4201 }, frameId: 0, documentId: 'document-4201' };
     let release;
     let calls = 0;
-    const worker = helpers.createBackgroundWorker({ chrome: createBlockBatchChrome(), fetch: async (_url, options) => {
+    const chrome = createBlockBatchChrome();
+    const worker = helpers.createBackgroundWorker({ chrome, fetch: async (_url, options) => {
       calls += 1;
       const { id, template } = JSON.parse(JSON.parse(options.body).input).records[0];
       if (calls === 1) await new Promise(resolve => { release = resolve; });
@@ -3270,7 +3271,9 @@ exports.tests.push(...['stop', 'restore'].map(control => ({
       })) };
     } });
     const replies = new Map();
+    let initialMessage;
     f.adapters.sendMessage = message => {
+      if (message.type === 'TRANSLATE_VISIBLE_BLOCK_BATCH') initialMessage = message;
       const response = new Promise(resolve => worker.handlers.onMessage(message, sender, resolve));
       replies.set(message.type, response);
       return response;
@@ -3282,11 +3285,26 @@ exports.tests.push(...['stop', 'restore'].map(control => ({
     await page.instruct('startInlineTranslation');
     await flushMicrotasks();
     assert.equal(calls, 1);
+    let finishNativeProof;
+    const getFrame = chrome.webNavigation.getFrame;
+    chrome.webNavigation.getFrame = (...args) => {
+      chrome.webNavigation.getFrame = getFrame;
+      return new Promise(resolve => { finishNativeProof = () => resolve(getFrame(...args)); });
+    };
     page.button(control).click();
-    assert.equal((await replies.get('END_INLINE_TRANSLATION_OPERATION')).ok, true);
+    const ended = replies.get('END_INLINE_TRANSLATION_OPERATION');
+    let acknowledged = false;
+    ended.then(() => { acknowledged = true; });
+    assert.equal(typeof finishNativeProof, 'function');
+    const [lateInitial] = await collectWorkerResponses(worker, [initialMessage], sender);
+    assert.equal(lateInitial.error?.code, 'inline.operation_ended');
+    assert.equal(calls, 1);
     release();
     const result = await replies.get('TRANSLATE_VISIBLE_BLOCK_BATCH');
-    assert.equal(result.error.code, 'inline.operation_ended');
+    assert.equal(acknowledged, false);
+    finishNativeProof();
+    assert.equal((await ended).ok, true);
+    assert.equal(result.error?.code, 'inline.operation_ended');
     assert.equal(calls, 1);
   },
 })));
@@ -3445,5 +3463,24 @@ exports.tests.push({
     release(tab);
     await restoration;
     assert.equal(page.snapshot().status, 'original');
+  },
+});
+
+exports.tests.push({
+  name: 'shortcut reports a fixed settings read failure until a successful shortcut',
+  async fn() {
+    const broadcasts = [];
+    const chrome = createPageChrome({ onStateMessage: message => broadcasts.push(message) });
+    chrome.tabs.query = async () => [{ id: 4201 }];
+    const get = chrome.storage.local.get;
+    chrome.storage.local.get = async () => { throw new Error('private settings storage detail'); };
+    const worker = helpers.createBackgroundWorker({ chrome });
+    await worker.handlers.onCommand('translate-inline', { id: 4201 });
+    assert.deepEqual(broadcasts.at(-1)?.state.inlineTranslationError, {
+      code: 'settings.unavailable', message: 'Translation settings could not be read. Try again.',
+    });
+    chrome.storage.local.get = get;
+    await worker.handlers.onCommand('translate-inline', { id: 4201 });
+    assert.equal(broadcasts.at(-1).state.inlineTranslationError, null);
   },
 });

@@ -75,13 +75,14 @@ export async function main(args = process.argv.slice(2)) {
     comparison = await runEvaluation({ output: resolve(output, 'quality'),
       experiment: createQualityExperiment({ corpus, profileKeys: qualified }),
       adapter: createBrowserAdapter({ transport: createLiveTransport({ envPath: fileURLToPath(new URL('../../.env.local', import.meta.url)) }) }), budget });
-    save('result.json', { completePlan: comparison.completePlan, qualified, budget: budget.snapshot(),
+    save('result.json', { completePlan: comparison.completePlan, comparisonEligible: comparison.comparisonEligible,
+      qualified, budget: budget.snapshot(),
       semanticReview: 'pending blinded source-based review', comparisonRuns: comparison.records.length });
     if (!comparison.completePlan) process.exitCode = 1;
   } finally {
     save('completion.json', { budget: budget.snapshot(), compatibilityRuns: probes?.records.length ?? null,
       comparisonRuns: comparison?.records.length ?? null, completePlan: comparison?.completePlan === true,
-      resumeRequiresReconciliation: true });
+      comparisonEligible: comparison?.comparisonEligible ?? null, resumeRequiresReconciliation: true });
   }
 }
 

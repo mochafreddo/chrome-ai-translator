@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const { mkdirSync, mkdtempSync, writeFileSync, chmodSync, symlinkSync, rmSync, realpathSync, statSync, existsSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, chmodSync, symlinkSync, rmSync, realpathSync, statSync, existsSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { createHash } = require('node:crypto');
@@ -271,3 +271,101 @@ exports.tests = [{
     } finally { rmSync(root, { recursive: true, force: true }); }
   },
 }];
+
+exports.tests.push({
+  name: 'quality CLI records eligible, ineligible and unstarted comparisons with accounting',
+  async fn() {
+    const { PROFILES } = await import('./integration/model-quality.mjs');
+    const profiles = PROFILES.slice(0, 2);
+    const endpoints = { data: { endpoints: [{
+      tag: 'synthetic', status: 0, context_length: 1_048_576, max_completion_tokens: 16000,
+      supported_parameters: ['structured_outputs', 'reasoning', 'response_format'],
+      pricing: { prompt: 0, completion: 0 },
+    }] } };
+    const zdr = { data: profiles.map(profile => ({ model_id: profile.model, tag: 'synthetic' })) };
+    const adapter = `
+      import { createRequire } from 'node:module';
+      import { adaptQualityRequest } from './model-quality.mjs';
+      import { coverageMatches } from './model-quality-observation.mjs';
+      const { originalBody, plainRecord } = createRequire(import.meta.url)('../model-quality.test.js');
+
+      export function createBrowserAdapter() {
+        const responses = new Map();
+        let callbacks;
+        const transport = async ({ body }) => ({ status: 200, text: async () => JSON.stringify({
+          status: 'completed', model: body.model,
+          usage: { cost: 0.0001, output_tokens_details: { reasoning_tokens: 0 } },
+          output: [{ type: 'message', content: [{ type: 'output_text',
+            text: JSON.stringify({ translations: [{ id: 'block-1', template: '번역', preservedExpressions: [] }] }),
+          }] }],
+        }) });
+        return {
+          live: true,
+          withTransport: execute => execute(transport),
+          async prepare(value) { callbacks = value; },
+          async execute(entry, record) {
+            const block = plainRecord();
+            const body = adaptQualityRequest(originalBody([block]), entry.profile);
+            if (SCENARIO === 'different' && entry.profileKey === 'gpt-6-luna') body.instructions += ' Different.';
+            record.expected = { blocks: [block] };
+            await callbacks.request({ body, networkId: entry.id,
+              fulfill: async () => { responses.set(entry.id, { valid: true }); },
+              fail() { throw new Error('Synthetic quality request was refused.'); },
+            });
+            Object.assign(record, { success: SCENARIO !== 'unstarted', protectedContent: true,
+              appliedAllBlocks: true, targetLanguagePresent: true,
+              coverage: { matched: coverageMatches(record), expectedBlocks: 1 },
+              outcomes: { translated: 1, partial: 0, pending: 0, changed: 0, failed: 0 } });
+            return { source: block.template, translated: '번역', complete: true };
+          },
+          async settle() {},
+          evidence: () => ({ requestIds: new Set(responses.keys()), responses }),
+          async close() {},
+        };
+      }
+    `;
+    withTemporaryWmt(({ root, manifestPath }) => {
+      for (const [scenario, expected] of [['same', true], ['different', false], ['unstarted', null]]) {
+        const output = join(root, scenario);
+        const preload = `
+          import { registerHooks } from 'node:module';
+          globalThis.fetch = async url => ({ ok: true, json: async () => String(url).endsWith('/endpoints/zdr')
+            ? ${JSON.stringify(zdr)} : ${JSON.stringify(endpoints)} });
+          registerHooks({ load(url, context, nextLoad) {
+            return url.endsWith('/routing-pilot-browser.mjs')
+              ? { format: 'module', shortCircuit: true, source: ${JSON.stringify(adapter.replaceAll('SCENARIO', JSON.stringify(scenario)))} }
+              : nextLoad(url, context);
+          } });
+        `;
+        const cli = join(__dirname, 'integration', 'model-quality.live.mjs');
+        const execution = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload),
+          cli, '--output', output, '--wmt-corpus', manifestPath, '--budget-usd', '5'], { encoding: 'utf8', timeout: 10000 });
+        assert.ifError(execution.error);
+        assert.equal(execution.status, expected === null ? 1 : 0, execution.stderr);
+        const read = (...parts) => JSON.parse(readFileSync(join(output, ...parts), 'utf8'));
+        const completion = read('completion.json');
+        assert.equal(completion.comparisonEligible, expected);
+        assert.equal(completion.completePlan, expected !== null);
+        assert.equal(completion.budget.reservedUsd, 0);
+        assert.ok(completion.budget.spentUsd > 0);
+        if (expected === null) {
+          assert.match(execution.stderr, /safe qualified comparison/);
+          assert.equal(completion.comparisonRuns, null);
+          assert.equal(existsSync(join(output, 'result.json')), false);
+        } else {
+          assert.equal(read('result.json').comparisonEligible, expected);
+          assert.equal(read('quality', 'summary.json').initialInputsMatched, expected);
+        }
+        for (const phase of expected === null ? ['compatibility'] : ['compatibility', 'quality']) {
+          const accounting = readdirSync(join(output, phase)).filter(name => name.startsWith('accounting-'));
+          assert.ok(accounting.length > 0);
+          for (const name of accounting) {
+            const record = read(phase, name).request;
+            assert.equal(record.accounted, true);
+            assert.equal(record.cost, 0.0001);
+          }
+        }
+      }
+    });
+  },
+});

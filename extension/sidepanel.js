@@ -39,7 +39,7 @@ function getInlineTranslationPanelViewModel({
 } = {}) {
   const status = snapshot?.status || 'original';
   const { isActive, canStop, canRestore } =
-    getInlineTranslationControlAvailability(status, snapshot?.endUnconfirmed);
+    getInlineTranslationControlAvailability(status, snapshot?.endUnconfirmed, snapshot?.pendingRestoreCount);
   // Start is not among the rules — it stays pressable in every status — so what the tab's
   // status decides here is only which of the two things the label promises.
   const startText = isActive ? 'Scan visible text' : 'Translate visible text';
@@ -50,8 +50,8 @@ function getInlineTranslationPanelViewModel({
   // is a separate axis, and holding it on one tab grants nothing on another. So the
   // section dims all three and asks for the one thing that does help, rather than taking a
   // click and reporting the failure afterwards.
-  if (['content_script_not_ready', 'content_script_injection_failed', 'document.unavailable']
-    .includes(invocationErrorCode)) {
+  if (['content_script_not_ready', 'content_script_injection_failed', 'document.unavailable'].includes(invocationErrorCode) ||
+      (!hasPageAccess && invocationErrorCode === 'settings.unavailable')) {
     return {
       startText,
       startDisabled: true,
@@ -94,6 +94,10 @@ function getInlineTranslationPanelViewModel({
     };
   }
 
+  const pending = snapshot?.pendingRestoreCount;
+  const restoreProgress = pending > 0
+    ? `${pending} ${pending === 1 ? 'block' : 'blocks'} awaiting original text restoration. Try again when visible.`
+    : '';
   return {
     startText,
     // A tab out of reach is the one thing that dims Start, and it returned above; on a tab
@@ -101,7 +105,7 @@ function getInlineTranslationPanelViewModel({
     startDisabled: false,
     stopDisabled: !canStop,
     restoreDisabled: !canRestore,
-    statusText: snapshot?.progress || '',
+    statusText: [snapshot?.progress, restoreProgress].filter(Boolean).join('\n'),
     // Newest first. The panel's own account of the click it just made comes ahead of a
     // shortcut press the worker recorded before it, and a control the tab never received
     // leaves no page state behind to report either of them.

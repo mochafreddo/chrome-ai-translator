@@ -247,3 +247,6 @@ exports.tests = [{
     assert.equal(result.diagnostic.structure.status, 'unsafe');
   },
 }];
+
+exports.originalBody = originalBody;
+exports.plainRecord = plainRecord;

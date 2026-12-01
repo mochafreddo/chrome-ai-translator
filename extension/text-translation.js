@@ -1,7 +1,7 @@
 (function initTextTranslationPage() {
   const contract = globalThis.ChromeAiTranslatorTextTranslationRequest;
   const { startJob, readRetainedState } = globalThis.ChromeAiTranslatorTextTranslationProgress;
-  const { DEFAULT_MODEL, OPENROUTER_MODEL } = globalThis.ChromeAiTranslatorDefaultModel;
+  const { DEFAULT_MODEL, OPENROUTER_MODEL, normalizeOpenAIModel } = globalThis.ChromeAiTranslatorDefaultModel;
   const { getTargetLanguageCode } = globalThis.ChromeAiTranslatorTranslationSettings;
   const get = id => document.getElementById(id);
   const draftFields = { sourceLanguage: 'auto', targetLanguage: 'Korean', model: DEFAULT_MODEL };
@@ -297,10 +297,11 @@
       const submitted = { ...openaiEdits };
       const next = { service: settings.service, targetLanguage: settings.targetLanguage, tone: settings.tone };
       if (submitted.model) {
-        if (!openaiModel.trim() || openaiModel.length > contract.MAX_SETTING_LENGTH) {
+        const model = normalizeOpenAIModel(openaiModel);
+        if (!model || openaiModel.length > contract.MAX_SETTING_LENGTH) {
           throw new Error('Choose a valid OpenAI model.');
         }
-        next.model = openaiModel.trim();
+        next.model = model;
       }
       if (submitted.reasoningEffort) next.reasoningEffort = openaiReasoningEffort;
       const response = await chrome.runtime.sendMessage({ type: 'SAVE_SETTINGS', settings: next });

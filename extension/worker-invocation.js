@@ -88,7 +88,13 @@
       const current = () => isCurrent(documentId);
       const settledSettings = await settingsRequest;
       if (!current()) return;
-      if (settledSettings.error) throw settledSettings.error;
+      if (settledSettings.error) {
+        if (trigger === 'command') inlineErrors.set(tabId, {
+          code: 'settings.unavailable',
+          message: 'Translation settings could not be read. Try again.',
+        });
+        return;
+      }
       const settings = settledSettings.settings;
       function assertCurrent() {
         if (!current()) throw Object.assign(new Error('The original document is no longer open.'), { code: 'document.departed' });

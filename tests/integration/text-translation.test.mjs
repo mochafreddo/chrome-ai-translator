@@ -14,6 +14,9 @@ try {
       const source = document.getElementById('sourceText');
       source.value = ${JSON.stringify(SOURCE)};
       source.dispatchEvent(new Event('input', { bubbles: true }));
+      const model = document.getElementById('model');
+      model.value = '  text-openai-synthetic  ';
+      model.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     await wait(100);
     check('page opening and input send no requests', requests.length === 0);

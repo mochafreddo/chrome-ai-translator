@@ -11,6 +11,7 @@ try {
     chrome.webNavigation.onCommitted.addListener(details => {
       if (details.frameId === 0) globalThis.retentionNavigationEvents.push({ tabId: details.tabId, documentId: details.documentId });
     });`);
+  const bookmark = browser.url + '#sourceText';
   await page.navigate(browser.url);
   if (!await browser.ready()) throw new Error('Translation page unavailable: ' +
     JSON.stringify(await page.evaluate(`(async () => {
@@ -32,11 +33,12 @@ try {
   await save('Retained draft');
   await page.evaluate(`document.getElementById('targetLanguage').value = 'Japanese';
     document.getElementById('targetLanguage').dispatchEvent(new Event('change', { bubbles: true }));`);
-  await page.navigate(browser.url);
-  check('idle draft and page settings survive a real reload without a request', await browser.ready() &&
+  await page.navigate('about:blank');
+  await page.navigate(bookmark);
+  check('a bookmarked page restores its draft and settings without a request', await browser.ready() &&
     await page.evaluate("document.getElementById('sourceText').value === 'Retained draft' && document.getElementById('targetLanguage').value === 'Japanese'") && requests.length === 0);
   check('native extension context identifies a new document after reload',
-    await page.evaluate(`chrome.runtime.getContexts({ contextTypes: ['TAB'], tabIds: [${tabId}] }).then(contexts => contexts.length === 1 && contexts[0].frameId === 0 && contexts[0].documentUrl === ${JSON.stringify(browser.url)} && contexts[0].documentId !== ${JSON.stringify(documentId)})`));
+    await page.evaluate(`chrome.runtime.getContexts({ contextTypes: ['TAB'], tabIds: [${tabId}] }).then(contexts => contexts.length === 1 && contexts[0].frameId === 0 && contexts[0].documentUrl === ${JSON.stringify(bookmark)} && contexts[0].documentId !== ${JSON.stringify(documentId)})`));
   console.log('INFO Text Translation retention - extension onCommitted events: ' +
     await worker.evaluate(`globalThis.retentionNavigationEvents.filter(event => event.tabId === ${tabId}).length`));
 

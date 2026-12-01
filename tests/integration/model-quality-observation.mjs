@@ -22,9 +22,8 @@ export async function prepareQualityPage() {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let textNodes = 0;
   while (walker.nextNode()) textNodes += 1;
-  const scansNeeded = Math.ceil(textNodes / 1200) + 1;
+  let scans = 0;
   await new Promise((resolve, reject) => {
-    let scans = 0;
     const scanner = globalThis.ChromeAiTranslatorInlineViewport.createInlineViewport({
       session: { operationId: 1, status: 'active', isCurrent: () => true, resetQueue() {},
         admit(node) {
@@ -35,12 +34,13 @@ export async function prepareQualityPage() {
             template: value.template, atoms: value.atoms, contract: value.contract,
           });
         } },
-      onScan() {
+      onScan(continuing) {
         scans += 1;
-        queueMicrotask(() => {
-          if (scans >= scansNeeded) { clearTimeout(timer); scanner.stop(); resolve(); }
-          else scanner.rescan();
-        });
+        if (!continuing) {
+          clearTimeout(timer);
+          scanner.stop();
+          resolve();
+        }
       },
     });
     const timer = setTimeout(() => { scanner.stop(); reject(new Error('Source census timed out.')); }, 10000);
@@ -69,7 +69,7 @@ export async function prepareQualityPage() {
     }
   }
   globalThis.modelQualityExpectedNodes = [...blocks.keys()];
-  return { blocks: [...blocks.values()], protected: readProtectedPage(root), census, textNodes, scansNeeded };
+  return { blocks: [...blocks.values()], protected: readProtectedPage(root), census, textNodes, scans };
 }
 
 export function coverageMatches(record) {

@@ -75,9 +75,14 @@
     }
 
     async function endOperation(tabId, expectedDocumentId, operationId) {
+      const markEnded = tracked => {
+        if (operationId !== null) tracked.endedThrough = Math.max(tracked.endedThrough || 0, operationId);
+      };
+      const known = tabs.get(tabId);
+      if (known?.documentId === expectedDocumentId) markEnded(known);
       const tracked = await identify(tabId, expectedDocumentId);
       if (tabs.get(tabId) !== tracked) throw documentEnded();
-      if (operationId !== null) tracked.endedThrough = Math.max(tracked.endedThrough || 0, operationId);
+      markEnded(tracked);
     }
 
     async function beginRequest(tabId, expectedDocumentId, operationId) {
