@@ -1152,6 +1152,7 @@ exports.tests = [
       const originals = [
         ['label', 'recommended'],
         ['repaired', 'Optional'],
+        ['read', 'Read'],
         ['translated', 'Required'],
         ['korean', '이미 한국어'],
         ['syntax', 'owner/repository'],
@@ -1164,7 +1165,7 @@ exports.tests = [
       document.body.appendChild(block);
       const syntax = codec.serializeBlock(block);
       assert.equal(syntax.ok, true);
-      const initial = ['recommended', 'Optional', '필수', '이미 한국어', syntax.template, 'Visual Studio Code'];
+      const initial = ['recommended', 'Optional', 'READ', '필수', '이미 한국어', syntax.template, 'Visual Studio Code'];
       const calls = [];
       const records = originals.map(([id, source]) => id === 'syntax'
         ? { id, template: syntax.template, atoms: syntax.atoms, contract: syntax.contract, repair: null }
@@ -1174,14 +1175,15 @@ exports.tests = [
         return response(calls.length === 1
           ? originals.map(([id], index) => ({ id, template: initial[index], namesOnly: id === 'name' }))
           : [{ id: 'label', template: 'recommended', namesOnly: false },
-            { id: 'repaired', template: '선택 사항', namesOnly: false }]);
+            { id: 'repaired', template: '선택 사항', namesOnly: false },
+            { id: 'read', template: '읽기', namesOnly: false }]);
       });
-      assert.deepEqual(calls, [originals.map(([id]) => id), ['label', 'repaired']]);
+      assert.deepEqual(calls, [originals.map(([id]) => id), ['label', 'repaired', 'read']]);
       assert.equal(results[0].disposition, 'reject');
       assert.equal(results[0].terminalCode, 'quality.target_language_missing');
       assert.equal('template' in results[0], false);
       assert.deepEqual(results.slice(1).map(({ disposition, template }) => [disposition, template]),
-        ['선택 사항', ...initial.slice(2)].map(template => ['apply', template]));
+        ['선택 사항', '읽기', ...initial.slice(3)].map(template => ['apply', template]));
     },
   },
   {

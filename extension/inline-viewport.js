@@ -223,7 +223,9 @@
         const range = platform.document.createRange();
         range.selectNodeContents(textNode);
         const fragments = range.getClientRects();
-        for (const rect of fragments) {
+        // TODO: #164 - Split large clipped ranges if prose beyond the structure limit needs deferred inspection.
+        for (let index = 0; index < fragments.length && index < inlineBlockCodec.MAX_STRUCTURE_NODES; index += 1) {
+          const rect = fragments[index];
           const left = Math.max(clip.left, rect.left);
           const right = Math.min(clip.right, rect.right);
           const top = Math.max(clip.top, rect.top);

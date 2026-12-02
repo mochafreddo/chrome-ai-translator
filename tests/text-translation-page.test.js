@@ -1396,6 +1396,26 @@ exports.tests.push({
     assert.equal(restored.element('translatedText').value, '앞\u2029중간뒤\r\n끝');
   },
 }, {
+  name: 'Text Translation can save a reasoning edit with an unchanged invalid default model',
+  async fn() {
+    const page = await openPage();
+    const legacy = 'm'.repeat(201);
+    await page.platform.chrome.storage.local.set({ settings: { model: legacy } });
+    const restored = await page.reload();
+    assert.equal(restored.element('model').value, legacy);
+    restored.element('reasoningEffort').value = 'high';
+    restored.event('reasoningEffort', 'change');
+    restored.event('translationSettings', 'change');
+    restored.event('btnSaveDefaults', 'click');
+    await restored.flush();
+    const submission = restored.messages.find(({ type }) => type === 'SAVE_SETTINGS');
+    assert.equal(submission?.settings.reasoningEffort, 'high');
+    assert.equal(Object.hasOwn(submission.settings, 'model'), false);
+    const { settings } = await restored.send({ type: 'GET_SETTINGS' });
+    assert.equal(settings.model, legacy);
+    assert.equal(settings.reasoningEffort, 'high');
+  },
+}, {
   name: 'Text Translation validates the same normalized model and target lengths as Options',
   async fn() {
     const page = await openPage();

@@ -165,6 +165,30 @@ exports.tests = [...['same', 'changed', 'page edit'].map(mode => ({
     } finally { f.operation.stop(); }
   },
 })), {
+  name: 'restart does not count a translated block whose page button became unsupported',
+  async fn() {
+    const f = createOperationFixture();
+    const button = f.document.createElement('button');
+    button.setAttribute('type', 'button');
+    button.textContent = 'Details';
+    f.block.appendChild(button);
+    try {
+      await f.control('authorize');
+      await f.control('start');
+      const record = f.pending[0].message.records[0];
+      await f.settle(0, { template: translatedTemplate(record) + record.atoms.at(-1).token });
+      const translated = f.block.textContent;
+      assert.match(translated, /추론 모델/);
+      await f.control('stop');
+      button.setAttribute('type', 'submit');
+      await f.control('start');
+      assert.doesNotMatch(f.operation.getStatus().progress, /Translated 1/);
+      assert.equal(f.pending.length, 1);
+      assert.equal(button.getAttribute('type'), 'submit');
+      assert.equal(f.block.textContent, translated);
+    } finally { f.operation.stop(); }
+  },
+}, {
   name: 'a queued paragraph can be submitted once after detachment and rediscovery',
   async fn() {
     const f = createOperationFixture();

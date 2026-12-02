@@ -80,6 +80,7 @@
       operationId,
       session,
       byBlock: new WeakMap(),
+      deferredTranslations: new WeakMap(),
       records: [],
       queue: [],
       inFlight: 0,
@@ -747,6 +748,12 @@
       return true;
     }
 
+    function carryTranslation(record) {
+      operation.byBlock.set(record.snapshot.blockElement, record);
+      operation.records.push(record);
+      cacheTranslation(operation, record);
+    }
+
     // Each block the visit translated is either carried into the new operation, when it was
     // translated under these settings and the page still shows that translation, or put back,
     // when it was translated under other settings. A carried block is already translated, so
@@ -762,13 +769,13 @@
         if (!blockElement?.isConnected || !isTranslatedState(record.state)) continue;
         if (pendingRestores.get(blockElement) === record) operation.byBlock.set(blockElement, record);
         if (!inlineBlockCodec.matchesAppliedGraph(record.snapshot)) continue;
-        operation.byBlock.set(blockElement, record);
         if (hasSettingsSignatureMismatch(operation, record)) {
-          restorePriorTranslation(record);
-        } else {
-          operation.records.push(record);
-          cacheTranslation(operation, record);
+          if (restorePriorTranslation(record)) continue;
+        } else if (inlineBlockCodec.matchesAppliedOwnership(record.snapshot)) {
+          carryTranslation(record);
+          continue;
         }
+        operation.deferredTranslations.set(blockElement, record);
       }
       return operationId;
     }
@@ -898,9 +905,19 @@
           if (inlineBlockCodec.matchesAppliedGraph(pending.snapshot)) return null;
           pendingRestores.delete(blockElement);
         }
-        const existing = operation.byBlock.get(blockElement);
-        if (isTranslatedState(existing?.state) && hasSettingsSignatureMismatch(operation, existing) &&
-            inlineBlockCodec.matchesAppliedGraph(existing.snapshot) && !restorePriorTranslation(existing)) return null;
+        const deferred = operation.deferredTranslations.get(blockElement);
+        if (deferred && inlineBlockCodec.matchesAppliedGraph(deferred.snapshot)) {
+          if (hasSettingsSignatureMismatch(operation, deferred)) {
+            if (!restorePriorTranslation(deferred)) return null;
+          } else {
+            if (inlineBlockCodec.matchesAppliedOwnership(deferred.snapshot)) {
+              operation.deferredTranslations.delete(blockElement);
+              carryTranslation(deferred);
+            }
+            return null;
+          }
+        }
+        operation.deferredTranslations.delete(blockElement);
         return admitBlock(operation, blockElement, revisitInitialRejections);
       },
       hasInitialRejections: () => operation.records.some(record =>

@@ -125,7 +125,7 @@
     'to', 'use', 'uses', 'with', 'you', 'your',
   ]);
 
-  const ENGLISH_LABELS = new Set(['optional', 'recommended', 'required']);
+  const ENGLISH_LABELS = new Set(['continue', 'details', 'download', 'optional', 'overview', 'recommended', 'required', 'settings']);
 
   function validationError(code, message) {
     const error = new Error(message);
@@ -270,8 +270,9 @@
       outputLetterCount,
       outputHangulCount,
     });
-    const unchangedLabel = output.trim() === source.trim() &&
-      ENGLISH_LABELS.has(sourceProse.trim().toLowerCase());
+    const sourceLabel = sourceProse.trim().toLowerCase();
+    const unchangedLabel = output.trim().toLowerCase() === source.trim().toLowerCase() &&
+      (ENGLISH_MARKERS.has(sourceLabel) || ENGLISH_LABELS.has(sourceLabel));
     // TODO: #160 - The casing bound refuses lowercase-initial names such as npm or iOS even when declared; replace it with a bound that admits them once a real case appears.
     if (
       namesOnly && !unchangedLabel &&

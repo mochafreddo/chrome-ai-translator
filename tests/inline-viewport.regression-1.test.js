@@ -41,6 +41,15 @@ exports.tests = [{
       assert.equal(viewport.isEligibleElement(paragraph, paragraph.firstChild), false);
       assert.equal(viewport.isEligibleElement(paragraph), false);
       assert.deepEqual(session.takeBatch().map(({ id }) => id), []);
+      let inspected = 0;
+      fragments = new Proxy(Array(5000).fill(rect(40, 60, 82, 75)), {
+        get(rectangles, key) {
+          if (typeof key === 'string' && /^\d+$/.test(key)) inspected += 1;
+          return Reflect.get(rectangles, key);
+        },
+      });
+      assert.equal(viewport.isEligibleElement(paragraph), false);
+      assert.ok(inspected > 0 && inspected <= 4096);
     } finally { viewport.stop(); }
   },
 }, {

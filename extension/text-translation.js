@@ -302,10 +302,12 @@
     savingDefaults = true;
     get('btnSaveDefaults').disabled = true;
     try {
-      const settings = readSettings();
+      const { service, targetLanguage, tone } = readInputSettings();
+      const normalizedTarget = normalizeBoundedSetting(targetLanguage);
+      if (!normalizedTarget) throw new Error('Choose a valid target language.');
       rememberOpenai();
       const submitted = { ...openaiEdits };
-      const next = { service: settings.service, targetLanguage: settings.targetLanguage, tone: settings.tone };
+      const next = { service, targetLanguage: normalizedTarget, tone };
       if (submitted.model) {
         const model = normalizeBoundedSetting(openaiModel);
         if (!model) {
