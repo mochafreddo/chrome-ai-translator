@@ -146,7 +146,12 @@ async function main() {
       }
     });
   })()`);
-  await panel.evaluate("document.getElementById('btnInlineStop').click()");
+  assert.ok(await until(() => panel.evaluate(`(() => {
+    const button = document.getElementById('btnInlineStop');
+    if (button.disabled) return false;
+    button.click();
+    return true;
+  })()`), 5000, 100), 'Panel enables Stop for the active Operation');
   assert.ok(await until(() => panel.evaluate("document.getElementById('inlineStatus').textContent.includes('stopped')"), 5000, 100),
     'Panel displays stopped Inline Translation');
   await panel.evaluate("document.getElementById('btnInlineTranslate').click()");
