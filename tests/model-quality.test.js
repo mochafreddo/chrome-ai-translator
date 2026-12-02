@@ -55,8 +55,8 @@ function originalBody(records = [plainRecord()]) {
                     outputStart: { type: 'integer' }, outputEnd: { type: 'integer' },
                     meaningStart: { type: 'integer' }, meaningEnd: { type: 'integer' } },
                   required: ['source', 'meaning', 'sourceStart', 'sourceEnd', 'outputStart', 'outputEnd', 'meaningStart', 'meaningEnd'] },
-              } },
-              required: ['id', 'template', 'preservedExpressions'],
+              }, namesOnly: { type: 'boolean' } },
+              required: ['id', 'template', 'preservedExpressions', 'namesOnly'],
             },
           },
         },
@@ -67,7 +67,7 @@ function originalBody(records = [plainRecord()]) {
 }
 
 function response(translations) {
-  return JSON.stringify({ translations: translations.map(item => ({ preservedExpressions: [], ...item })) });
+  return JSON.stringify({ translations: translations.map(item => ({ preservedExpressions: [], namesOnly: false, ...item })) });
 }
 
 exports.name = 'model quality';
