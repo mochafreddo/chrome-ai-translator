@@ -3420,10 +3420,11 @@ exports.tests.push({
     const page = createContentPage(f);
     page.inject();
     chrome.tabs.sendMessage = async (_tabId, message) => page.message(message);
-    const tab = { id: 4201, documentId: sender.documentId };
+    const tab = { id: 4201 };
     let query = async () => tab;
     const panel = createTabStateController({
       queryActiveTab: () => query(),
+      readDocumentId: async () => sender.documentId,
       sendMessage: message => sendTextMessage(worker, message, {}),
       render() {},
     });
