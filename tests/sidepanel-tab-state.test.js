@@ -86,6 +86,26 @@ function domPanel() {
 exports.name = 'sidepanel tab state';
 exports.tests = [
 {
+    name: 'periodic polling does not supersede a pending activation lookup',
+    async fn() {
+      const panel = domPanel();
+      await settle();
+      const activation = deferred();
+      const periodic = deferred();
+      let reads = 0;
+      panel.setFrame(() => ++reads === 1 ? activation.promise : periodic.promise);
+      panel.activate(2);
+      await settle();
+      panel.poll();
+      await settle();
+      activation.resolve({ documentId: 'doc-2' });
+      await settle();
+      assert.equal(panel.element('inlineStatus').textContent, 'inline 2');
+      assert.equal(panel.sent.at(-1).documentId, 'doc-2');
+      periodic.resolve({ documentId: 'doc-2' });
+      await settle();
+    },
+  }, {
     name: 'activation cannot publish an old Inline error or forward a click while its document is unknown',
     async fn() {
       const panel = domPanel();
@@ -214,6 +234,27 @@ function modulePanel() {
     setQuery(fn) { query = fn; }, setSend(fn) { send = fn; },
     activate(id, windowId = 10) { if (windowId === 10) active = id; return controller.activate({ tabId: id, windowId }); } };
 }
+
+exports.tests.push({
+  name: 'a slow initial active tab query survives later polling ticks',
+  async fn() {
+    const panel = modulePanel();
+    const first = deferred();
+    let queries = 0;
+    panel.setQuery(() => {
+      queries += 1;
+      return first.promise;
+    });
+    const starting = panel.controller.start(10);
+    const later = [panel.controller.refresh(true), panel.controller.refresh(true)];
+    first.resolve({ id: 1 });
+    await Promise.all([starting, ...later]);
+    assert.equal(queries, 1);
+    assert.equal(panel.display().tabId, 1);
+    assert.equal(panel.display().inline.snapshot.progress, 'inline 1');
+    assert.deepEqual(panel.sent.map(({ type }) => type), ['GET_STATE', 'GET_INLINE_TRANSLATION_STATE']);
+  },
+});
 
 exports.tests.push({
   name: 'Inline control requires another click when its query discovers a different tab',

@@ -92,7 +92,10 @@
     }
     const job = value.job ? readJob(value.job, interrupted) : null;
     return { source: value.source, settings, openaiModel: value.openaiModel,
-      openaiReasoningEffort: value.openaiReasoningEffort, job };
+      openaiReasoningEffort: value.openaiReasoningEffort, openaiEdits: {
+        model: value.openaiEdits?.model === true,
+        reasoningEffort: value.openaiEdits?.reasoningEffort === true,
+      }, job };
   }
 
   function serializeRetainedState(value, options) {

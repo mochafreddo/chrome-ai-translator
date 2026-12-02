@@ -229,7 +229,7 @@
       operation.queue.splice(queuePosition, 1);
       existing.state = 'original';
     }
-    if (isTranslatedState(existing?.state) && inlineBlockCodec.matchesAppliedOwnership(existing.snapshot)) {
+    if (isTranslatedState(existing?.state) && inlineBlockCodec.matchesAppliedGraph(existing.snapshot)) {
       return null;
     }
     if (skipPreservedOnlyBlock(operation, blockElement)) return null;
@@ -738,6 +738,15 @@
       );
     }
 
+    function restorePriorTranslation(record) {
+      if (!inlineBlockCodec.restoreBlock(record.snapshot).ok) return false;
+      const block = record.snapshot.blockElement;
+      record.state = 'original';
+      pendingRestores.delete(block);
+      operation.byBlock.delete(block);
+      return true;
+    }
+
     // Each block the visit translated is either carried into the new operation, when it was
     // translated under these settings and the page still shows that translation, or put back,
     // when it was translated under other settings. A carried block is already translated, so
@@ -752,19 +761,14 @@
         const blockElement = record.snapshot?.blockElement;
         if (!blockElement?.isConnected || !isTranslatedState(record.state)) continue;
         if (pendingRestores.get(blockElement) === record) operation.byBlock.set(blockElement, record);
-        const owned = inlineBlockCodec.matchesAppliedOwnership(record.snapshot);
-        if ((record.translationSettingsSignature || '') !== signature) {
-          if (owned && inlineBlockCodec.restoreBlock(record.snapshot).ok) {
-            record.state = 'original';
-            pendingRestores.delete(blockElement);
-            if (operation.byBlock.get(blockElement) === record) operation.byBlock.delete(blockElement);
-          }
-          continue;
-        }
-        if (!owned) continue;
+        if (!inlineBlockCodec.matchesAppliedGraph(record.snapshot)) continue;
         operation.byBlock.set(blockElement, record);
-        operation.records.push(record);
-        cacheTranslation(operation, record);
+        if (hasSettingsSignatureMismatch(operation, record)) {
+          restorePriorTranslation(record);
+        } else {
+          operation.records.push(record);
+          cacheTranslation(operation, record);
+        }
       }
       return operationId;
     }
@@ -894,6 +898,9 @@
           if (inlineBlockCodec.matchesAppliedGraph(pending.snapshot)) return null;
           pendingRestores.delete(blockElement);
         }
+        const existing = operation.byBlock.get(blockElement);
+        if (isTranslatedState(existing?.state) && hasSettingsSignatureMismatch(operation, existing) &&
+            inlineBlockCodec.matchesAppliedGraph(existing.snapshot) && !restorePriorTranslation(existing)) return null;
         return admitBlock(operation, blockElement, revisitInitialRejections);
       },
       hasInitialRejections: () => operation.records.some(record =>

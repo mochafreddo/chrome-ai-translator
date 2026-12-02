@@ -102,6 +102,20 @@ try {
   assert.deepEqual(result.admissions, [...valid, 'runtime.unsupported_block']);
   assert.deepEqual(result.sent, valid, 'The wide candidate is refused without stopping later scan work');
   console.log('PASS performance - bounded DOM continuation and synchronous layout reads');
+  const clipping = await ctx.page.evaluate(`(() => {
+    document.body.innerHTML = '<main><section style="overflow:hidden;height:36px;width:240px">' +
+      '<p id="visible" style="margin:0;line-height:24px">Visible sample for this layout.</p>' +
+      '<p id="partial" style="margin:0;line-height:24px">Partly visible sample for this layout.</p>' +
+      '<p id="clipped" style="margin:0;line-height:24px">Third sample for this layout.</p></section></main>';
+    const session = ChromeAiTranslatorInlineTranslationSession.createInlineTranslationSession();
+    session.begin({});
+    const viewport = ChromeAiTranslatorInlineViewport.createInlineViewport({ session });
+    try {
+      return ['visible', 'partial', 'clipped'].map(id => viewport.isEligibleElement(document.getElementById(id)));
+    } finally { viewport.stop(); }
+  })()`);
+  assert.deepEqual(clipping, [true, true, false], 'Only fully clipped own prose is ineligible');
+  console.log('PASS performance - local clipped layout keeps visible and partially visible prose eligible');
   const cached = await ctx.page.evaluate(`(() => {
     document.body.innerHTML = '<main></main>';
     const root = document.querySelector('main');

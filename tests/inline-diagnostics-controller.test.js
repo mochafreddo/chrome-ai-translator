@@ -239,7 +239,36 @@ module.exports = {
       },
     },
     {
-      name: 'a retained runtime write with failed cleanup still releases the reservation',
+      name: 'detailed final survives eviction failure and a later write retries cleanup',
+      async fn() {
+        let rejectCleanup = false;
+        const platform = createPlatform({ beforeRemove(name) {
+          if (name === 'local' && rejectCleanup) throw new Error('eviction unavailable');
+        } });
+        const diagnostics = controller.createInlineDiagnostics(platform);
+        const run = await beginModel(diagnostics);
+        const obsoleteKey = 'inlineTranslationLogs';
+        await platform.chrome.storage.local.set({ [obsoleteKey]: [] });
+        rejectCleanup = true;
+        run.modelAttempt();
+        const [translated] = await run.complete([{ ...result, attemptCount: 2 }]);
+        assert.match(translated.correlationToken, protocol.uuidV4Pattern);
+        assert.equal(translated.diagnosticsUnavailable, undefined);
+        const [detail] = (await storageDiagnostics.loadDiagnostics(platform.chrome)).runs;
+        assert.equal(detail.outcome, 'done');
+        assert.equal(detail.blocks.length, 1);
+        assert.equal(detail.summary.modelRequestAttempts, 2);
+        assert.deepEqual(await platform.chrome.storage.local.get([obsoleteKey]), { [obsoleteKey]: [] });
+
+        rejectCleanup = false;
+        const next = await beginModel(diagnostics);
+        await next.complete([result]);
+        assert.deepEqual(await platform.chrome.storage.local.get([obsoleteKey]), {});
+        assert.equal((await storageDiagnostics.loadDiagnostics(platform.chrome)).runs.length, 2);
+      },
+    },
+    {
+      name: 'a retained runtime write with failed cleanup still consumes its reservation',
       async fn() {
         let rejectCleanup = false;
         const platform = createPlatform({ beforeRemove() {
@@ -252,10 +281,9 @@ module.exports = {
         await platform.chrome.storage.local.set({ inlineTranslationLogs: [] });
         rejectCleanup = true;
         const report = { ...context, outcomes: [{ code: 'runtime.apply_failed', correlationToken: translated.correlationToken }] };
-        assert.deepEqual(await diagnostics.recordRuntime(report), { ok: false });
+        assert.deepEqual(await diagnostics.recordRuntime(report), { ok: true });
         assert.equal((await storageDiagnostics.loadDiagnostics(platform.chrome)).runs[0].outcome, 'failed');
         rejectCleanup = false;
-        assert.deepEqual(await diagnostics.recordRuntime(report), { ok: true });
         assert.deepEqual(await diagnostics.recordRuntime(report), { ok: false });
       },
     },

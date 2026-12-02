@@ -123,6 +123,8 @@ function createTabStateController({ queryActiveTab, readDocumentId, sendMessage:
   const sendMessage = (message) => send({ ...message, ...(documentId ? { documentId } : {}) });
   let selection = {};
   let queryVersion = 0;
+  let periodicQueryPending = false;
+  let activationQuery = null;
   let stateRequest = null;
   let inlineRequest = null;
   let inlineControl = null;
@@ -227,8 +229,16 @@ function createTabStateController({ queryActiveTab, readDocumentId, sendMessage:
       }).catch(() => {}),
     ]);
   }
-  async function refresh() {
-    if (await resolveTab()) await refreshSelected(null, true);
+  async function refresh(periodic = false) {
+    if (periodic && (periodicQueryPending || activationQuery !== null)) return;
+    if (periodic) periodicQueryPending = true;
+    let selected;
+    try {
+      selected = await resolveTab();
+    } finally {
+      if (periodic) periodicQueryPending = false;
+    }
+    if (selected) await refreshSelected(null, true);
   }
   async function runInlineControl(control) {
     if (!documentId) return;
@@ -265,14 +275,19 @@ function createTabStateController({ queryActiveTab, readDocumentId, sendMessage:
   return {
     start(ownWindowId) {
       windowId = ownWindowId;
-      return refresh();
+      return refresh(true);
     },
     refresh,
     async activate(info) {
       if (info.windowId !== windowId) return;
-      const version = ++queryVersion;
+      const version = activationQuery = ++queryVersion;
       select(info.tabId);
-      const currentDocument = await readDocumentId(info.tabId);
+      let currentDocument;
+      try {
+        currentDocument = await readDocumentId(info.tabId);
+      } finally {
+        if (activationQuery === version) activationQuery = null;
+      }
       if (version !== queryVersion) return;
       select(info.tabId, currentDocument);
       return refreshSelected();
@@ -280,6 +295,7 @@ function createTabStateController({ queryActiveTab, readDocumentId, sendMessage:
     navigate(info) {
       if (info.tabId !== tabId || info.frameId !== 0 || info.documentId === documentId) return;
       ++queryVersion;
+      activationQuery = null;
       select(tabId, info.documentId);
       return refreshSelected();
     },
@@ -359,7 +375,7 @@ if (hasDocument) {
     );
     chrome.webNavigation.onCommitted.addListener(info => tabState.navigate(info)?.catch(() => {}));
     const initialRefresh = tabState.start(ownWindow.id);
-    setInterval(() => tabState.refresh().catch(() => {}), 1000);
+    setInterval(() => tabState.refresh(true).catch(() => {}), 1000);
     await initialRefresh;
   })().catch(() => {});
 }

@@ -153,6 +153,27 @@ exports.tests = [
     },
   },
   {
+    name: 'validates submitted settings only and leaves old invalid values editable',
+    async fn() {
+      const legacy = 'a'.repeat(201);
+      const boundary = 'b'.repeat(200);
+      const { lifecycle, snapshot } = createLifecycle({
+        settings: { apiKey: 'synthetic', model: legacy, targetLanguage: legacy },
+      });
+      await assert.rejects(lifecycle.save({ model: legacy }));
+      await assert.rejects(lifecycle.save({ targetLanguage: legacy }));
+      await assert.rejects(lifecycle.save({ model: 123 }));
+      await lifecycle.save({ tone: 'formal' });
+      assert.equal(snapshot().settings.model, legacy);
+      assert.equal(snapshot().settings.targetLanguage, legacy);
+      await lifecycle.clearKey();
+      assert.equal(snapshot().settings.apiKey, undefined);
+      await lifecycle.save({ model: ' ' + boundary + ' ', targetLanguage: ' ' + boundary + ' ' });
+      assert.equal(snapshot().settings.model, boundary);
+      assert.equal(snapshot().settings.targetLanguage, boundary);
+    },
+  },
+  {
     name: 'normalizes legacy Button Visibility and persists only the selected choice',
     async fn() {
       for (const [settings, expected] of [[{ inlineAutoShow: true }, 'allPages'],

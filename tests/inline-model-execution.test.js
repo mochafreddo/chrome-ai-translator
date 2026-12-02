@@ -1147,6 +1147,44 @@ exports.tests = [
     },
   },
   {
+    name: 'repairs unchanged ordinary Korean-target labels without retrying valid siblings',
+    async fn() {
+      const originals = [
+        ['label', 'recommended'],
+        ['repaired', 'Optional'],
+        ['translated', 'Required'],
+        ['korean', '이미 한국어'],
+        ['syntax', 'owner/repository'],
+        ['name', 'Visual Studio Code'],
+      ];
+      const { document, element, text } = createTestDocument();
+      const link = element('a', text('owner/repository'));
+      link.setAttribute('href', 'https://github.com/owner/repository');
+      const block = element('dd', link);
+      document.body.appendChild(block);
+      const syntax = codec.serializeBlock(block);
+      assert.equal(syntax.ok, true);
+      const initial = ['recommended', 'Optional', '필수', '이미 한국어', syntax.template, 'Visual Studio Code'];
+      const calls = [];
+      const records = originals.map(([id, source]) => id === 'syntax'
+        ? { id, template: syntax.template, atoms: syntax.atoms, contract: syntax.contract, repair: null }
+        : plainRecord(id, source));
+      const results = await execute(records, SETTINGS, async request => {
+        calls.push(JSON.parse(request.input).records.map(({ id }) => id));
+        return response(calls.length === 1
+          ? originals.map(([id], index) => ({ id, template: initial[index], namesOnly: id === 'name' }))
+          : [{ id: 'label', template: 'recommended', namesOnly: false },
+            { id: 'repaired', template: '선택 사항', namesOnly: false }]);
+      });
+      assert.deepEqual(calls, [originals.map(([id]) => id), ['label', 'repaired']]);
+      assert.equal(results[0].disposition, 'reject');
+      assert.equal(results[0].terminalCode, 'quality.target_language_missing');
+      assert.equal('template' in results[0], false);
+      assert.deepEqual(results.slice(1).map(({ disposition, template }) => [disposition, template]),
+        ['선택 사항', ...initial.slice(2)].map(template => ['apply', template]));
+    },
+  },
+  {
     name: 'applies declared names returned unchanged and keeps refusing undeclared or prose-shaped ones',
     async fn() {
       async function run(source, namesOnlyByAttempt, template = source) {

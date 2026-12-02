@@ -142,6 +142,10 @@
       return top + bottom >= 100 || left + right >= 100;
     }
 
+    function clipsOverflow(value) {
+      return value === 'hidden' || value === 'clip';
+    }
+
     function isElementHidden(el, candidate, reads) {
       if (!el || !(el instanceof platform.HTMLElement)) return false;
       const style = getInlineStyle(el, reads);
@@ -150,8 +154,9 @@
       // tiny box when overflow actually clips its contents in both directions.
       const tinyClippedBox = style.display !== 'contents' &&
         rect.width <= 1 && rect.height <= 1 &&
-        /^(hidden|clip)$/.test(style.overflowX || style.overflow) &&
-        /^(hidden|clip)$/.test(style.overflowY || style.overflow);
+        clipsOverflow(style.overflowX || style.overflow) &&
+        clipsOverflow(style.overflowY || style.overflow) &&
+        !(parseFloat(style.overflowClipMargin) > 0);
       return (
         style.display === 'none' ||
         style.visibility === 'hidden' ||
@@ -181,11 +186,55 @@
       return textNode.parentElement ? getInlineElementRect(textNode.parentElement, reads) : null;
     }
 
-    function isInlineTextNodeInViewport(textNode, viewport, reads) {
-      return isInlineRectInViewport(
-        getInlineTextNodeRect(textNode, reads),
-        viewport
-      );
+    function getAncestorOverflowClip(parent, reads) {
+      let clip = null;
+      for (let el = parent; el; el = el.parentElement) {
+        if (!(el instanceof platform.HTMLElement)) continue;
+        const style = getInlineStyle(el, reads);
+        const overflowX = style.overflowX || style.overflow;
+        const overflowY = style.overflowY || style.overflow;
+        if (style.display === 'contents' || style.display === 'inline' ||
+            (!clipsOverflow(overflowX) && !clipsOverflow(overflowY)) ||
+            escapesOverflowClip(el, parent, reads)) continue;
+        const rect = getInlineElementRect(el, reads);
+        clip ??= { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
+        if (clipsOverflow(overflowX)) {
+          const scale = el.offsetWidth ? rect.width / el.offsetWidth : 1;
+          const left = rect.left + (el.clientLeft || 0) * scale;
+          const right = el.clientWidth === undefined ? rect.right : left + el.clientWidth * scale;
+          const margin = overflowX === 'clip' ? (parseFloat(style.overflowClipMargin) || 0) * scale : 0;
+          clip.left = Math.max(clip.left, left - margin);
+          clip.right = Math.min(clip.right, right + margin);
+        }
+        if (clipsOverflow(overflowY)) {
+          const scale = el.offsetHeight ? rect.height / el.offsetHeight : 1;
+          const top = rect.top + (el.clientTop || 0) * scale;
+          const bottom = el.clientHeight === undefined ? rect.bottom : top + el.clientHeight * scale;
+          const margin = overflowY === 'clip' ? (parseFloat(style.overflowClipMargin) || 0) * scale : 0;
+          clip.top = Math.max(clip.top, top - margin);
+          clip.bottom = Math.min(clip.bottom, bottom + margin);
+        }
+      }
+      return clip;
+    }
+
+    function hasVisibleTextFragment(textNode, clip, viewport) {
+      try {
+        const range = platform.document.createRange();
+        range.selectNodeContents(textNode);
+        const fragments = range.getClientRects();
+        for (const rect of fragments) {
+          const left = Math.max(clip.left, rect.left);
+          const right = Math.min(clip.right, rect.right);
+          const top = Math.max(clip.top, rect.top);
+          const bottom = Math.min(clip.bottom, rect.bottom);
+          if (left < right && top < bottom &&
+              (!viewport || isInlineRectInViewport({ left, right, top, bottom }, viewport))) return true;
+        }
+        return false;
+      } catch {
+        return false;
+      }
     }
 
     function isEligibleElement(parent, reads) {
@@ -200,11 +249,14 @@
       return true;
     }
 
-    function shouldSkipInlineBlockCandidateTextNode(textNode, reads) {
+    function shouldSkipInlineBlockCandidateTextNode(textNode, reads, viewport = null) {
       if (!isEligibleElement(textNode?.parentElement, reads)) return true;
       const value = String(textNode.nodeValue || '').replace(/\s+/g, ' ').trim();
       if (!/\p{L}/u.test(value)) return true;
-      return inlineBlockCodec.isCodeLikeInlineText(value);
+      if (inlineBlockCodec.isCodeLikeInlineText(value)) return true;
+      const clip = getAncestorOverflowClip(textNode.parentElement, reads);
+      if (clip) return !hasVisibleTextFragment(textNode, clip, viewport);
+      return Boolean(viewport && !isInlineRectInViewport(getInlineTextNodeRect(textNode, reads), viewport));
     }
 
     function isInlineTextNode(node) {
@@ -246,10 +298,7 @@
         inspected += 1;
         if (!isWithinRoot(node)) continue;
         if (isInlineTextNode(node)) {
-          if (
-            !shouldSkipInlineBlockCandidateTextNode(node, reads) &&
-            isInlineTextNodeInViewport(node, viewport, reads)
-          ) {
+          if (!shouldSkipInlineBlockCandidateTextNode(node, reads, viewport)) {
             const block = findInlineSemanticBlock(node, root);
             if (block && !queuedBlocks.has(block)) {
               queuedBlocks.set(block, node);

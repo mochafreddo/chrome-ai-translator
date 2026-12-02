@@ -55,7 +55,23 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: ./node_modules/.bin/agent-browser install --with-deps
+      - name: Verify and prepare Chrome for Testing
+        shell: bash
+        env:
+          CHROME_VERSION: '160.0.8195.7'
+          CHROME_GENERATION: '1796162069619702'
+          # ChromeDevTools/devtools-frontend at be8a41e3c8a7bef9ad71e1c841e4243a074d898c, DEPS (chrome-linux).
+          CHROME_SHA256: 887d74e27f32e3e269bb0ee42c28d0ff65c202ac30380ed58120b5e6198fe5ff
+        run: |
+          archive="$RUNNER_TEMP/chrome-linux64.zip"
+          curl --fail --silent --show-error --location --max-time 120 --output "$archive" \
+            "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-linux64.zip?generation=${CHROME_GENERATION}"
+          printf '%s  %s\n' "$CHROME_SHA256" "$archive" | sha256sum --check --strict
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          mapfile -t chrome_deps < "$RUNNER_TEMP/chrome-linux64/deb.deps"
+          sudo apt-get update
+          sudo apt-get satisfy -y --no-install-recommends "${chrome_deps[@]}"
+          printf 'AGENT_BROWSER_EXECUTABLE_PATH=%s\n' "$RUNNER_TEMP/chrome-linux64/chrome" >> "$GITHUB_ENV"
       - run: npm run test:integration:inline-button -- --fixture-only
       - run: npm run test:integration:heading-permalink -- --fixture-only
       - run: npm run test:integration:github-release-accounts -- --fixture-only

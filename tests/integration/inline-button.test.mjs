@@ -85,6 +85,43 @@ function exerciseButtons(legacy, reported) {
   return results;
 }
 
+function exerciseLinks(legacy) {
+  const originalMove = Element.prototype.moveBefore;
+  if (legacy) Element.prototype.moveBefore = undefined;
+  try {
+    const paragraph = document.querySelector('#inline-links');
+    paragraph.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const graph = captureDomTree(paragraph);
+    const [first, second] = paragraph.querySelectorAll('a');
+    const session = ChromeAiTranslatorInlineTranslationSession.createInlineTranslationSession();
+    session.begin({});
+    session.admit(paragraph);
+    const [record] = session.takeBatch();
+    if (!record) return { admitted: false };
+    const [wrapper, firstLink, secondLink] = record.contract.entries;
+    const output = secondLink.openToken + '두 번째 안내서' + secondLink.closeToken +
+      ' 다음 ' + wrapper.openToken + firstLink.openToken + '첫 번째 안내서' +
+      firstLink.closeToken + wrapper.closeToken + '를 읽으세요.';
+    let blurs = 0;
+    first.onblur = () => { blurs += 1; };
+    first.focus({ preventScroll: true });
+    session.settle([record], { ok: true, results: [{ id: record.id, disposition: 'apply', template: output }] });
+    const applied = session.progress().counts.translated === 1;
+    const focusedAfterApply = document.activeElement === first && blurs === 0;
+    const [movedSecond, movedFirst] = paragraph.querySelectorAll('a');
+    const reordered = movedSecond === second && movedFirst === first;
+    first.focus({ preventScroll: true });
+    const blursBeforeRestore = blurs;
+    session.restore();
+    const focusedAfterRestore = document.activeElement === first && blurs === blursBeforeRestore;
+    first.onblur = null;
+    return { applied, reordered, focusedAfterApply, focusedAfterRestore, restored: graph.matches(),
+      originalTargets: first.hash === '#first' && second.hash === '#second' };
+  } finally {
+    if (legacy) Element.prototype.moveBefore = originalMove;
+  }
+}
+
 function exerciseBlockChildren(legacy) {
   const originalMove = Element.prototype.moveBefore;
   if (legacy) Element.prototype.moveBefore = undefined;
@@ -130,6 +167,9 @@ try {
       check(`${legacy ? 'legacy insertBefore' : 'native moveBefore'}: reorder, click, focus and exact restore`,
         Array.isArray(results) && results.length === 5 && results.every((result) => Object.values(result).every(Boolean)),
         JSON.stringify(results));
+      const links = await ctx.page.evaluate(`(${exerciseLinks.toString()})(${legacy})`);
+      check(`${legacy ? 'legacy' : 'native'}: focused ordinary link stays connected on apply and restore`,
+        !!links && Object.values(links).every(Boolean), JSON.stringify(links));
       const blockChildren = await ctx.page.evaluate(`(${exerciseBlockChildren.toString()})(${legacy})`);
       check(`${legacy ? 'legacy' : 'native'}: Block Child browsing context remains live`,
         !!blockChildren && Object.values(blockChildren).every(Boolean), JSON.stringify(blockChildren));
