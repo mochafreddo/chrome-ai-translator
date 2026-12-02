@@ -36,6 +36,7 @@
       instructions.push(
         'For English-to-Korean translation, preserve a Language Example when the source discusses its own wording, grammar or style. Preserve an Invocation Phrase when the author presents the exact English words for the reader to type or say to invoke a feature. For either kind, copy the original wording and put its Korean meaning immediately beside it. Translate surrounding explanations, ordinary quotations and headings. Quotation or emphasis alone does not qualify an expression.',
         'During repair, preserve qualifying English Language Examples and Invocation Phrases with their Korean meanings while translating remaining ordinary English explanations. Return fresh preservedExpressions with offsets into the exact original source and repaired template; never reuse offsets from repair.previousTemplate.',
+        'As the only exception to returning the source unchanged, a record whose prose is solely proper names of products, tools, organizations or people, such as “Claude Code” or “Codex CLI, Replit Agent”, may be returned unchanged; set namesOnly true only for such a record returned unchanged. Headings and descriptive labels are never namesOnly, even in Title Case: translate “AI Model Performance” and “Getting Started”. Otherwise set namesOnly false.',
         'Return preservedExpressions: [] when there are no qualifying English expressions. Otherwise declare each occurrence with source, meaning, sourceStart, sourceEnd, outputStart, outputEnd, meaningStart and meaningEnd. Offsets are zero-based UTF-16 code units into the exact original template and returned template, with inclusive starts and exclusive ends. source must exactly equal both source and output slices; meaning must exactly equal its Korean output slice. Keep source and meaning adjacent, separated only by punctuation, whitespace or complete formatting-wrapper tokens. Spans may contain complete formatting-wrapper tokens, but must never split a token or contain atom tokens, literal Placeholder Tokens or protected Source Syntax. Never duplicate or overlap source occurrences or output spans.',
         'For Korean, translate descriptive labels and short words: “QUICK START GUIDE” → “빠른 시작 안내”, “Hosted session block” → “호스팅된 세션 블록”, “recommended” → “권장”, and the verb “echoed” → “출력됨”. Keep surrounding OPEN/CLOSE tokens and neighboring atom tokens unchanged.',
         'For Korean, place a preserved atom before the translated noun phrase when natural. Example: “Reasoning models like [GPT-5.5] use ...” becomes “[GPT-5.5]와 같은 추론 모델은 ...”; write “모델은”, never “모델는”, choose particles from the visible label, and never emit empty example parenthesis.',
@@ -70,6 +71,7 @@
           required: [...PRESERVED_EXPRESSION_FIELDS],
         },
       };
+      properties.namesOnly = { type: 'boolean' };
     }
     return {
       type: 'json_schema',
@@ -240,7 +242,7 @@
     return masked;
   }
 
-  function analyzeTranslationQuality(sourceText, translatedText, targetLanguage, contract, preservedExpressions, outputValidation) {
+  function analyzeTranslationQuality(sourceText, translatedText, targetLanguage, contract, preservedExpressions, outputValidation, namesOnly = false) {
     const targetLanguageCode = getTargetLanguageCode(targetLanguage);
     const analysis = inlineTemplate.createTemplateAnalysis(contract);
     const source = analysis.removeTokens(sourceText);
@@ -255,7 +257,8 @@
       return { status: 'partial', codes: [QUALITY_CODES.EMPTY_PROSE], evidence };
     }
     const sourceProse = analysis.withoutSourceSyntax(source);
-    const sourceProseWordCount = words(sourceProse).filter(
+    const sourceProseWords = words(sourceProse);
+    const sourceProseWordCount = sourceProseWords.filter(
       (word) => !/^[A-Z0-9_]{2,}$/.test(word)
     ).length;
     const outputLetterCount = countUnicodeLetters(output);
@@ -265,6 +268,15 @@
       outputLetterCount,
       outputHangulCount,
     });
+    // TODO: #160 - The casing bound refuses lowercase-initial names such as npm or iOS even when declared; replace it with a bound that admits them once a real case appears.
+    if (
+      namesOnly &&
+      targetLanguageCode === 'ko' &&
+      output.trim() === source.trim() &&
+      sourceProseWords.every((word) => /^[A-Z]/.test(word) && !ENGLISH_MARKERS.has(word.toLowerCase()))
+    ) {
+      return { status: 'complete', codes: [], evidence };
+    }
     if (
       targetLanguageCode === 'ko' &&
       sourceProseWordCount >= 2 &&
@@ -338,7 +350,7 @@
     return {
       protocol: { status: 'valid', codes: [] },
       records: (records || []).map((record) => {
-        const { template, preservedExpressions } = returned.get(record.id);
+        const { template, preservedExpressions, namesOnly } = returned.get(record.id);
         const structureValidation = inlineTemplate.validateTranslatedTemplate(
           template,
           record.contract
@@ -355,7 +367,10 @@
               codes: [mapStructureCode(structureValidation.errorCode)],
             };
         const { untranslatedPhrases, ...quality } = structureValidation.ok
-          ? analyzeTranslationQuality(record.template, template, options.targetLanguage, record.contract, preservedExpressions, structureValidation)
+          ? analyzeTranslationQuality(
+              record.template, template, options.targetLanguage, record.contract, preservedExpressions, structureValidation,
+              namesOnly === true && record.repair?.previousErrorCode !== QUALITY_CODES.TARGET_LANGUAGE_MISSING
+            )
           : { status: 'uncertain', codes: [], evidence: {} };
         return { id: record.id, template, structure, quality, untranslatedPhrases };
       }),

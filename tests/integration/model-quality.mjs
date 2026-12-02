@@ -205,11 +205,13 @@ function assertSchema(schema, count, boundsRequired) {
   const item = translations.items;
   if (!sameKeys(item, ['type', 'additionalProperties', 'properties', 'required']) ||
       item.type !== 'object' || item.additionalProperties !== false ||
-      !sameKeys(item.properties, ['id', 'template', 'preservedExpressions']) ||
+      !sameKeys(item.properties, ['id', 'template', 'preservedExpressions', 'namesOnly']) ||
       !sameKeys(item.properties.id, ['type']) || item.properties.id.type !== 'string' ||
       !sameKeys(item.properties.template, ['type']) || item.properties.template.type !== 'string' ||
-      !Array.isArray(item.required) || item.required.length !== 3 ||
-      item.required[0] !== 'id' || item.required[1] !== 'template' || item.required[2] !== 'preservedExpressions') {
+      !sameKeys(item.properties.namesOnly, ['type']) || item.properties.namesOnly.type !== 'boolean' ||
+      !Array.isArray(item.required) || item.required.length !== 4 ||
+      item.required[0] !== 'id' || item.required[1] !== 'template' || item.required[2] !== 'preservedExpressions' ||
+      item.required[3] !== 'namesOnly') {
     fail('Inline translation schema fields are invalid.');
   }
   const expressions = item.properties.preservedExpressions;
@@ -324,10 +326,12 @@ export function adaptQualityRequest(body, profile) {
         entries.minItems !== count || entries.maxItems !== count) reject('Original inline schema bounds are invalid.');
     const item = entries.items;
     if (!keys(item, required) || item.type !== 'object' || item.additionalProperties !== false ||
-        !keys(item.properties, ['id', 'template', 'preservedExpressions']) || !keys(item.properties.id, ['type']) ||
+        !keys(item.properties, ['id', 'template', 'preservedExpressions', 'namesOnly']) || !keys(item.properties.id, ['type']) ||
         item.properties.id.type !== 'string' || !keys(item.properties.template, ['type']) ||
-        item.properties.template.type !== 'string' || !Array.isArray(item.required) ||
-        item.required.length !== 3 || item.required[0] !== 'id' || item.required[1] !== 'template' || item.required[2] !== 'preservedExpressions') {
+        item.properties.template.type !== 'string' || !keys(item.properties.namesOnly, ['type']) ||
+        item.properties.namesOnly.type !== 'boolean' || !Array.isArray(item.required) ||
+        item.required.length !== 4 || item.required[0] !== 'id' || item.required[1] !== 'template' ||
+        item.required[2] !== 'preservedExpressions' || item.required[3] !== 'namesOnly') {
       reject('Original inline schema fields are invalid.');
     }
     const expressions = item.properties.preservedExpressions;
@@ -432,7 +436,8 @@ export function validateQualityOutput(outputText, inputRecords, { structure = tr
       parsed.translations.length !== expected.size) fail('Model output has an invalid response shape.');
   const returned = new Map();
   for (const item of parsed.translations) {
-    if (!sameKeys(item, ['id', 'template', 'preservedExpressions']) || !Array.isArray(item.preservedExpressions) || typeof item.id !== 'string' || !item.id ||
+    if (!sameKeys(item, ['id', 'template', 'preservedExpressions', 'namesOnly']) || !Array.isArray(item.preservedExpressions) ||
+        typeof item.namesOnly !== 'boolean' || typeof item.id !== 'string' || !item.id ||
         typeof item.template !== 'string' || !expected.has(item.id) || returned.has(item.id)) {
       fail('Model output has an invalid translation item.');
     }

@@ -45,7 +45,7 @@ exports.tests = [
       assert.equal(result.template, templates[1]);
       for (const request of requests) {
         assert.match(request.instructions, /Invocation Phrase/i);
-        assert.deepEqual(request.textFormat.schema.properties.translations.items.required, ['id', 'template', 'preservedExpressions']);
+        assert.deepEqual(request.textFormat.schema.properties.translations.items.required, ['id', 'template', 'preservedExpressions', 'namesOnly']);
       }
     },
   },
@@ -406,7 +406,7 @@ exports.tests = [
       assert.equal(result.template, fixture.template);
       assert.equal(result.diagnostic.quality.status, 'complete');
       assert.equal(requests.length, 1);
-      assert.deepEqual(requests[0].textFormat.schema.properties.translations.items.required, ['id', 'template', 'preservedExpressions']);
+      assert.deepEqual(requests[0].textFormat.schema.properties.translations.items.required, ['id', 'template', 'preservedExpressions', 'namesOnly']);
       assert.equal(requests[0].textFormat.schema.properties.translations.items.properties.preservedExpressions.type, 'array');
     },
   },
@@ -922,7 +922,7 @@ exports.tests = [
         assert.equal(format.schema.properties.translations.minItems, 1);
         assert.equal(format.schema.properties.translations.maxItems, 1);
         assert.equal(format.schema.properties.translations.items.additionalProperties, false);
-        assert.deepEqual(format.schema.properties.translations.items.required, ['id', 'template', 'preservedExpressions']);
+        assert.deepEqual(format.schema.properties.translations.items.required, ['id', 'template', 'preservedExpressions', 'namesOnly']);
         assert.deepEqual(Object.keys(JSON.parse(request.input).records[0]).sort(), ['atoms', 'id', 'repair', 'template']);
         assert.deepEqual(JSON.parse(request.input).records[0].atoms, record.atoms);
         assert.equal(JSON.stringify(request).includes('must-not-leave-adapter'), false);
@@ -1144,6 +1144,47 @@ exports.tests = [
       assert.equal(result.disposition, 'reject');
       assert.equal(result.terminalCode, 'structure.source_syntax_changed');
       assert.equal('template' in result, false);
+    },
+  },
+  {
+    name: 'applies declared names returned unchanged and keeps refusing undeclared or prose-shaped ones',
+    async fn() {
+      async function run(source, namesOnlyByAttempt, template = source) {
+        let calls = 0;
+        const [result] = await execute([plainRecord('b1', source)], SETTINGS, async () => {
+          const namesOnly = namesOnlyByAttempt[calls];
+          calls += 1;
+          return response([{ id: 'b1', template, namesOnly }]);
+        });
+        return { result, calls };
+      }
+      for (const source of ['Claude Code', 'Codex CLI, Replit Agent', 'Google Antigravity', 'Visual Studio Code']) {
+        const { result, calls } = await run(source, [true]);
+        assert.equal(calls, 1, source);
+        assert.equal(result.disposition, 'apply', source);
+        assert.equal(result.terminalCode, null, source);
+      }
+      for (const [source, namesOnlyByAttempt, template] of [
+        ['Claude Code', [false, false]],
+        ['Claude Code', [undefined, undefined]],
+        ['AI Model Performance', [false, true]],
+        ['Good to know', [true, true]],
+        ['Back To Top', [true, true]],
+        ['Claude Code', [true, true], 'Claude Codes'],
+      ]) {
+        const { result, calls } = await run(source, namesOnlyByAttempt, template);
+        assert.equal(calls, 2, source);
+        assert.equal(result.disposition, 'reject', source);
+        assert.equal(result.terminalCode, 'quality.target_language_missing', source);
+      }
+      let calls = 0;
+      const [japanese] = await execute([plainRecord('b1', 'Visual Studio Code')], { ...SETTINGS, targetLanguage: 'Japanese' }, async () => {
+        calls += 1;
+        return response([{ id: 'b1', template: 'Visual Studio Code', namesOnly: true }]);
+      });
+      assert.equal(calls, 2);
+      assert.equal(japanese.disposition, 'apply_with_warning');
+      assert.equal(japanese.terminalCode, 'quality.english_residue');
     },
   },
   {

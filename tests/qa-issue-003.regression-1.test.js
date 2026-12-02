@@ -220,15 +220,9 @@ exports.tests = [
   {
     name: 'applies all-caps technical names and refuses every other protected name',
     async fn() {
-      // Gap: the retired path protected technical product names; the live path has no
-      // notion of them. Only names whose every word is all-caps survive, because that
-      // is the one filter `assessTranslationQuality` applies before deciding no
-      // Hangul arrived. The rest are refused outright on the second attempt — a
-      // proper name with nothing to translate is treated as a wrong-language answer.
-      // The two paths agree here, but not for the same reason: this one survives
-      // through the all-caps hole above rather than through any exemption of its own.
       await assertApplied(createPlainRecord('API SDK', 'api-sdk'), 'API SDK');
 
+      // These names stay refused here only because judgeTemplate never declares namesOnly; the declared path is pinned in inline-model-execution.test.js.
       for (const [id, technicalName] of [
         ['product', 'OpenAI Platform'],
         ['long-sdk', 'Model Context Protocol SDK'],

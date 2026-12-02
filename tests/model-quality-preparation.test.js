@@ -296,7 +296,7 @@ exports.tests.push({
           status: 'completed', model: body.model,
           usage: { cost: 0.0001, output_tokens_details: { reasoning_tokens: 0 } },
           output: [{ type: 'message', content: [{ type: 'output_text',
-            text: JSON.stringify({ translations: [{ id: 'block-1', template: '번역', preservedExpressions: [] }] }),
+            text: JSON.stringify({ translations: [{ id: 'block-1', template: '번역', preservedExpressions: [], namesOnly: false }] }),
           }] }],
         }) });
         return {
