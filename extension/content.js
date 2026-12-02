@@ -257,6 +257,10 @@ function hasHiddenComputedStyle(node) {
   }
 }
 
+function isFocusable(node) {
+  return hasAttribute(node, 'tabindex') && Number(getAttribute(node, 'tabindex')) >= 0;
+}
+
 function isExcludedElement(node) {
   if (!node || node.nodeType !== 1) return false;
   if (EXCLUDED_TAGS.has(getTagName(node))) return true;
@@ -264,18 +268,12 @@ function isExcludedElement(node) {
   if (getAttribute(node, 'aria-hidden').toLowerCase() === 'true') return true;
   if (EXCLUDED_ROLES.has(getAttribute(node, 'role').toLowerCase())) return true;
   if (isEffectivelyEditable(node)) return true;
-  if (
-    hasAttribute(node, 'tabindex') &&
-    Number(getAttribute(node, 'tabindex')) >= 0
-  ) {
-    return true;
-  }
   if (hasAttribute(node, 'onclick')) return true;
   return hasHiddenComputedStyle(node);
 }
 
 function isEligibleRoot(node) {
-  if (!node) return false;
+  if (!node || isFocusable(node)) return false;
   for (let current = node; current; current = current.parentElement) {
     if (isExcludedElement(current)) return false;
   }
