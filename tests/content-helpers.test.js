@@ -349,7 +349,6 @@ exports.tests.push(
     ['aria-hidden', node => node.setAttribute('aria-hidden', 'true')],
     ['editable', node => node.setAttribute('contenteditable', 'true')],
     ['navigation', node => node.setAttribute('role', 'navigation')],
-    ['focusable', node => node.setAttribute('tabindex', '0')],
     ['action', node => node.setAttribute('onclick', 'pageAction()')],
     ['computed hidden', node => { node.computedStyle = { visibility: 'hidden' }; }],
     ['transparent', node => { node.computedStyle = { opacity: '0' }; }],
@@ -378,6 +377,51 @@ exports.tests.push(
       await flushMicrotasks();
       assert.equal(f.pending.length, 1);
       assert.deepEqual(Array.from(f.pending[0].message.records, record => record.template), [visible.textContent]);
+      page.instruct('stopInlineTranslation');
+    },
+  })),
+  ...[
+    {
+      name: 'Inline Start keeps an article under a focusable ancestor',
+      focusable: ({ ancestor }) => ancestor,
+      translated: ({ prose }) => prose,
+    },
+    {
+      name: 'Inline Start excludes a focusable article',
+      focusable: ({ article }) => article,
+      translated: ({ visible }) => visible,
+    },
+  ].map(({ name, focusable, translated }) => ({
+    name,
+    async fn() {
+      const f = createOperationFixture();
+      const ancestor = f.document.createElement('div');
+      const article = f.document.createElement('article');
+      const target = focusable({ ancestor, article });
+      target.setAttribute('tabindex', '0');
+      const prose = f.paragraph(500);
+      article.appendChild(prose);
+      if (target === article) {
+        Object.defineProperty(article, 'innerText', { get() {
+          throw new Error('Excluded root text must not be read.');
+        } });
+      } else {
+        article.innerText = article.textContent;
+      }
+      ancestor.appendChild(article);
+      const main = f.document.createElement('main');
+      const visible = f.paragraph(600);
+      main.appendChild(visible);
+      main.innerText = main.textContent;
+      f.document.body.replaceChildren(ancestor, main);
+      f.document.body.innerText = main.innerText;
+      const page = createContentPage(f, { article, main });
+      page.inject();
+      page.instruct('grantInlineTranslationAuthorization');
+      page.instruct('startInlineTranslation');
+      await flushMicrotasks();
+      assert.equal(f.pending.length, 1);
+      assert.deepEqual(Array.from(f.pending[0].message.records, record => record.template), [translated({ prose, visible }).textContent]);
       page.instruct('stopInlineTranslation');
     },
   })),
