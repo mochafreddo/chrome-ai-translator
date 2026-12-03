@@ -17,12 +17,16 @@
   const openaiEdits = {};
   let savingDefaults = false;
   let draftCleared = false;
+  let canSaveTargetLanguage = false;
+  let canSaveFallbackTargetLanguage = false;
 
   async function retain(clear = false) {
     if (!ready || departed) return;
     draftCleared = clear;
     rememberOpenai();
     const settings = readInputSettings();
+    const retainedCanSaveTargetLanguage = settings.targetLanguage.length > contract.MAX_SETTING_LENGTH
+      ? canSaveFallbackTargetLanguage : canSaveTargetLanguage;
     for (const key of Object.keys(draftFields)) {
       if (settings[key].length > contract.MAX_SETTING_LENGTH) settings[key] = draftFields[key];
     }
@@ -33,7 +37,7 @@
     };
     const response = await chrome.runtime.sendMessage({
       type: clear ? 'CLEAR_TEXT_TRANSLATION_STATE' : 'SAVE_TEXT_TRANSLATION_STATE', revision: ++revision,
-      ...(clear ? {} : { state: { source: get('sourceText').value, settings, openaiModel: retainedModel, openaiReasoningEffort, openaiEdits: retainedEdits, job: job?.snapshot() ?? null } }),
+      ...(clear ? {} : { state: { source: get('sourceText').value, settings, canSaveTargetLanguage: retainedCanSaveTargetLanguage, openaiModel: retainedModel, openaiReasoningEffort, openaiEdits: retainedEdits, job: job?.snapshot() ?? null } }),
     });
     if (!response?.ok) throw new Error('Could not retain this translation. Keep this tab open and try again.');
   }
@@ -115,6 +119,7 @@
       hint.textContent = tooLong ? `Use at most ${contract.MAX_SETTING_LENGTH} characters.` : '';
       if (!tooLong && field.value.trim() && (key !== 'model' || selectedService === 'openai')) {
         draftFields[key] = value;
+        if (key === 'targetLanguage') canSaveFallbackTargetLanguage = canSaveTargetLanguage;
       }
     }
     get('inputHint').textContent = `${Array.from(get('sourceText').value).length.toLocaleString('en-US')} / ${contract.MAX_SOURCE_CHARACTERS.toLocaleString('en-US')} Unicode characters (code points). Plain text only.`;
@@ -138,6 +143,7 @@
     get('sourceText').value = job.translation;
     get('sourceLanguage').value = job.settings.targetLanguage;
     get('targetLanguage').value = sourceLanguage;
+    canSaveTargetLanguage = true;
     inputChanged();
   }
 
@@ -268,6 +274,7 @@
   get('reasoningEffort').addEventListener('change', () => {
     if (ready && selectedService === 'openai') openaiEdits.reasoningEffort = Symbol();
   });
+  get('targetLanguage').addEventListener('input', () => { canSaveTargetLanguage = true; });
   get('sourceText').addEventListener('input', inputChanged);
   get('translationSettings').addEventListener('input', inputChanged);
   get('translationSettings').addEventListener('change', inputChanged);
@@ -304,10 +311,11 @@
     try {
       const { service, targetLanguage, tone } = readInputSettings();
       const normalizedTarget = normalizeBoundedSetting(targetLanguage);
-      if (!normalizedTarget) throw new Error('Choose a valid target language.');
+      if (canSaveTargetLanguage && !normalizedTarget) throw new Error('Choose a valid target language.');
       rememberOpenai();
       const submitted = { ...openaiEdits };
-      const next = { service, targetLanguage: normalizedTarget, tone };
+      const next = { service, tone };
+      if (canSaveTargetLanguage) next.targetLanguage = normalizedTarget;
       if (submitted.model) {
         const model = normalizeBoundedSetting(openaiModel);
         if (!model) {
@@ -350,12 +358,17 @@
       openaiReasoningEffort = settings.reasoningEffort;
       get('service').value = selectedService;
       get('targetLanguage').value = settings.targetLanguage;
+      canSaveTargetLanguage = Boolean(normalizeBoundedSetting(settings.targetLanguage));
       get('tone').value = settings.tone;
       displayService();
       const retained = await chrome.runtime.sendMessage({ type: 'GET_TEXT_TRANSLATION_STATE' });
       if (!retained?.ok) throw new Error('Could not restore this translation. Reload this page to try again.');
       if (retained.state) {
         const state = readRetainedState(retained.state);
+        canSaveTargetLanguage = state.canSaveTargetLanguage ?? (
+          Boolean(normalizeBoundedSetting(state.settings.targetLanguage)) &&
+          (canSaveTargetLanguage || state.settings.targetLanguage !== draftFields.targetLanguage)
+        );
         for (const [key, value] of Object.entries(state.settings)) {
           get(key).value = value;
         }

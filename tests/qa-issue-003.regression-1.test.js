@@ -115,21 +115,6 @@ async function assertApplied(record, template, targetLanguage = 'Korean') {
   });
 }
 
-// The two below are the same assertions under names that say the retired guard judged
-// this input the other way. That guard was `parseAndValidateBlockTranslations`, deleted
-// from the worker on issue #38, so read it out of git rather than looking for it in the
-// tree. Every one of these is a coverage gap recorded on issue #37, not a rule this repo
-// wants: closing a gap turns its check red, which is how the gap gets noticed again.
-//
-// `assertUnguarded` is ISSUE-003 itself, still live — the live path applies English
-// the retired guard refused. `assertOverguarded` is the inverse: the live path
-// complains about output the retired guard was happy with.
-// Both forward their arguments rather than restate a signature, so neither can drift
-// out of step with the assertion it names.
-function assertUnguarded(...args) {
-  return assertApplied(...args);
-}
-
 function assertOverguarded(...args) {
   return assertRefused(...args);
 }
@@ -205,15 +190,10 @@ exports.tests = [
         await assertRefused(createPlainRecord(source, id), output, qualityCode);
       }
 
-      // Gap: an all-caps heading comes back untranslated and the live path applies it.
-      // `sourceProseWordCount` drops every all-caps word before the target-language
-      // check, and `sharedEnglishEvidence` needs three words, a function word, or a
-      // lowercase continuation before it will call two words prose — a two-word caps
-      // heading has none. `Powerful Models` above is the same heading in title case
-      // and is refused, so the hole is the casing rather than the length.
-      await assertUnguarded(
+      await assertRefused(
         createPlainRecord('POWERFUL MODELS', 'all-caps'),
-        'POWERFUL MODELS'
+        'POWERFUL MODELS',
+        'quality.target_language_missing'
       );
     },
   },

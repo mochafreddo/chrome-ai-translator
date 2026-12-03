@@ -37,6 +37,9 @@ function createWorker(answer, storageOptions = {}) {
     async fetch(url, options) {
       const body = JSON.parse(options.body);
       requests.push({ url, options, body });
+      if (requests.length === storageOptions.rateLimitAttempt) {
+        return { ok: false, status: 429, async json() { return {}; } };
+      }
       const translations = answer(JSON.parse(body.input).records, requests.length)
         .map(item => ({ preservedExpressions: [], ...item }));
       return { ok: true, async json() {
@@ -71,6 +74,28 @@ async function translateBatch(visit, worker) {
 
 exports.name = 'inline request flow';
 exports.tests = [{
+  name: 'keeps an OpenAI repair rate limit alongside an applied sibling through the worker',
+  async fn() {
+    const { document, element, text } = createTestDocument();
+    const first = element('p', text('An ordinary sentence has an acceptable translation.'));
+    const second = element('p', text('This ordinary sentence needs another translation attempt.'));
+    document.body.appendChild(first);
+    document.body.appendChild(second);
+    const visit = createInlineTranslationSession();
+    visit.begin(SETTINGS);
+    visit.admit(first);
+    visit.admit(second);
+    const worker = createWorker(records => records.map(({ id, template }, index) =>
+      ({ id, template: index === 0 ? '첫 문장의 번역입니다.' : template })), { rateLimitAttempt: 2 });
+    const { response } = await translateBatch(visit, worker);
+    assert.equal(worker.requests.length, 2);
+    assert.deepEqual(response.results.map(item => [item.disposition, item.attemptCount, item.terminalCode]),
+      [['apply', 1, null], ['reject', 2, 'openai.rate_limit']]);
+    assert.equal(first.textContent, '첫 문장의 번역입니다.');
+    assert.equal(second.textContent, 'This ordinary sentence needs another translation attempt.');
+  },
+}, {
+
   name: 'applies both Arena invocation phrases with Korean meanings and restores the article',
   async fn() {
     const source = 'To start, type "arena this" or say "throw it in the arena".';

@@ -9,7 +9,7 @@
     (typeof module !== 'undefined' && module.exports ? require('./inline-diagnostics-protocol') : null);
   const transport = globalScope.ChromeAiTranslatorInlineLocalDiagnosticTransport ||
     (typeof module !== 'undefined' && module.exports ? require('./inline-local-diagnostic-transport') : null);
-  const { getServiceFailureMessage } = globalScope.ChromeAiTranslatorDefaultModel ||
+  const { getServiceFailureMessage, isServiceFailureCode } = globalScope.ChromeAiTranslatorDefaultModel ||
     (typeof module !== 'undefined' && module.exports ? require('./default-model') : {});
   const AUTH_MS = 5 * 60 * 1000;
 
@@ -96,8 +96,15 @@
         if (batch.length) {
           sendBatch(store, batch).catch(() => null).then(response => {
             const settled = session.settle(batch, response);
-            if (isCurrent(store) && response?.ok === false) {
-              store.serviceError = getServiceFailureMessage(store.settings.service, response.error?.code);
+            if (isCurrent(store)) {
+              const service = store.settings.service;
+              if (response?.ok === false) {
+                store.serviceError = getServiceFailureMessage(service, response.error?.code);
+              } else if (Array.isArray(response?.results)) {
+                const failure = response.results.find(result => result?.disposition === 'reject' &&
+                  isServiceFailureCode(service, result.terminalCode));
+                if (failure) store.serviceError = getServiceFailureMessage(service, failure.terminalCode);
+              }
             }
             if (settled.diagnosticsUnavailable) store.diagnosticsUnavailable = true;
             fileOutcomes(store, settled);
@@ -218,18 +225,30 @@
       }
     }
 
-    function stop(readerGesture = false) {
+    function stop(readerGesture = false, departing = false) {
       preparation = null;
-      session.stop();
+      if (departing) {
+        authorizedUntil = 0;
+        session.depart();
+      } else session.stop();
       current?.scanner.stop();
       current?.transport.stop();
-      update();
+      if (departing) {
+        current = null;
+        error = '';
+      }
+      if (departing && session.status === 'original') {
+        progress = '';
+        blockFeedback = '';
+        onChange();
+      } else update();
       return endWorkerOperation(readerGesture);
     }
 
     return Object.freeze({
       authorize() { authorizedUntil = now() + AUTH_MS; },
       start, stop,
+      depart: () => stop(false, true),
       restore(readerGesture = false) {
         preparation = null;
         current?.scanner.stop();

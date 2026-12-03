@@ -188,6 +188,36 @@ exports.tests = [
       }
     },
   },
+  ...[
+    { failure: 'remove', current: 'current-synthetic', expected: 'current-synthetic' },
+    { failure: 'set', current: 'current-synthetic', expected: 'current-synthetic' },
+    { failure: 'set', expected: '' },
+  ].map(({ failure, current, expected }) => ({
+    name: `keeps the effective key after a failed clear (${failure}, current key: ${Boolean(current)})`,
+    async fn() {
+      let fail = true;
+      const { lifecycle, snapshot } = createLifecycle({
+        settings: { apiKey: current, openrouterApiKey: 'openrouter-synthetic' },
+        legacyKey: 'legacy-synthetic',
+        async [failure]() {
+          if (fail) {
+            fail = false;
+            throw new Error('synthetic storage rejection');
+          }
+        },
+      });
+      await assert.rejects(lifecycle.clearKey(), /synthetic storage rejection/);
+      assert.equal((await lifecycle.read()).apiKey, expected);
+      await lifecycle.save({ tone: 'formal' });
+      assert.equal((await lifecycle.read()).apiKey, expected);
+      await lifecycle.clearKey();
+      assert.equal((await lifecycle.read()).apiKey, '');
+      assert.equal(snapshot().settings.apiKey, undefined);
+      assert.equal(snapshot().openai_api_key, undefined);
+      assert.equal(snapshot().settings.openrouterApiKey, 'openrouter-synthetic');
+      assert.equal(snapshot().settings.tone, 'formal');
+    },
+  })),
   ...['get', 'set', 'remove'].map((failure) => ({
     name: `a rejected ${failure} does not retry or prevent later settings changes`,
     async fn() {

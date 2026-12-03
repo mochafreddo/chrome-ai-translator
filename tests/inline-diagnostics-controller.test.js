@@ -166,6 +166,30 @@ module.exports = {
       },
     },
     {
+      name: 'uses the same diagnostic model for persistence and correlation after worker replacement',
+      async fn() {
+        for (const [model, display] of [['m'.repeat(80), 'm'.repeat(80)],
+          ['m'.repeat(81), 'm'.repeat(80)], ['Example Model', 'unknown-model']]) {
+          const platform = createPlatform();
+          const initial = controller.createInlineDiagnostics(platform);
+          const run = initial.beginTranslation(context);
+          run.describe({ records: [record, { ...record, id: 'b2' }], model, targetLanguageCode: 'ko' });
+          await run.preflight();
+          run.modelAttempt();
+          const translated = await run.complete([result, { ...result, id: 'b2' }]);
+          const [first, second] = translated.map(item => item.correlationToken);
+          assert.ok(first && second);
+          const restarted = controller.createInlineDiagnostics(platform);
+          const outcome = { code: 'runtime.apply_failed', correlationToken: first };
+          assert.deepEqual(await restarted.recordRuntime({ ...context, outcomes: [outcome], releaseTokens: [second] }), { ok: true });
+          assert.deepEqual(await restarted.recordRuntime({ ...context, releaseTokens: [second] }), { ok: false });
+          const { runs } = await storageDiagnostics.loadDiagnostics(platform.chrome);
+          assert.equal(runs.length, 2);
+          assert.ok(runs.every(run => run.model === display));
+        }
+      },
+    },
+    {
       name: 'releases a runtime reservation after failed storage and rejects a persisted replay',
       async fn() {
         let rejectRuntime = true;
@@ -321,7 +345,7 @@ module.exports = {
           const saved = payload.runs[0];
           assert.equal(saved.summary.attemptedBlocks, phase === 'normalize' ? 0 : 1);
           assert.equal(saved.summary.modelRequestAttempts, phase === 'request' ? 1 : 0);
-          assert.equal(saved.model, ['key', 'request'].includes(phase) ? 'test-model' : '');
+          assert.equal(saved.model, ['key', 'request'].includes(phase) ? 'test-model' : 'unknown-model');
           assert.equal(saved.targetLanguageCode, '');
           assert.equal(JSON.stringify(payload).includes('private failure text'), false);
         }

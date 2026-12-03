@@ -693,19 +693,22 @@
       .join('\n');
   }
 
-  function createInlineTranslationSession() {
-    let status = 'original';
-    let operationId = 0;
-    // One owner per page visit, shared by every operation, including a request an earlier
-    // one sent that comes back late. See ADR-0007.
+  function createSessionBudget() {
     let spent = 0;
-    const cacheBySettings = new Map();
-    let translatedRecords = [];
-    const pendingRestores = new Map();
-    const budget = {
+    return {
       get spent() { return spent; },
       charge(cost) { spent += cost; },
     };
+  }
+
+  function createInlineTranslationSession() {
+    let status = 'original';
+    let operationId = 0;
+    let budget = createSessionBudget();
+    const batchBudgets = new WeakMap();
+    const cacheBySettings = new Map();
+    let translatedRecords = [];
+    const pendingRestores = new Map();
     let session;
     let operation = null;
 
@@ -751,13 +754,10 @@
     function carryTranslation(record) {
       operation.byBlock.set(record.snapshot.blockElement, record);
       operation.records.push(record);
-      cacheTranslation(operation, record);
     }
 
-    // Each block the visit translated is either carried into the new operation, when it was
-    // translated under these settings and the page still shows that translation, or put back,
-    // when it was translated under other settings. A carried block is already translated, so
-    // a rescan finds it done instead of queueing it again.
+    // A previous translation is carried or restored according to its settings and DOM
+    // ownership. A detached block is checked when discovery sees it again.
     function begin(settings) {
       keepTranslated();
       const signature = getSettingsSignature(settings);
@@ -766,7 +766,11 @@
       operation = createOperation(operationId, getCacheBucket(signature), settings, budget);
       for (const record of translatedRecords) {
         const blockElement = record.snapshot?.blockElement;
-        if (!blockElement?.isConnected || !isTranslatedState(record.state)) continue;
+        if (!blockElement || !isTranslatedState(record.state)) continue;
+        if (!blockElement.isConnected) {
+          operation.deferredTranslations.set(blockElement, record);
+          continue;
+        }
         if (pendingRestores.get(blockElement) === record) operation.byBlock.set(blockElement, record);
         if (!inlineBlockCodec.matchesAppliedGraph(record.snapshot)) continue;
         if (hasSettingsSignatureMismatch(operation, record)) {
@@ -791,7 +795,7 @@
 
     // Puts back every block the visit translated, including those of earlier operations,
     // and returns each of the current operation's records to `original` with them. A block
-    // the page has changed since cannot be put back and is left marked changed.
+    // the page has changed since is marked changed. Detached or hidden blocks stay pending.
     function restore() {
       const restoredBlocks = new Set();
       pendingRestores.clear();
@@ -803,9 +807,12 @@
         if (
           blockElement &&
           isTranslatedState(record.state) &&
-          blockElement.isConnected &&
           !restoredBlocks.has(blockElement)
         ) {
+          if (!blockElement.isConnected) {
+            pendingRestores.set(blockElement, record);
+            continue;
+          }
           const result = inlineBlockCodec.restoreBlock(record.snapshot);
           if (result.errorCode === 'restore_hidden') {
             pendingRestores.set(blockElement, record);
@@ -827,15 +834,13 @@
       return operationId;
     }
 
-    // Settles a batch with its response, or with nothing when the request failed, and returns
-    // what the page must send the worker. The repair is charged before anything asks whether
-    // the batch's operation is still current: a replaced operation still sent that request,
-    // so the page visit pays for it, but it can neither apply the answer nor requeue anything,
-    // and has only tokens to release.
+    // Pass the array returned by takeBatch so repairs charge the originating visit.
+    // A stale batch can only return correlation tokens for release.
     function settle(batch, response) {
       const records = batch || [];
       const batchOperationId = records[0]?.operationId;
-      chargeRepairs(budget, records, response);
+      const submittedBudget = batchBudgets.get(batch);
+      if (submittedBudget) chargeRepairs(submittedBudget, records, response);
       if (!isCurrent(batchOperationId)) {
         return {
           runtimeOutcomes: [],
@@ -877,7 +882,7 @@
         return operationId;
       },
       get pendingRestoreCount() {
-        return [...pendingRestores].filter(([block, record]) => block.isConnected && isTranslatedState(record.state)).length;
+        return [...pendingRestores.values()].filter(record => isTranslatedState(record.state)).length;
       },
       // The current operation's local diagnostics, oldest first. The content script's
       // send-and-retry loop takes them from the front.
@@ -897,6 +902,14 @@
       },
       begin,
       stop,
+      depart() {
+        const departingWithTranslation = status !== 'original';
+        stopOperation(operation);
+        budget = createSessionBudget();
+        cacheBySettings.clear();
+        restore();
+        if (departingWithTranslation) status = 'stopped';
+      },
       restore,
       admit(blockElement, revisitInitialRejections, candidate) {
         if (!isEligibleBlock(operation, blockElement, candidate)) return null;
@@ -922,7 +935,11 @@
       },
       hasInitialRejections: () => operation.records.some(record =>
         record.state === 'failed' && record.code === 'runtime.unsupported_block' && !record.snapshot),
-      takeBatch: () => takeBatch(operation),
+      takeBatch() {
+        const batch = takeBatch(operation);
+        if (batch.length) batchBudgets.set(batch, operation.session);
+        return batch;
+      },
       settle,
       orderPending: () => orderPending(operation),
       resetQueue: () => resetQueue(operation),

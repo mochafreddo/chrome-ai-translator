@@ -552,6 +552,45 @@ exports.tests = [
     },
   },
   {
+    name: 'repairs unchanged uppercase English headings once for Korean',
+    async fn() {
+      for (const [source, repaired, namesOnly, attempts, disposition] of [
+        ['GETTING STARTED', '시작하기', false, 2, 'apply'],
+        ['GETTING STARTED', 'GETTING STARTED', true, 2, 'reject'],
+        ['QUICK START GUIDE', 'QUICK START GUIDE', false, 2, 'reject'],
+        ['TROUBLESHOOTING GUIDE', 'TROUBLESHOOTING GUIDE', true, 2, 'reject'],
+        ['INSTALLATION REQUIREMENTS', '설치 요구 사항', false, 2, 'apply'],
+        ['HOW TO', 'HOW TO', false, 2, 'reject'],
+        ['NATIONAL GEOGRAPHIC', 'NATIONAL GEOGRAPHIC', true, 1, 'apply'],
+        ['TV GUIDE', 'TV GUIDE', true, 1, 'apply'],
+        ['RELEASE NOTES', 'RELEASE NOTES', false, 2, 'reject'],
+        ['RELEASE NOTES', 'RELEASE NOTES', true, 2, 'reject'],
+        ['BASIC CONCEPTS', '기본 개념', false, 2, 'apply'],
+        ['INSTALLATION', 'INSTALLATION', true, 2, 'reject'],
+        ['WHY NOW?', 'WHY NOW?', false, 2, 'reject'],
+        ['WHAT NEXT?', '다음은 무엇인가요?', false, 2, 'apply'],
+        ['INSTALLATION ART COLLECTIVE', 'INSTALLATION ART COLLECTIVE', true, 1, 'apply'],
+        ['NASA JPL', 'NASA JPL', true, 1, 'apply'],
+        ['시작하기', '시작하기', false, 1, 'apply'],
+      ]) {
+        const record = { ...plainRecord(), template: source };
+        const requests = [];
+        const [result] = await execute([record], SETTINGS, async request => {
+          requests.push(JSON.parse(request.input).records[0]);
+          return response([{ id: record.id, template: requests.length === 1 ? source : repaired, namesOnly }]);
+        });
+        assert.equal(requests.length, attempts, source);
+        assert.equal(result.attemptCount, attempts);
+        assert.equal(result.disposition, disposition);
+        if (attempts === 2) assert.equal(requests[1].repair.previousErrorCode, 'quality.target_language_missing');
+        if (disposition === 'reject') {
+          assert.equal(result.terminalCode, 'quality.target_language_missing');
+          assert.equal(Object.hasOwn(result, 'template'), false);
+        } else assert.equal(result.template, repaired);
+      }
+    },
+  },
+  {
     name: 'keeps prose after a line break out of command Source Syntax',
     async fn() {
       const { document, element, text } = createTestDocument();
@@ -1011,6 +1050,28 @@ exports.tests = [
             { stage: 'repair_validation', disposition: 'reject', codes: [code] },
           ]);
         }
+      }
+    },
+  },
+  {
+    name: 'retains classified provider failures from a failed repair',
+    async fn() {
+      for (const [service, code] of [['openai', 'openai.rate_limit'], ['openrouter', 'openrouter.credits']]) {
+        const records = [plainRecord('sibling'), plainRecord('repair')];
+        const requests = [];
+        const [sibling, repaired] = await execute(records, { ...SETTINGS, service }, async request => {
+          requests.push(JSON.parse(request.input).records);
+          if (requests.length === 2) throw Object.assign(new Error('Synthetic provider failure'), { code });
+          return response([{ id: 'sibling', template: '완료된 번역입니다.' },
+            { id: 'repair', template: records[1].template }]);
+        });
+        assert.deepEqual(requests.map(batch => batch.map(record => record.id)), [['sibling', 'repair'], ['repair']]);
+        assert.equal(sibling.disposition, 'apply');
+        assert.equal(sibling.template, '완료된 번역입니다.');
+        assert.equal(repaired.disposition, 'reject');
+        assert.equal(repaired.terminalCode, code);
+        assert.equal(repaired.attemptCount, 2);
+        assert.equal(Object.hasOwn(repaired, 'repairRecordCost'), false, 'a basic repair uses the existing source-cost estimate');
       }
     },
   },

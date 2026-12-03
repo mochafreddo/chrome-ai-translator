@@ -530,6 +530,10 @@ if (
     handleInlineContentMessage(msg, sendResponse)
   );
 
+  window.addEventListener('pagehide', event => {
+    if (event.isTrusted) void inlineState.operation.depart().catch(() => {});
+  });
+
   initInlineTranslator();
 }
 

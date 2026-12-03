@@ -21,13 +21,12 @@
         typeof entry.diagnosticId !== 'string' || !entry.diagnosticId.startsWith(`${runId}/`) ||
         !/^hmac-sha256:[A-Za-z0-9_-]{43}$/.test(entry.sourceFingerprint) ||
         !/^hmac-sha256:[A-Za-z0-9_-]{43}$/.test(entry.contractFingerprint) ||
-        !/^[A-Za-z0-9._:/-]{1,80}$/.test(entry.model) ||
         !(entry.targetLanguageCode === '' || /^[a-z]{2,16}$/i.test(entry.targetLanguageCode)) ||
         !/^[0-9A-Za-z.-]{0,40}$/.test(entry.extensionVersion) ||
         !(entry.tabId === null || Number.isInteger(entry.tabId)) ||
         !(entry.operationId === null || Number.isInteger(entry.operationId))
       ) continue;
-      normalized[token] = entry;
+      normalized[token] = { ...entry, model: protocol.normalizeDiagnosticModel(entry.model) };
     }
     return normalized;
   }
@@ -183,6 +182,7 @@
           const token = protocol.createUuidV4(crypto);
           entries[token] = {
             ...metadata,
+            model: protocol.normalizeDiagnosticModel(metadata.model),
             tabId: Number.isInteger(context.tabId) ? context.tabId : null,
             operationId: context.operationId ?? null,
             expiresAt: now + INLINE_RUNTIME_CORRELATION_TTL_MS,
@@ -482,7 +482,10 @@
 
     async function recordRuntime(message) {
       const outcomes = Array.isArray(message.outcomes)
-        ? message.outcomes.slice(0, protocol.limits.maxRecords)
+        ? message.outcomes.slice(0, protocol.limits.maxRecords).map(outcome => ({
+          correlationToken: outcome?.correlationToken,
+          code: protocol.normalizeRuntimeApplicationCode(outcome?.code),
+        }))
         : [];
       const releaseTokens = Array.isArray(message.releaseTokens)
         ? message.releaseTokens.slice(0, protocol.limits.maxRecords)

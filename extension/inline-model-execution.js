@@ -4,6 +4,8 @@
   const { getToneInstruction, getTargetLanguageCode } =
     globalScope.ChromeAiTranslatorTranslationSettings ||
     (typeof module !== 'undefined' && module.exports ? require('./translation-settings.js') : {});
+  const { isServiceFailureCode } = globalScope.ChromeAiTranslatorDefaultModel ||
+    (typeof module !== 'undefined' && module.exports ? require('./default-model.js') : {});
   const requestPreparation = globalScope.ChromeAiTranslatorInlineRequest ||
     (typeof module !== 'undefined' && module.exports ? require('./inline-request.js') : null);
   const INLINE_BLOCK_MIN_OUTPUT_TOKENS = 4096;
@@ -125,6 +127,12 @@
     'to', 'use', 'uses', 'with', 'you', 'your',
   ]);
 
+  const ENGLISH_HEADING_WORDS = new Set([
+    'CHANGELOG', 'CONFIGURATION', 'CONTENTS', 'DOCUMENTATION', 'EXAMPLES', 'FEATURES', 'GETTING',
+    'GUIDE', 'HOW', 'INSTALLATION', 'INSTRUCTIONS', 'INTRODUCTION', 'NOTES', 'OVERVIEW', 'QUICK',
+    'RELEASE', 'REQUIREMENTS', 'START', 'STARTED', 'SUMMARY', 'TROUBLESHOOTING', 'TUTORIAL',
+    'USAGE', 'WALKTHROUGH',
+  ]);
   const ENGLISH_LABELS = new Set(['continue', 'details', 'download', 'optional', 'overview', 'recommended', 'required', 'settings']);
 
   function validationError(code, message) {
@@ -144,6 +152,16 @@
 
   function words(value) {
     return Array.from(value.matchAll(ENGLISH_WORD), (match) => match[0]);
+  }
+
+  function isUppercaseEnglishHeading(prose, proseWords, namesOnly) {
+    if (!proseWords.every(word => word === word.toUpperCase())) return false;
+    const heading = prose.trim();
+    if (ENGLISH_HEADING_WORDS.has(heading) ||
+        /^(?:HOW|WHAT|WHEN|WHERE|WHICH|WHO|WHY)\s+.+\?$/s.test(heading)) return true;
+    const headingWords = proseWords.filter(word => ENGLISH_HEADING_WORDS.has(word) || ENGLISH_MARKERS.has(word.toLowerCase()));
+    if (namesOnly) return headingWords.length >= 2;
+    return headingWords.length > 0 || proseWords.filter(word => word.length >= 4 && /[AEIOUY]/.test(word)).length >= 2;
   }
 
   function residueWords(value, korean) {
@@ -272,7 +290,8 @@
     });
     const sourceLabel = sourceProse.trim().toLowerCase();
     const unchangedLabel = output.trim().toLowerCase() === source.trim().toLowerCase() &&
-      (ENGLISH_MARKERS.has(sourceLabel) || ENGLISH_LABELS.has(sourceLabel));
+      (ENGLISH_MARKERS.has(sourceLabel) || ENGLISH_LABELS.has(sourceLabel) ||
+        isUppercaseEnglishHeading(sourceProse, sourceProseWords, namesOnly));
     // TODO: #160 - The casing bound refuses lowercase-initial names such as npm or iOS even when declared; replace it with a bound that admits them once a real case appears.
     if (
       namesOnly && !unchangedLabel &&
@@ -495,7 +514,7 @@
         }
       } catch (error) {
         if (error?.code === 'inline.operation_ended') throw error;
-        const repairCode = String(error?.code || '').startsWith('protocol.')
+        const repairCode = isServiceFailureCode(settings.service, error?.code) || String(error?.code || '').startsWith('protocol.')
           ? error.code
           : 'runtime.repair_request_failed';
         for (const repair of repairs) {

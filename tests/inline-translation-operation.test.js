@@ -165,6 +165,95 @@ exports.tests = [...['same', 'changed', 'page edit'].map(mode => ({
     } finally { f.operation.stop(); }
   },
 })), {
+  name: 'reattached translated paragraphs keep the original through another Start',
+  async fn() {
+    for (const mode of ['same', 'changed', 'page edit', 'replacement']) {
+      const f = createOperationFixture();
+      try {
+        const original = f.block.textContent;
+        await f.control('authorize');
+        await f.control('start');
+        const originalTemplate = f.pending[0].message.records[0].template;
+        await f.settle();
+        const translated = f.block.textContent;
+        assert.notEqual(translated, original);
+        await f.control('stop');
+        const parent = f.block.parentNode;
+        parent.removeChild(f.block);
+        if (mode === 'changed') f.setSettings({ apiKey: 'synthetic-test-key', targetLanguage: 'Japanese' });
+        await f.control('start');
+        assert.equal(f.pending.length, 1);
+        const paragraph = mode === 'replacement' ? f.document.createElement('p') : f.block;
+        const pageEdit = 'The page published a new paragraph.';
+        if (mode === 'page edit' || mode === 'replacement') paragraph.textContent = pageEdit;
+        parent.appendChild(paragraph);
+        await f.rescan();
+        if (mode === 'same') {
+          assert.equal(f.pending.length, 1);
+          assert.equal(paragraph.textContent, translated);
+        } else {
+          assert.equal(f.pending.length, 2);
+          assert.equal(f.pending[1].message.records[0].template, mode === 'changed' ? originalTemplate : pageEdit);
+          if (mode === 'changed') await f.settle(1, { template: originalTemplate.replace('Reasoning models', '推論モデル') });
+        }
+        await f.control('restore');
+        assert.equal(paragraph.textContent, mode === 'replacement' || mode === 'page edit' ? pageEdit : original);
+      } finally {
+        f.operation.stop();
+      }
+    }
+  },
+}, {
+  name: 'Original text can be retried after a temporarily detached node returns',
+  async fn() {
+    const f = createOperationFixture();
+    const original = f.block.textContent;
+    try {
+      await f.control('authorize');
+      await f.control('start');
+      await f.settle();
+      const parent = f.block.parentNode;
+      parent.removeChild(f.block);
+      await f.control('restore');
+      const { getInlineTranslationPanelViewModel } = require('../extension/sidepanel');
+      const pending = getInlineTranslationPanelViewModel({ snapshot: f.operation.getStatus() });
+      assert.equal(pending.restoreDisabled, false);
+      assert.match(pending.statusText, /awaiting original text restoration/);
+      assert.notEqual(f.block.textContent, original);
+      parent.appendChild(f.block);
+      await f.control('restore');
+      assert.equal(f.block.textContent, original);
+    } finally { f.operation.stop(); }
+  },
+}, {
+  name: 'departure leaves an original page without a stopped Operation',
+  async fn() {
+    const f = createOperationFixture();
+    f.operation.authorize();
+    await f.operation.depart();
+    assert.deepEqual(f.operation.getStatus(), { status: 'original', progress: '', error: '' });
+    assert.equal(f.pending.length, 0);
+  },
+}, {
+  name: 'returning from departure restores owned prose and starts without the old cached answers',
+  async fn() {
+    const f = createOperationFixture();
+    const original = f.block.textContent;
+    const sibling = createReasoningFixture().block;
+    try {
+      await f.control('authorize');
+      await f.control('start');
+      const template = f.pending[0].message.records[0].template;
+      await f.settle();
+      await f.operation.depart();
+      assert.equal(f.block.textContent, original);
+      f.document.body.appendChild(sibling);
+      await f.control('authorize');
+      await f.control('start');
+      assert.deepEqual(f.pending[1].message.records.map(record => record.template), [template, template]);
+    } finally { f.operation.stop(); }
+  },
+}, {
   name: 'restart does not count a translated block whose page button became unsupported',
   async fn() {
     const f = createOperationFixture();
@@ -594,6 +683,59 @@ exports.tests.push({
       assert.equal(f.block.textContent, 'GPT-5.5와 같은 추론 모델은 내부 추론 토큰을 사용합니다.');
       assert.match(f.operation.getStatus().progress, /Translated 1/);
     } finally { f.operation.stop(); }
+  },
+});
+
+exports.tests.push({
+  name: 'a departed Inline Operation stays stopped until a fresh Start and budget',
+  async fn() {
+    await withInlineRequestLifecycle(async ({ operation, block, document, pending, paragraph, recordCost, viewportEvent, advance, setWarming, rescan }) => {
+      const oldRequest = pending[0];
+      const source = block.textContent;
+      block.rect = { top: 2000, bottom: 2024, left: 10, right: 300, width: 290, height: 24 };
+      await operation.depart();
+      const next = paragraph(3 * recordCost);
+      document.body.appendChild(next);
+      viewportEvent();
+      advance();
+      await flushMicrotasks();
+      assert.equal(operation.getStatus().status, 'stopped');
+      assert.equal(pending.length, 1);
+
+      operation.authorize();
+      operation.start();
+      await flushMicrotasks();
+      assert.equal(pending.length, 2);
+      assert.equal(pending[1].message.records[0].template, next.textContent);
+      pending[1].resolve({ ok: true, results: [{
+        id: pending[1].message.records[0].id, disposition: 'apply',
+        template: '복귀 후 시작한 문단의 번역입니다.', attemptCount: 1,
+      }] });
+      await flushMicrotasks();
+
+      setWarming(true);
+      let remaining = 150000 - 4 * recordCost - Math.floor(recordCost / 2);
+      while (remaining > 0) {
+        const cost = Math.min(4000, remaining);
+        document.body.appendChild(paragraph(cost));
+        remaining -= cost;
+      }
+      await rescan();
+      await flushMicrotasks(1024);
+      assert.match(operation.getStatus().progress, /Pending 0/);
+      setWarming(false);
+
+      oldRequest.resolve({ ok: true, results: [{
+        id: oldRequest.message.records[0].id, disposition: 'apply',
+        template: translatedTemplate(oldRequest.message.records[0]), attemptCount: 2,
+      }] });
+      await flushMicrotasks();
+      assert.equal(block.textContent, source);
+      const final = paragraph(recordCost);
+      document.body.appendChild(final);
+      await rescan();
+      assert.equal(pending[2]?.message.records[0].template, final.textContent);
+    }, { headroom: 2 });
   },
 });
 
@@ -1305,6 +1447,33 @@ exports.tests.push({
       const panel = getInlineTranslationPanelViewModel({ snapshot: f.operation.getStatus() });
       assert.ok(panel.errorText.includes(guidance), failure);
       assert.doesNotMatch(panel.errorText, /raw provider error/);
+      f.operation.stop();
+    }
+  },
+});
+
+exports.tests.push({
+  name: 'Inline Translation Section displays repair-provider guidance after partial success',
+  async fn() {
+    const { getInlineTranslationPanelViewModel } = require('../extension/sidepanel');
+    const f = createOperationFixture({ settings: { service: 'openrouter', openrouterApiKey: 'synthetic' } });
+    const rejected = f.paragraph(100);
+    f.document.body.appendChild(rejected);
+    const original = rejected.textContent;
+    try {
+      await f.control('authorize');
+      await f.control('start');
+      const [sibling, repair] = f.pending[0].message.records;
+      f.pending[0].resolve({ ok: true, results: [
+        { id: sibling.id, disposition: 'apply', template: translatedTemplate(sibling), attemptCount: 1 },
+        { id: repair.id, disposition: 'reject', terminalCode: 'openrouter.credits', attemptCount: 2, repairRecordCost: 100 },
+      ] });
+      await flushMicrotasks();
+      assert.match(f.block.textContent, /추론 모델/);
+      assert.equal(rejected.textContent, original);
+      const panel = getInlineTranslationPanelViewModel({ snapshot: f.operation.getStatus() });
+      assert.match(panel.errorText, /OpenRouter has insufficient credits/);
+    } finally {
       f.operation.stop();
     }
   },

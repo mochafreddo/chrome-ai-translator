@@ -1,5 +1,5 @@
 (function initTranslationDiagnostics(globalScope) {
-  const { serializeLocalRejection } =
+  const { serializeLocalRejection, normalizeDiagnosticCode, normalizeDiagnosticModel } =
     globalScope.ChromeAiTranslatorInlineDiagnosticsProtocol ||
     (typeof module !== 'undefined' && module.exports
       ? require('./inline-diagnostics-protocol.js')
@@ -12,15 +12,6 @@
   const INDEX_KEY = 'inlineDiagnostics:v3:index';
   const RUN_PREFIX = 'inlineDiagnostics:v3:run:';
   const SECRET_KEY = 'inlineDiagnostics:v2:hmacSecret';
-  const CODE_PREFIXES = ['protocol.', 'structure.', 'quality.', 'runtime.'];
-  const TRANSPORT_CODES = new Set([
-    'openai.authentication', 'openai.access', 'openai.model', 'openai.rate_limit',
-    'openai.unavailable', 'openai.transport', 'openai.request',
-    'openrouter.authentication', 'openrouter.credits', 'openrouter.access', 'openrouter.model',
-    'openrouter.rate_limit', 'openrouter.unavailable', 'openrouter.transport', 'openrouter.request',
-    'response.incomplete.max_output_tokens', 'response.incomplete.other', 'response.failed',
-    'response.cancelled', 'response.not_completed', 'response.output_missing', 'document.departed', 'document.unavailable',
-  ]);
   const TIMELINE_STAGES = [
     'initial_validation',
     'repair_validation',
@@ -69,15 +60,8 @@
       : normalizeV3Summary(run.summary || {});
   }
 
-  function safeCode(value, fallback = 'runtime.request_failed') {
-    const code = String(value || '');
-    return TRANSPORT_CODES.has(code) || CODE_PREFIXES.some((prefix) => code.startsWith(prefix))
-      ? code.slice(0, 80)
-      : fallback;
-  }
-
   function safeCodes(values) {
-    return Array.from(new Set((values || []).map((value) => safeCode(value)))).slice(0, 8);
+    return Array.from(new Set((values || []).map((value) => normalizeDiagnosticCode(value)))).slice(0, 8);
   }
 
   function safeEvidence(value = {}) {
@@ -107,7 +91,7 @@
       terminalCode:
         terminalDisposition === 'apply' && !block.terminalCode
           ? ''
-          : safeCode(block.terminalCode),
+          : normalizeDiagnosticCode(block.terminalCode),
       terminalDisposition,
       attemptCount: Math.min(2, Math.max(1, Number(block.attemptCount) || 1)),
       structure: {
@@ -145,7 +129,7 @@
         startedAt: String(run.startedAt || ''),
         finishedAt: String(run.finishedAt || ''),
         extensionVersion: String(run.extensionVersion || '').slice(0, 40),
-        model: String(run.model || '').slice(0, 80),
+        model: normalizeDiagnosticModel(run.model),
         targetLanguageCode: String(run.targetLanguageCode || '').slice(0, 16),
         idempotencyFingerprint: /^hmac-sha256:[A-Za-z0-9_-]{43}$/.test(run.idempotencyFingerprint || '')
           ? run.idempotencyFingerprint

@@ -454,6 +454,11 @@ exports.tests = [
       parent.computedStyle = { overflowY: 'auto' };
       document.body.appendChild(parent);
       const f = scannerFixture(root);
+      document.createRange = () => ({
+        selectNodeContents() {},
+        getBoundingClientRect: () => root.getBoundingClientRect(),
+        getClientRects: () => [root.getBoundingClientRect()],
+      });
       f.target(parent);
       try {
         f.viewport.start(root);

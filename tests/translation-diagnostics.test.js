@@ -52,6 +52,21 @@ function createMemoryChrome(stored = {}, supportsGetKeys = true) {
 exports.name = 'translation diagnostics';
 exports.tests = [
   {
+    name: 'exports defined current and legacy diagnostic result codes',
+    fn() {
+      const legacy = { schemaVersion: 2, blocks: [{ terminalCode: 'quality.target_language_uncertain' }] };
+      const current = { schemaVersion: 3, blocks: [{ terminalCode: 'runtime.apply_failed',
+        quality: { codes: ['quality.target_language_missing'] },
+        timeline: [{ codes: ['quality.unclassified'] }] }] };
+      const { runs } = diagnostics.exportDiagnostics([legacy, current]);
+      assert.equal(runs[0].blocks[0].terminalCode, 'quality.target_language_uncertain');
+      assert.equal(runs[1].blocks[0].terminalCode, 'runtime.apply_failed');
+      assert.deepEqual(runs[1].blocks[0].quality.codes, ['quality.target_language_missing']);
+      assert.deepEqual(runs[1].blocks[0].timeline[0].codes, ['runtime.request_failed']);
+    },
+  },
+
+  {
     name: 'reads only indexes and the current run when key enumeration is available',
     async fn() {
       for (const method of ['persistRun', 'persistRunIdempotent']) {

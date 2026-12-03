@@ -4,12 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { browser, launchExtensionBrowser, serveFixture, until, wait } from './harness.mjs';
 
+import { interceptInlineOpenAI } from './mock-inline-openai.mjs';
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SESSION = `inline-consent-${randomUUID().slice(0, 8)}`;
 let ctx;
 let fixture;
-const requests = [];
-const failures = [];
 const concealedRequests = [];
 
 async function click(page, point) {
@@ -39,39 +39,7 @@ async function main() {
       return open(options).then(() => { result.opened = true; });
     };
   })()`);
-  ctx.cdp.on('Fetch.requestPaused', (event, sessionId) => {
-    if (sessionId !== worker.sessionId) return;
-    void (async () => {
-      assert.equal(event.request.url, 'https://api.openai.com/v1/responses');
-      const preflight = event.request.method === 'OPTIONS';
-      let data;
-      if (!preflight) {
-        const body = JSON.parse(event.request.postData);
-        requests.push(body);
-        data = { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text',
-          text: JSON.stringify({ translations: JSON.parse(body.input).records.map(record => ({
-            id: record.id, template: `모의 응답입니다. ${record.template}`,
-          })) }),
-        }] }] };
-      }
-      const result = await ctx.cdp.send('Fetch.fulfillRequest', {
-        requestId: event.requestId, responseCode: preflight ? 204 : 200,
-        responseHeaders: [{ name: 'Content-Type', value: 'application/json' },
-          { name: 'Access-Control-Allow-Origin', value: '*' },
-          { name: 'Access-Control-Allow-Headers', value: 'Content-Type, Authorization' },
-          { name: 'Access-Control-Allow-Methods', value: 'POST, OPTIONS' }],
-        ...(data ? { body: Buffer.from(JSON.stringify(data)).toString('base64') } : {}),
-      }, sessionId);
-      assert.ok(!result.__error && !result.__timeout, 'Mock response succeeds');
-    })().catch(async error => {
-      failures.push(error.message);
-      await ctx.cdp.send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'BlockedByClient' }, sessionId);
-    });
-  });
-  const intercepted = await ctx.cdp.send('Fetch.enable', {
-    patterns: [{ urlPattern: '*', requestStage: 'Request' }],
-  }, worker.sessionId);
-  assert.ok(!intercepted.__error && !intercepted.__timeout, 'Intercept before storing a synthetic key');
+  const { requests, failures } = await interceptInlineOpenAI(ctx, worker, record => `모의 응답입니다. ${record.template}`);
   await ctx.page.navigate(`chrome-extension://${ctx.extension.id}/options.html`);
   await ctx.page.evaluate(`(() => {
     document.getElementById('apiKey').value = 'inline-consent-synthetic-key';
@@ -124,6 +92,22 @@ async function main() {
       article.prepend(section);
     }
   })()`);
+  await ctx.page.evaluate(`(() => {
+    const article = document.querySelector('main');
+    for (const overflow of ['auto', 'scroll']) {
+      const box = document.createElement('div');
+      box.id = 'nested-' + overflow;
+      box.style.cssText = 'height:32px; overflow:' + overflow;
+      const partlyVisible = document.createElement('p');
+      partlyVisible.style.cssText = 'margin:0; padding-top:20px; line-height:24px';
+      partlyVisible.textContent = 'Partly visible prose in ' + overflow + ' scrollport.';
+      const hidden = document.createElement('p');
+      hidden.style.margin = '0';
+      hidden.textContent = 'Initially hidden prose in ' + overflow + ' scrollport.';
+      box.append(partlyVisible, hidden);
+      article.prepend(box);
+    }
+  })()`);
   initial = await ctx.page.evaluate('document.querySelector("main").textContent');
   const currentPanel = await ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
   const panel = await ctx.attach(currentPanel.id);
@@ -133,11 +117,21 @@ async function main() {
   assert.ok(await until(() => requests.length > before, 10000, 100), 'Panel button starts a model request');
   assert.ok(await until(() => ctx.page.evaluate('/[가-힣]/.test(document.querySelector("main").textContent)'), 10000, 100),
     'Legitimate panel start applies mock translation');
-  const submitted = requests.slice(before).flatMap(body => JSON.parse(body.input).records.map(record => record.template));
+  const submitted = requests.slice(before).flat().map(record => record.template);
   assert.ok(submitted.some(text => text.includes('A plain control paragraph')), 'Plain visibility control was submitted');
   assert.ok(submitted.some(text => text.includes('A partly clipped control paragraph')), 'Visible clipped control was submitted');
   assert.ok(!submitted.some(text => text.includes('A fully clipped paragraph')), 'Fully clipped prose was not submitted');
   console.log('PASS inline consent - fully clipped prose stays out of requests');
+  for (const overflow of ['auto', 'scroll']) {
+    assert.ok(submitted.some(text => text.includes('Partly visible prose in ' + overflow)), overflow);
+    assert.ok(!submitted.some(text => text.includes('Initially hidden prose in ' + overflow)), overflow);
+  }
+  await ctx.page.evaluate(`for (const box of document.querySelectorAll('[id^="nested-"]')) box.scrollTop = box.scrollHeight`);
+  assert.ok(await until(() => {
+    const sent = requests.slice(before).flat().map(record => record.template);
+    return ['auto', 'scroll'].every(overflow => sent.some(text => text.includes('Initially hidden prose in ' + overflow)));
+  }, 5000, 100), 'Nested scroll admits both newly visible paragraphs');
+  console.log('PASS inline consent - nested scrollports admit visible prose on first exposure');
   await worker.evaluate(`(() => {
     globalThis.endedOperations = [];
     chrome.runtime.onMessage.addListener(message => {

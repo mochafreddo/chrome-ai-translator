@@ -1,14 +1,48 @@
 (function initInlineDiagnosticsProtocol(globalScope) {
+  const applicationCodes = new Set([
+    'runtime.page_changed', 'runtime.apply_failed', 'runtime.request_failed',
+    'runtime.token_missing', 'runtime.token_duplicate', 'runtime.token_unknown',
+    'runtime.token_nesting_invalid', 'runtime.token_parent_changed', 'runtime.output_too_long',
+    'runtime.output_parse_failed', 'runtime.source_syntax_changed',
+  ]);
+  const localCodes = Object.freeze([
+    'runtime.unsupported_block', 'runtime.block_too_large', 'runtime.session_too_large',
+  ]);
+  const diagnosticCodes = new Set([
+    ...applicationCodes, ...localCodes, 'runtime.repair_request_failed',
+    'protocol.invalid_json', 'protocol.missing_translations', 'protocol.missing_id',
+    'protocol.duplicate_id', 'protocol.unexpected_id', 'protocol.missing_template',
+    'quality.english_residue', 'quality.empty_prose', 'quality.target_language_missing',
+    'quality.target_language_uncertain',
+    'structure.token_missing', 'structure.token_duplicate', 'structure.token_unknown',
+    'structure.token_nesting_invalid', 'structure.token_parent_changed', 'structure.output_too_long',
+    'structure.output_parse_failed', 'structure.source_syntax_changed', 'structure.emphasis_dropped',
+    'openai.authentication', 'openai.access', 'openai.model', 'openai.rate_limit',
+    'openai.unavailable', 'openai.transport', 'openai.request',
+    'openrouter.authentication', 'openrouter.credits', 'openrouter.access', 'openrouter.model',
+    'openrouter.rate_limit', 'openrouter.unavailable', 'openrouter.transport', 'openrouter.request',
+    'response.incomplete.max_output_tokens', 'response.incomplete.other', 'response.failed',
+    'response.cancelled', 'response.not_completed', 'response.output_missing', 'document.departed', 'document.unavailable',
+    'inline.operation_ended', 'settings.service_unsupported',
+  ]);
+  const unknownCode = 'runtime.request_failed';
+
   const protocol = Object.freeze({
     messages: Object.freeze({
       recordLocal: 'RECORD_INLINE_LOCAL_DIAGNOSTIC',
       recordRuntime: 'RECORD_INLINE_RUNTIME_DIAGNOSTIC',
     }),
-    localCodes: Object.freeze([
-      'runtime.unsupported_block',
-      'runtime.block_too_large',
-      'runtime.session_too_large',
-    ]),
+    localCodes,
+    normalizeDiagnosticCode(value) {
+      return diagnosticCodes.has(value) ? value : unknownCode;
+    },
+    normalizeRuntimeApplicationCode(value) {
+      return applicationCodes.has(value) ? value : unknownCode;
+    },
+    normalizeDiagnosticModel(value) {
+      return typeof value === 'string' && /^[A-Za-z0-9._:/-]+$/.test(value)
+        ? value.slice(0, 80) : 'unknown-model';
+    },
     localRejectionReasons: Object.freeze([
       'invalid_root',
       'hidden_content',
