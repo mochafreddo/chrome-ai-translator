@@ -367,6 +367,53 @@ exports.tests = [
     },
   },
   {
+    name: 'Options validates normalized model and target before requesting permission',
+    async fn() {
+      await withOptionsScreen(async ({ element, inputs, messages, events, flush }) => {
+        helpers.checkChoice(inputs, 'allPages');
+        const boundary = 'a'.repeat(200);
+        for (const field of ['model', 'targetLanguage']) {
+          element(field).value = boundary + 'b';
+          if (field === 'model') element(field).listeners.input();
+          element('btnSave').listeners.click();
+          await flush();
+          assert.deepEqual(events, ['GET_SETTINGS']);
+          assert.match(element('errorBox').textContent, /200/);
+          element(field).value = '  ' + boundary + '  ';
+        }
+        element('btnSave').listeners.click();
+        await flush();
+        assert.deepEqual(events, ['GET_SETTINGS', 'permission', 'SAVE_SETTINGS']);
+        assert.equal(messages.at(-1).settings.model, boundary);
+        assert.equal(messages.at(-1).settings.targetLanguage, boundary);
+      });
+    },
+  },
+  {
+    name: 'Options can save an unrelated edit with a legacy invalid target',
+    async fn() {
+      const legacy = 'a'.repeat(201);
+      await withOptionsScreen(async ({ element, messages, flush }) => {
+        assert.equal(element('targetLanguage').value, legacy);
+        element('tone').value = 'formal';
+        element('btnSave').listeners.click();
+        await flush();
+        assert.equal(messages.at(-1).settings.tone, 'formal');
+        assert.equal(Object.hasOwn(messages.at(-1).settings, 'targetLanguage'), false);
+        element('targetLanguage').value = ' French ';
+        element('btnSave').listeners.click();
+        await flush();
+        assert.equal(messages.at(-1).settings.targetLanguage, 'French');
+        const submitted = messages.length;
+        element('targetLanguage').value = legacy;
+        element('btnSave').listeners.click();
+        await flush();
+        assert.equal(messages.length, submitted);
+        assert.match(element('errorBox').textContent, /200/);
+      }, { readSettings: async () => ({ ok: true, settings: { targetLanguage: legacy } }) });
+    },
+  },
+  {
     name: 'asks for access to all sites only for the all-pages choice',
     async fn() {
       const fakeChrome = createPermissionsChrome();

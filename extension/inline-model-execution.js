@@ -125,6 +125,8 @@
     'to', 'use', 'uses', 'with', 'you', 'your',
   ]);
 
+  const ENGLISH_LABELS = new Set(['continue', 'details', 'download', 'optional', 'overview', 'recommended', 'required', 'settings']);
+
   function validationError(code, message) {
     const error = new Error(message);
     error.code = code;
@@ -268,9 +270,12 @@
       outputLetterCount,
       outputHangulCount,
     });
+    const sourceLabel = sourceProse.trim().toLowerCase();
+    const unchangedLabel = output.trim().toLowerCase() === source.trim().toLowerCase() &&
+      (ENGLISH_MARKERS.has(sourceLabel) || ENGLISH_LABELS.has(sourceLabel));
     // TODO: #160 - The casing bound refuses lowercase-initial names such as npm or iOS even when declared; replace it with a bound that admits them once a real case appears.
     if (
-      namesOnly &&
+      namesOnly && !unchangedLabel &&
       targetLanguageCode === 'ko' &&
       output.trim() === source.trim() &&
       sourceProseWords.every((word) => /^[A-Z]/.test(word) && !ENGLISH_MARKERS.has(word.toLowerCase()))
@@ -279,7 +284,7 @@
     }
     if (
       targetLanguageCode === 'ko' &&
-      sourceProseWordCount >= 2 &&
+      (sourceProseWordCount >= 2 || unchangedLabel) &&
       outputLetterCount >= 2 &&
       outputHangulCount === 0
     ) {

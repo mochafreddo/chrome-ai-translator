@@ -323,7 +323,11 @@
       };
       if (write.touchV2Index) values[V2_INDEX_KEY] = write.v2Ids;
       await storage.set(values);
-      if (write.removal.length && storage.remove) await storage.remove(write.removal);
+      if (write.removal.length && storage.remove) {
+        try {
+          await storage.remove(write.removal);
+        } catch {}
+      }
     }
 
     async function persistRun(chromeApi, run) {

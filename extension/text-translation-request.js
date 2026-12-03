@@ -1,9 +1,9 @@
 (function initTextTranslationRequest(globalScope) {
   const { getEffectiveModelSettings } = globalScope.ChromeAiTranslatorDefaultModel || require('./default-model.js');
-  const { getToneInstruction } = globalScope.ChromeAiTranslatorTranslationSettings || require('./translation-settings.js');
+  const { getToneInstruction, MAX_SETTING_LENGTH, normalizeBoundedSetting } =
+    globalScope.ChromeAiTranslatorTranslationSettings || require('./translation-settings.js');
   const MAX_SOURCE_CHARACTERS = 60000;
   const MAX_REQUEST_CHARACTERS = 12000;
-  const MAX_SETTING_LENGTH = 200;
   const SETTINGS_KEYS = ['service', 'model', 'reasoningEffort', 'sourceLanguage', 'targetLanguage', 'tone'];
 
   function normalizeSettings(settings) {
@@ -11,7 +11,11 @@
         Object.keys(settings).some(key => !SETTINGS_KEYS.includes(key))) {
       throw new Error('Unsupported Text Translation settings.');
     }
+    const model = normalizeBoundedSetting(settings.model);
+    const targetLanguage = normalizeBoundedSetting(settings.targetLanguage);
+    if (!model || !targetLanguage) throw new Error('Choose valid translation settings.');
     for (const key of SETTINGS_KEYS) {
+      if (key === 'model' || key === 'targetLanguage') continue;
       if (typeof settings[key] !== 'string' || !settings[key].trim() || settings[key].length > MAX_SETTING_LENGTH) {
         throw new Error('Choose valid translation settings.');
       }
@@ -20,7 +24,8 @@
         !['none', 'minimal', 'low', 'medium', 'high', 'xhigh'].includes(settings.reasoningEffort)) {
       throw new Error('Choose a supported tone and reasoning effort.');
     }
-    return { ...settings, sourceLanguage: settings.sourceLanguage.trim(), ...getEffectiveModelSettings(settings) };
+    return { ...settings, targetLanguage, sourceLanguage: settings.sourceLanguage.trim(),
+      ...getEffectiveModelSettings({ ...settings, model }) };
   }
 
   function validateSource(source, limit = MAX_SOURCE_CHARACTERS) {

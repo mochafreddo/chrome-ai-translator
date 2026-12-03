@@ -123,6 +123,8 @@ function createTabStateController({ queryActiveTab, readDocumentId, sendMessage:
   const sendMessage = (message) => send({ ...message, ...(documentId ? { documentId } : {}) });
   let selection = {};
   let queryVersion = 0;
+  let periodicQueryPending = false;
+  let activationQuery = null;
   let stateRequest = null;
   let inlineRequest = null;
   let inlineControl = null;
@@ -191,11 +193,18 @@ function createTabStateController({ queryActiveTab, readDocumentId, sendMessage:
   async function resolveTab() {
     const version = ++queryVersion;
     const tab = await queryActiveTab();
+    if (!tab) {
+      if (version === queryVersion) select(null);
+      return false;
+    }
+    if (version === queryVersion && tabId !== tab.id) select(tab.id);
+    if (tab.id !== tabId) return false;
+    const currentDocument = await readDocumentId(tab.id);
     // A newer selection wins, but a poll confirming the same tab must not swallow
     // a button action that was waiting for its own query.
-    if (version !== queryVersion) return tabId !== null && tab?.id === tabId && tab?.documentId === documentId;
-    select(tab?.id ?? null, tab?.documentId);
-    return tabId !== null;
+    if (version !== queryVersion) return tab.id === tabId && currentDocument === documentId;
+    select(tab.id, currentDocument);
+    return true;
   }
   async function refreshSelected(requestedControl = null, periodic = false) {
     if (tabId === null) return;
@@ -228,7 +237,15 @@ function createTabStateController({ queryActiveTab, readDocumentId, sendMessage:
     ]);
   }
   async function refresh() {
-    if (await resolveTab()) await refreshSelected(null, true);
+    if (periodicQueryPending || activationQuery !== null) return;
+    periodicQueryPending = true;
+    let selected;
+    try {
+      selected = await resolveTab();
+    } finally {
+      periodicQueryPending = false;
+    }
+    if (selected) await refreshSelected(null, true);
   }
   async function runInlineControl(control) {
     if (!documentId) return;
@@ -270,9 +287,14 @@ function createTabStateController({ queryActiveTab, readDocumentId, sendMessage:
     refresh,
     async activate(info) {
       if (info.windowId !== windowId) return;
-      const version = ++queryVersion;
+      const version = activationQuery = ++queryVersion;
       select(info.tabId);
-      const currentDocument = await readDocumentId(info.tabId);
+      let currentDocument;
+      try {
+        currentDocument = await readDocumentId(info.tabId);
+      } finally {
+        if (activationQuery === version) activationQuery = null;
+      }
       if (version !== queryVersion) return;
       select(info.tabId, currentDocument);
       return refreshSelected();
@@ -280,6 +302,7 @@ function createTabStateController({ queryActiveTab, readDocumentId, sendMessage:
     navigate(info) {
       if (info.tabId !== tabId || info.frameId !== 0 || info.documentId === documentId) return;
       ++queryVersion;
+      activationQuery = null;
       select(tabId, info.documentId);
       return refreshSelected();
     },
@@ -322,9 +345,7 @@ if (hasDocument) {
   const tabState = createTabStateController({
     queryActiveTab: async () => {
       const tabs = await chrome.tabs.query({ active: true, windowId: ownWindowId });
-      const tab = tabs?.[0];
-      if (!tab) return null;
-      return { id: tab.id, documentId: await readDocumentId(tab.id) };
+      return tabs?.[0] ?? null;
     },
     readDocumentId,
     sendMessage: (message) => {

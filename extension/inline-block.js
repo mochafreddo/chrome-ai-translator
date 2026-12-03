@@ -1420,13 +1420,23 @@
     for (const child of children) node.appendChild(child);
   }
 
+  function retainedNodesForPatch(snapshot) {
+    const block = snapshot.blockElement;
+    const active = block.ownerDocument?.activeElement;
+    if (getTagName(active) !== 'A' || !isNodeWithinBlock(active, block)) return snapshot.retainedNodes;
+    const retained = new Set(snapshot.retainedNodes);
+    for (let current = active; current !== block; current = current.parentNode) retained.add(current);
+    return retained;
+  }
+
   function restoreOriginalGraph(snapshot) {
+    const retainedNodes = retainedNodesForPatch(snapshot);
     for (const [node, value] of snapshot.originalTextValues || []) {
       node.nodeValue = value;
     }
     for (const container of snapshot.originalContainers || []) {
       replaceNodeChildren(container.node, container.children,
-        snapshot.retainedNodes);
+        retainedNodes);
     }
     snapshot.appliedOwnership = null;
     snapshot.appliedTextOwnership = null;
@@ -1448,10 +1458,11 @@
       return validationError('block_changed');
     }
     try {
+      const retainedNodes = retainedNodesForPatch(snapshot);
       for (const container of plan.containerPlans) {
-        replaceNodeChildren(container.node, container.children, snapshot.retainedNodes);
+        replaceNodeChildren(container.node, container.children, retainedNodes);
       }
-      replaceNodeChildren(snapshot.proseContainer, plan.rootChildren, snapshot.retainedNodes);
+      replaceNodeChildren(snapshot.proseContainer, plan.rootChildren, retainedNodes);
       snapshot.appliedOwnership = captureAppliedOwnership(snapshot);
       snapshot.appliedTextOwnership = Array.from(snapshot.originalTextValues,
         ([node, value]) => ({ node, value, parent: node.parentNode }));

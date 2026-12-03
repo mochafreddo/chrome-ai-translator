@@ -1,8 +1,8 @@
 (function initTextTranslationPage() {
   const contract = globalThis.ChromeAiTranslatorTextTranslationRequest;
   const { startJob, readRetainedState } = globalThis.ChromeAiTranslatorTextTranslationProgress;
-  const { DEFAULT_MODEL, OPENROUTER_MODEL, normalizeOpenAIModel } = globalThis.ChromeAiTranslatorDefaultModel;
-  const { getTargetLanguageCode } = globalThis.ChromeAiTranslatorTranslationSettings;
+  const { DEFAULT_MODEL, OPENROUTER_MODEL } = globalThis.ChromeAiTranslatorDefaultModel;
+  const { getTargetLanguageCode, normalizeBoundedSetting } = globalThis.ChromeAiTranslatorTranslationSettings;
   const get = id => document.getElementById(id);
   const draftFields = { sourceLanguage: 'auto', targetLanguage: 'Korean', model: DEFAULT_MODEL };
   let ready = false;
@@ -16,18 +16,24 @@
   let departed = false;
   const openaiEdits = {};
   let savingDefaults = false;
+  let draftCleared = false;
 
   async function retain(clear = false) {
     if (!ready || departed) return;
+    draftCleared = clear;
     rememberOpenai();
     const settings = readInputSettings();
     for (const key of Object.keys(draftFields)) {
       if (settings[key].length > contract.MAX_SETTING_LENGTH) settings[key] = draftFields[key];
     }
     const retainedModel = openaiModel.length > contract.MAX_SETTING_LENGTH ? draftFields.model : openaiModel;
+    const retainedEdits = {
+      model: Boolean(openaiEdits.model) && retainedModel === openaiModel,
+      reasoningEffort: Boolean(openaiEdits.reasoningEffort),
+    };
     const response = await chrome.runtime.sendMessage({
       type: clear ? 'CLEAR_TEXT_TRANSLATION_STATE' : 'SAVE_TEXT_TRANSLATION_STATE', revision: ++revision,
-      ...(clear ? {} : { state: { source: get('sourceText').value, settings, openaiModel: retainedModel, openaiReasoningEffort, job: job?.snapshot() ?? null } }),
+      ...(clear ? {} : { state: { source: get('sourceText').value, settings, openaiModel: retainedModel, openaiReasoningEffort, openaiEdits: retainedEdits, job: job?.snapshot() ?? null } }),
     });
     if (!response?.ok) throw new Error('Could not retain this translation. Keep this tab open and try again.');
   }
@@ -101,13 +107,14 @@
     get('errorBox').hidden = true;
     for (const key of Object.keys(draftFields)) {
       const field = get(key);
-      const tooLong = field.value.length > contract.MAX_SETTING_LENGTH;
+      const value = key === 'sourceLanguage' ? field.value : field.value.trim();
+      const tooLong = value.length > contract.MAX_SETTING_LENGTH;
       field.ariaInvalid = String(tooLong);
       const hint = get(key + 'Error');
       hint.hidden = !tooLong;
       hint.textContent = tooLong ? `Use at most ${contract.MAX_SETTING_LENGTH} characters.` : '';
       if (!tooLong && field.value.trim() && (key !== 'model' || selectedService === 'openai')) {
-        draftFields[key] = field.value;
+        draftFields[key] = value;
       }
     }
     get('inputHint').textContent = `${Array.from(get('sourceText').value).length.toLocaleString('en-US')} / ${contract.MAX_SOURCE_CHARACTERS.toLocaleString('en-US')} Unicode characters (code points). Plain text only.`;
@@ -136,7 +143,7 @@
 
   function rememberOpenai() {
     if (selectedService === 'openai') {
-      openaiModel = get('model').value;
+      openaiModel = get('model').value.trim();
       openaiReasoningEffort = get('reasoningEffort').value;
     }
   }
@@ -150,7 +157,10 @@
   }
 
   function readInputSettings() {
-    return Object.fromEntries(contract.SETTINGS_KEYS.map(key => [key, get(key).value]));
+    return Object.fromEntries(contract.SETTINGS_KEYS.map(key => {
+      const value = get(key).value;
+      return [key, key === 'model' || key === 'targetLanguage' ? value.trim() : value];
+    }));
   }
 
   function readSettings() {
@@ -292,13 +302,15 @@
     savingDefaults = true;
     get('btnSaveDefaults').disabled = true;
     try {
-      const settings = readSettings();
+      const { service, targetLanguage, tone } = readInputSettings();
+      const normalizedTarget = normalizeBoundedSetting(targetLanguage);
+      if (!normalizedTarget) throw new Error('Choose a valid target language.');
       rememberOpenai();
       const submitted = { ...openaiEdits };
-      const next = { service: settings.service, targetLanguage: settings.targetLanguage, tone: settings.tone };
+      const next = { service, targetLanguage: normalizedTarget, tone };
       if (submitted.model) {
-        const model = normalizeOpenAIModel(openaiModel);
-        if (!model || openaiModel.length > contract.MAX_SETTING_LENGTH) {
+        const model = normalizeBoundedSetting(openaiModel);
+        if (!model) {
           throw new Error('Choose a valid OpenAI model.');
         }
         next.model = model;
@@ -306,10 +318,16 @@
       if (submitted.reasoningEffort) next.reasoningEffort = openaiReasoningEffort;
       const response = await chrome.runtime.sendMessage({ type: 'SAVE_SETTINGS', settings: next });
       if (!response?.ok) throw new Error('Could not save defaults. Try again.');
+      if (departed) return;
+      let confirmedEdit = false;
       for (const field of Object.keys(submitted)) {
-        if (openaiEdits[field] === submitted[field]) delete openaiEdits[field];
+        if (openaiEdits[field] === submitted[field]) {
+          delete openaiEdits[field];
+          confirmedEdit = true;
+        }
       }
       if (!active) get('status').textContent = 'Defaults saved.';
+      if (confirmedEdit && !draftCleared) retainInBackground();
     } catch (error) {
       showError(error);
     } finally {
@@ -345,6 +363,9 @@
         selectedService = state.settings.service;
         openaiModel = state.openaiModel;
         openaiReasoningEffort = state.openaiReasoningEffort;
+        for (const field of Object.keys(state.openaiEdits)) {
+          if (state.openaiEdits[field]) openaiEdits[field] = Symbol();
+        }
         job = state.job;
         displayService();
       }

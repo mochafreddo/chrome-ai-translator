@@ -9,7 +9,7 @@ async function openPage({ previous, tabId = 90, documentId = 'test-document', be
   const requests = previous?.requests || [];
   const messages = previous?.messages || [];
   const deliveries = [];
-  let holdDelivery = false;
+  let heldResponseType = null;
   let serial = 0;
   const element = id => {
     if (!elements.has(id)) elements.set(id, { value: '', textContent: '', hidden: true, disabled: false, lang: '',
@@ -60,7 +60,7 @@ async function openPage({ previous, tabId = 90, documentId = 'test-document', be
     return new Promise(resolve => workerRef.current.handlers.onMessage(message,
       { id: 'test', tab: { id: tabId }, frameId: 0, documentId, url: 'chrome-extension://test/text-translation.html' + fragment },
       response => {
-        if (holdDelivery && message.type === 'TRANSLATE_TEXT') deliveries.push(() => resolve(response));
+        if (message.type === heldResponseType) deliveries.push(() => resolve(response));
         else resolve(response);
       }));
   } } };
@@ -91,7 +91,7 @@ async function openPage({ previous, tabId = 90, documentId = 'test-document', be
     async start() { event('translationForm', 'submit'); await flush(); },
     async resume() { event('btnResume', 'click'); await flush(); },
     async stop() { event('btnStop', 'click'); await flush(); },
-    holdDelivery(value) { holdDelivery = value; },
+    holdDelivery(value, type = 'TRANSLATE_TEXT') { heldResponseType = value ? type : null; },
     async releaseDelivery() { for (const deliver of deliveries.splice(0)) deliver(); await flush(); },
   };
 }
@@ -1256,6 +1256,81 @@ exports.tests.push({
 });
 
 exports.tests.push({
+  name: 'reload retries only the unconfirmed OpenAI field on the next explicit default save',
+  async fn() {
+    const page = await openPage();
+    page.element('model').value = 'draft-model';
+    page.event('model', 'input');
+    page.event('translationSettings', 'input');
+    await page.flush();
+    page.holdDelivery(true, 'SAVE_SETTINGS');
+    page.event('btnSaveDefaults', 'click');
+    await page.flush();
+    const restored = await page.reload();
+    assert.equal(restored.element('model').value, 'draft-model');
+    assert.equal(restored.messages.filter(({ type }) => type === 'SAVE_SETTINGS').length, 1);
+    await page.releaseDelivery();
+    const { withOptionsScreen } = require('./options-helpers.test');
+    await withOptionsScreen(async ({ element, flush }) => {
+      element('reasoningEffort').value = 'medium';
+      element('reasoningEffort').listeners.change();
+      element('btnSave').listeners.click();
+      await flush();
+    }, { sendSettings: restored.send });
+    restored.event('btnSaveDefaults', 'click');
+    await restored.flush();
+    const next = restored.messages.filter(({ type }) => type === 'SAVE_SETTINGS').at(-1).settings;
+    assert.equal(next.model, 'draft-model');
+    assert.equal(Object.hasOwn(next, 'reasoningEffort'), false);
+    const { settings } = await restored.send({ type: 'GET_SETTINGS' });
+    assert.equal(settings.reasoningEffort, 'medium');
+  },
+}, ...['model', 'reasoningEffort'].map(field => ({
+  name: `saving defaults clears only the submitted revision when ${field} is edited again`,
+  async fn() {
+    const page = await openPage();
+    page.element('model').value = 'submitted-model';
+    page.event('model', 'input');
+    page.event('translationSettings', 'input');
+    page.holdDelivery(true, 'SAVE_SETTINGS');
+    page.event('btnSaveDefaults', 'click');
+    await page.flush();
+    const value = field === 'model' ? 'newer-model' : 'high';
+    page.element(field).value = value;
+    page.event(field, field === 'model' ? 'input' : 'change');
+    page.event('translationSettings', 'input');
+    await page.flush();
+    await page.releaseDelivery();
+    const restored = await page.reload();
+    assert.equal(restored.element('status').textContent, '');
+    assert.equal(restored.element(field).value, value);
+    restored.event('btnSaveDefaults', 'click');
+    await restored.flush();
+    const next = restored.messages.filter(({ type }) => type === 'SAVE_SETTINGS').at(-1).settings;
+    assert.equal(next[field], value);
+    assert.equal(Object.hasOwn(next, field === 'model' ? 'reasoningEffort' : 'model'), false);
+    const again = await restored.reload();
+    again.event('btnSaveDefaults', 'click');
+    await again.flush();
+    const confirmed = again.messages.filter(({ type }) => type === 'SAVE_SETTINGS').at(-1).settings;
+    assert.equal(Object.hasOwn(confirmed, field), false);
+  },
+})), {
+  name: 'a defaults acknowledgment reports draft retention failure separately',
+  async fn() {
+    const page = await openPage();
+    page.element('model').value = 'saved-model';
+    page.event('model', 'input');
+    page.event('translationSettings', 'input');
+    await page.flush();
+    page.platform.chrome.storage.session.set = async () => { throw new Error('Draft storage unavailable'); };
+    page.event('btnSaveDefaults', 'click');
+    await page.flush();
+    assert.equal(page.element('status').textContent, 'Defaults saved.');
+    assert.match(page.element('errorBox').textContent, /could not retain/i);
+    assert.equal((await page.send({ type: 'GET_SETTINGS' })).settings.model, 'saved-model');
+  },
+}, {
   name: 'Options and Text Translation preserve each other’s independently edited defaults in both save orders',
   async fn() {
     const { withOptionsScreen } = require('./options-helpers.test');
@@ -1319,6 +1394,50 @@ exports.tests.push({
     restored.requests[2].respond('뒤\r\n끝');
     await restored.flush();
     assert.equal(restored.element('translatedText').value, '앞\u2029중간뒤\r\n끝');
+  },
+}, {
+  name: 'Text Translation can save a reasoning edit with an unchanged invalid default model',
+  async fn() {
+    const page = await openPage();
+    const legacy = 'm'.repeat(201);
+    await page.platform.chrome.storage.local.set({ settings: { model: legacy } });
+    const restored = await page.reload();
+    assert.equal(restored.element('model').value, legacy);
+    restored.element('reasoningEffort').value = 'high';
+    restored.event('reasoningEffort', 'change');
+    restored.event('translationSettings', 'change');
+    restored.event('btnSaveDefaults', 'click');
+    await restored.flush();
+    const submission = restored.messages.find(({ type }) => type === 'SAVE_SETTINGS');
+    assert.equal(submission?.settings.reasoningEffort, 'high');
+    assert.equal(Object.hasOwn(submission.settings, 'model'), false);
+    const { settings } = await restored.send({ type: 'GET_SETTINGS' });
+    assert.equal(settings.model, legacy);
+    assert.equal(settings.reasoningEffort, 'high');
+  },
+}, {
+  name: 'Text Translation validates the same normalized model and target lengths as Options',
+  async fn() {
+    const page = await openPage();
+    const boundary = 'z'.repeat(200);
+    for (const field of ['model', 'targetLanguage']) {
+      page.element(field).value = boundary + 'z';
+      page.event(field, 'input');
+      page.event('translationSettings', 'input');
+      page.event('btnSaveDefaults', 'click');
+      await page.flush();
+      assert.equal(page.element(field).ariaInvalid, 'true');
+      assert.equal(page.messages.some(({ type }) => type === 'SAVE_SETTINGS'), false);
+      page.element(field).value = ' ' + boundary + ' ';
+      page.event(field, 'input');
+      page.event('translationSettings', 'input');
+      assert.equal(page.element(field).ariaInvalid, 'false');
+    }
+    page.event('btnSaveDefaults', 'click');
+    await page.flush();
+    const { settings } = await page.send({ type: 'GET_SETTINGS' });
+    assert.equal(settings.model, boundary);
+    assert.equal(settings.targetLanguage, boundary);
   },
 }, {
   name: 'padded OpenAI models have the same saved default, dispatch and resume meaning',

@@ -86,6 +86,41 @@ function domPanel() {
 exports.name = 'sidepanel tab state';
 exports.tests = [
 {
+    name: 'initial document lookup cannot undo a newer navigation on the active tab',
+    async fn() {
+      const panel = domPanel();
+      const initial = deferred();
+      panel.setFrame(() => initial.promise);
+      await settle();
+      panel.navigate('doc-fresh');
+      await settle();
+      assert.equal(panel.element('inlineStatus').textContent, 'inline 1');
+      assert.ok(panel.sent.some(message => message.documentId === 'doc-fresh'));
+      initial.resolve({ documentId: 'doc-previous' });
+      await settle();
+      assert.ok(panel.sent.every(message => message.documentId !== 'doc-previous'));
+    },
+  }, {
+    name: 'periodic polling does not supersede a pending activation lookup',
+    async fn() {
+      const panel = domPanel();
+      await settle();
+      const activation = deferred();
+      const periodic = deferred();
+      let reads = 0;
+      panel.setFrame(() => ++reads === 1 ? activation.promise : periodic.promise);
+      panel.activate(2);
+      await settle();
+      panel.poll();
+      await settle();
+      activation.resolve({ documentId: 'doc-2' });
+      await settle();
+      assert.equal(panel.element('inlineStatus').textContent, 'inline 2');
+      assert.equal(panel.sent.at(-1).documentId, 'doc-2');
+      periodic.resolve({ documentId: 'doc-2' });
+      await settle();
+    },
+  }, {
     name: 'activation cannot publish an old Inline error or forward a click while its document is unknown',
     async fn() {
       const panel = domPanel();
@@ -195,10 +230,7 @@ function modulePanel() {
   let send = (message) => response(message.type, String(message.tabId));
   const sent = [];
   const controller = helpers.createTabStateController({
-    queryActiveTab: async () => {
-      const tab = await query();
-      return tab ? { ...tab, documentId: 'doc-' + tab.id } : null;
-    },
+    queryActiveTab: () => query(),
     readDocumentId: async tabId => 'doc-' + tabId,
     sendMessage(message) {
       if (message.type === 'RESERVE_INLINE_TRANSLATION_CONTROL') return { ok: true, order: { epoch: 'fixture', sequence: 1 } };
@@ -214,6 +246,27 @@ function modulePanel() {
     setQuery(fn) { query = fn; }, setSend(fn) { send = fn; },
     activate(id, windowId = 10) { if (windowId === 10) active = id; return controller.activate({ tabId: id, windowId }); } };
 }
+
+exports.tests.push({
+  name: 'a slow initial active tab query survives later polling ticks',
+  async fn() {
+    const panel = modulePanel();
+    const first = deferred();
+    let queries = 0;
+    panel.setQuery(() => {
+      queries += 1;
+      return first.promise;
+    });
+    const starting = panel.controller.start(10);
+    const later = [panel.controller.refresh(), panel.controller.refresh()];
+    first.resolve({ id: 1 });
+    await Promise.all([starting, ...later]);
+    assert.equal(queries, 1);
+    assert.equal(panel.display().tabId, 1);
+    assert.equal(panel.display().inline.snapshot.progress, 'inline 1');
+    assert.deepEqual(panel.sent.map(({ type }) => type), ['GET_STATE', 'GET_INLINE_TRANSLATION_STATE']);
+  },
+});
 
 exports.tests.push({
   name: 'Inline control requires another click when its query discovers a different tab',
@@ -531,19 +584,18 @@ exports.tests.push(
     },
   },
 {
-    name: 'older active tab queries cannot undo a newer query or activation',
+    name: 'older active tab queries cannot undo navigation or activation',
     async fn() {
       const panel = modulePanel();
       await panel.controller.start(10);
       const old = deferred();
       panel.setQuery(() => old.promise);
       const first = panel.controller.refresh();
-      panel.setQuery(async () => ({ id: 2 }));
-      await panel.controller.refresh();
+      await panel.controller.navigate({ tabId: 1, frameId: 0, documentId: 'doc-fresh' });
       old.resolve({ id: 1 });
       await first;
-      assert.equal(panel.display().tabId, 2);
-      assert.equal(panel.display().state.inlineTranslationError?.message, 'shortcut 2');
+      assert.equal(panel.display().tabId, 1);
+      assert.ok(panel.sent.at(-1).documentId === 'doc-fresh');
       const beforeActivation = deferred();
       panel.setQuery(() => beforeActivation.promise);
       const second = panel.controller.refresh();

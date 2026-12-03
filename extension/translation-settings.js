@@ -1,4 +1,11 @@
 (function initTranslationSettings(globalScope) {
+  const MAX_SETTING_LENGTH = 200;
+
+  function normalizeBoundedSetting(value) {
+    const normalized = typeof value === 'string' ? value.trim() : '';
+    return normalized.length <= MAX_SETTING_LENGTH && normalized ? normalized : null;
+  }
+
   const TONE_INSTRUCTIONS = {
     technical: 'Use a clear, technical tone suitable for docs.',
     natural: 'Use natural, fluent tone.',
@@ -37,7 +44,7 @@
     return '';
   }
 
-  const api = { getToneInstruction, getTargetLanguageCode };
+  const api = { MAX_SETTING_LENGTH, normalizeBoundedSetting, getToneInstruction, getTargetLanguageCode };
   globalScope.ChromeAiTranslatorTranslationSettings = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(globalThis);

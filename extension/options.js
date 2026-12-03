@@ -35,6 +35,12 @@ const { DEFAULT_MODEL, OPENROUTER_MODEL } =
     ? require('./default-model.js')
     : {});
 
+const { MAX_SETTING_LENGTH, normalizeBoundedSetting } =
+  globalThis.ChromeAiTranslatorTranslationSettings ||
+  (typeof module !== 'undefined' && module.exports ? require('./translation-settings.js') : {});
+
+let loadedTargetLanguage;
+
 function setStatus(text) {
   elStatus.textContent = text || '';
 }
@@ -54,7 +60,7 @@ async function load() {
 
   // We never show the existing key in plain text.
   elApiKey.value = '';
-  elTargetLanguage.value = s.targetLanguage || 'Korean';
+  elTargetLanguage.value = loadedTargetLanguage = s.targetLanguage || 'Korean';
   elTone.value = s.tone || 'technical';
   elModel.value = s.model || DEFAULT_MODEL;
   elReasoningEffort.value = s.reasoningEffort || 'none';
@@ -151,13 +157,20 @@ async function save() {
   );
   const next = {
     service: readCheckedChoice(elServices, 'openai'),
-    targetLanguage: elTargetLanguage.value.trim() || 'Korean',
     tone: elTone.value,
     buttonVisibility,
   };
 
   const submittedOpenai = { ...openaiEdits };
-  if (submittedOpenai.model) next.model = elModel.value.trim() || DEFAULT_MODEL;
+  const targetLanguage = normalizeBoundedSetting(elTargetLanguage.value);
+  const model = submittedOpenai.model ? normalizeBoundedSetting(elModel.value) : null;
+  if ((submittedOpenai.model && !model) || (!targetLanguage && elTargetLanguage.value !== loadedTargetLanguage)) {
+    setError(`Enter a model and target language of at most ${MAX_SETTING_LENGTH} characters.`);
+    setStatus('');
+    return;
+  }
+  if (targetLanguage) next.targetLanguage = targetLanguage;
+  if (model) next.model = model;
   if (submittedOpenai.reasoningEffort) next.reasoningEffort = elReasoningEffort.value;
   const submittedVisibility = visibilityEditRevision;
   const submittedRevision = keyEditRevision;
@@ -183,6 +196,7 @@ async function save() {
   if (!resp?.ok) {
     throw new Error('Failed to save settings');
   }
+  if (targetLanguage) loadedTargetLanguage = targetLanguage;
   if (key) clearSubmittedInput(next.service, submittedRevision);
   for (const field of Object.keys(submittedOpenai)) {
     if (openaiEdits[field] === submittedOpenai[field]) delete openaiEdits[field];

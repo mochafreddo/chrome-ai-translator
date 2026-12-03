@@ -4,6 +4,9 @@
   const { DEFAULT_MODEL, normalizeOpenAIModel, getEffectiveModelSettings } =
     globalScope.ChromeAiTranslatorDefaultModel || require('./default-model.js');
 
+  const { normalizeBoundedSetting } =
+    globalScope.ChromeAiTranslatorTranslationSettings || require('./translation-settings.js');
+
   const DEFAULT_SETTINGS = {
     service: 'openai',
     apiKey: '',
@@ -219,7 +222,15 @@
 
     return {
       read,
-      save: (partial = {}) => change({ settings: partial }),
+      async save(partial = {}) {
+        const settings = { ...partial };
+        for (const key of ['model', 'targetLanguage']) {
+          if (!Object.hasOwn(settings, key)) continue;
+          settings[key] = normalizeBoundedSetting(settings[key]);
+          if (!settings[key]) throw new Error('Choose valid translation settings.');
+        }
+        return change({ settings });
+      },
       clearKey: (service = 'openai') => change({ clearApiKey: true, service }),
       reconcile: () => syncButtonVisibilityRegistrationSafely(),
     };

@@ -185,7 +185,7 @@ exports.tests = [
         assert.deepEqual(memory.ops, []);
         storage.set = set;
         storage.remove = async () => { throw new Error('cleanup unavailable'); };
-        assert.deepEqual(await writing.persistRun(memory.chromeApi, { runId: 'fresh' }), { persisted: false });
+        assert.deepEqual(await writing.persistRun(memory.chromeApi, { runId: 'fresh' }), { persisted: true });
         assert.ok(memory.stored['inlineDiagnostics:v3:run:fresh']);
         assert.ok(memory.stored['inlineDiagnostics:v3:run:old-19']);
         assert.equal(memory.stored['inlineDiagnostics:v3:index'].length, 20);

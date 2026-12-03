@@ -47,17 +47,30 @@ try {
     }
     paragraph(clip, 'Clipped paragraph.', '');
     paragraph(clip, 'Fixed visible paragraph.', 'position:fixed;top:10px;left:10px');
+    const ordinaryClip = document.createElement('div');
+    ordinaryClip.style.cssText = 'width:500px;height:36px;overflow:hidden';
+    root.appendChild(ordinaryClip);
+    paragraph(ordinaryClip, 'First sample within the overflow box.', 'margin:0;line-height:24px');
+    paragraph(ordinaryClip, 'Partly visible sample within the overflow box.', 'margin:0;line-height:24px');
+    paragraph(ordinaryClip, 'Last sample within the overflow box.', 'margin:0;line-height:24px');
     paragraph(root, 'Last visible paragraph.', 'position:absolute;top:10px;left:10px');
     const wide = paragraph(root, 'Wide paragraph with own prose.', 'position:absolute;top:10px;left:10px');
     for (let index = 0; index < 5000; index++) wide.appendChild(document.createElement('span'));
-    let styles = 0, rectangles = 0;
+    let styles = 0, rectangles = 0, fragmentReads = 0, fragments = 0;
     const scans = [];
     const getStyle = window.getComputedStyle.bind(window);
     const elementRect = Element.prototype.getBoundingClientRect;
     const rangeRect = Range.prototype.getBoundingClientRect;
+    const rangeFragments = Range.prototype.getClientRects;
     window.getComputedStyle = (...args) => { styles++; return getStyle(...args); };
     Element.prototype.getBoundingClientRect = function() { rectangles++; return elementRect.call(this); };
     Range.prototype.getBoundingClientRect = function() { rectangles++; return rangeRect.call(this); };
+    Range.prototype.getClientRects = function() {
+      const rects = rangeFragments.call(this);
+      fragmentReads++;
+      fragments += rects.length;
+      return rects;
+    };
     const timers = new Map();
     let next = 0;
     const admissions = [];
@@ -68,9 +81,11 @@ try {
         const record = visit.admit(block, revisit, candidate);
         if (record) admissions.push(record.state === 'failed' ? record.code : record.template);
       } }, onScan() {
-        scans.push({ styles, rectangles, admitted: admissions.length });
+        scans.push({ styles, rectangles, fragmentReads, fragments, admitted: admissions.length });
         styles = 0;
         rectangles = 0;
+        fragmentReads = 0;
+        fragments = 0;
       },
       platform: { window, document, HTMLElement, MutationObserver,
         setTimeout(fn) { const id = ++next; timers.set(id, fn); return id; },
@@ -90,18 +105,36 @@ try {
       window.getComputedStyle = getStyle;
       Element.prototype.getBoundingClientRect = elementRect;
       Range.prototype.getBoundingClientRect = rangeRect;
+      Range.prototype.getClientRects = rangeFragments;
     }
   })()`);
   console.log(JSON.stringify({ browser: ctx.browserVersion, viewport,
     fixture: '4800 empty elements across a clipped and an unclipped subtree', scans: result?.scans }));
   assert.ok(result?.scans.length > 1, 'The initial scan must yield before reaching the tail');
   assert.equal(result.scans[0].admitted, 1, 'The first paragraph is available before continuation');
-  assert.ok(result.scans.every(scan => scan.styles <= 1250 && scan.rectangles <= 1250),
-    'Per-scan style and rectangle reads include traversal under the small clipping box');
-  const valid = ['First visible paragraph.', 'Fixed visible paragraph.', 'Last visible paragraph.'];
+  assert.ok(result.scans.some(scan => scan.fragmentReads > 0 && scan.fragments > 0),
+    'The scan exercises overflow fragment measurements');
+  assert.ok(result.scans.every(scan => scan.styles <= 1250 && scan.rectangles + scan.fragmentReads <= 1250 &&
+    scan.fragments <= 1250), 'Per-scan layout reads and measured fragments stay bounded');
+  const valid = ['First visible paragraph.', 'Fixed visible paragraph.', 'First sample within the overflow box.',
+    'Partly visible sample within the overflow box.', 'Last visible paragraph.'];
   assert.deepEqual(result.admissions, [...valid, 'runtime.unsupported_block']);
   assert.deepEqual(result.sent, valid, 'The wide candidate is refused without stopping later scan work');
   console.log('PASS performance - bounded DOM continuation and synchronous layout reads');
+  const clipping = await ctx.page.evaluate(`(() => {
+    document.body.innerHTML = '<main><section style="overflow:hidden;height:36px;width:240px">' +
+      '<p id="visible" style="margin:0;line-height:24px">Visible sample for this layout.</p>' +
+      '<p id="partial" style="margin:0;line-height:24px">Partly visible sample for this layout.</p>' +
+      '<p id="clipped" style="margin:0;line-height:24px">Third sample for this layout.</p></section></main>';
+    const session = ChromeAiTranslatorInlineTranslationSession.createInlineTranslationSession();
+    session.begin({});
+    const viewport = ChromeAiTranslatorInlineViewport.createInlineViewport({ session });
+    try {
+      return ['visible', 'partial', 'clipped'].map(id => viewport.isEligibleElement(document.getElementById(id)));
+    } finally { viewport.stop(); }
+  })()`);
+  assert.deepEqual(clipping, [true, true, false], 'Only fully clipped own prose is ineligible');
+  console.log('PASS performance - local clipped layout keeps visible and partially visible prose eligible');
   const cached = await ctx.page.evaluate(`(() => {
     document.body.innerHTML = '<main></main>';
     const root = document.querySelector('main');

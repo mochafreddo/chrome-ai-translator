@@ -6,6 +6,53 @@ const { createViewportProbe } = require('./viewport-harness');
 
 exports.name = 'inline viewport clipping regression';
 exports.tests = [{
+  name: 'overflow eligibility uses visible own-prose fragments and rechecks changed clipping',
+  fn() {
+    const { document, element, text } = createTestDocument();
+    const paragraph = element('p', text('Sample prose in a local layout.'));
+    const box = element('div', paragraph);
+    box.computedStyle = { overflow: 'hidden' };
+    const rect = (left, top, right, bottom) => ({ left, top, right, bottom, width: right - left, height: bottom - top });
+    box.rect = rect(25, 20, 75, 50);
+    paragraph.rect = rect(5, 0, 95, 90);
+    let fragments = [rect(40, 26, 82, 42), rect(40, 60, 82, 75)];
+    document.createRange = () => ({
+      selectNodeContents() {},
+      getBoundingClientRect() { return paragraph.rect; },
+      getClientRects() { return fragments; },
+    });
+    document.documentElement = { clientWidth: 500, clientHeight: 300 };
+    document.body.appendChild(box);
+    const session = createInlineTranslationSession();
+    session.begin({});
+    const platform = {
+      document, HTMLElement: box.constructor,
+      window: { innerWidth: 500, innerHeight: 300, getComputedStyle: document.defaultView.getComputedStyle,
+        addEventListener() {}, removeEventListener() {} },
+      MutationObserver: class { observe() {} disconnect() {} },
+    };
+    const viewport = createInlineViewport({ session, platform });
+    session.selectRoot(document.body, viewport.isEligibleElement);
+    try {
+      assert.equal(viewport.isEligibleElement(paragraph), true);
+      viewport.start(document.body);
+      assert.equal(session.progress().counts.pending, 1);
+      fragments = [rect(40, 0, 82, 15), rect(40, 60, 82, 75)];
+      assert.equal(viewport.isEligibleElement(paragraph, paragraph.firstChild), false);
+      assert.equal(viewport.isEligibleElement(paragraph), false);
+      assert.deepEqual(session.takeBatch().map(({ id }) => id), []);
+      let inspected = 0;
+      fragments = new Proxy(Array(5000).fill(rect(40, 60, 82, 75)), {
+        get(rectangles, key) {
+          if (typeof key === 'string' && /^\d+$/.test(key)) inspected += 1;
+          return Reflect.get(rectangles, key);
+        },
+      });
+      assert.equal(viewport.isEligibleElement(paragraph), false);
+      assert.ok(inspected > 0 && inspected <= 4096);
+    } finally { viewport.stop(); }
+  },
+}, {
   // Regression: ISSUE-001 - preserve positioned prose escaping an overflow clip.
   // Found by /qa on 2026-10-08
   // Report: .gstack/qa-reports/run-20261008T021900Z/qa-report-github.com-2026-10-08.md

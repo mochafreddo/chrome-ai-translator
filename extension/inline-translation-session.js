@@ -80,6 +80,7 @@
       operationId,
       session,
       byBlock: new WeakMap(),
+      deferredTranslations: new WeakMap(),
       records: [],
       queue: [],
       inFlight: 0,
@@ -229,7 +230,7 @@
       operation.queue.splice(queuePosition, 1);
       existing.state = 'original';
     }
-    if (isTranslatedState(existing?.state) && inlineBlockCodec.matchesAppliedOwnership(existing.snapshot)) {
+    if (isTranslatedState(existing?.state) && inlineBlockCodec.matchesAppliedGraph(existing.snapshot)) {
       return null;
     }
     if (skipPreservedOnlyBlock(operation, blockElement)) return null;
@@ -738,6 +739,21 @@
       );
     }
 
+    function restorePriorTranslation(record) {
+      if (!inlineBlockCodec.restoreBlock(record.snapshot).ok) return false;
+      const block = record.snapshot.blockElement;
+      record.state = 'original';
+      pendingRestores.delete(block);
+      operation.byBlock.delete(block);
+      return true;
+    }
+
+    function carryTranslation(record) {
+      operation.byBlock.set(record.snapshot.blockElement, record);
+      operation.records.push(record);
+      cacheTranslation(operation, record);
+    }
+
     // Each block the visit translated is either carried into the new operation, when it was
     // translated under these settings and the page still shows that translation, or put back,
     // when it was translated under other settings. A carried block is already translated, so
@@ -752,19 +768,14 @@
         const blockElement = record.snapshot?.blockElement;
         if (!blockElement?.isConnected || !isTranslatedState(record.state)) continue;
         if (pendingRestores.get(blockElement) === record) operation.byBlock.set(blockElement, record);
-        const owned = inlineBlockCodec.matchesAppliedOwnership(record.snapshot);
-        if ((record.translationSettingsSignature || '') !== signature) {
-          if (owned && inlineBlockCodec.restoreBlock(record.snapshot).ok) {
-            record.state = 'original';
-            pendingRestores.delete(blockElement);
-            if (operation.byBlock.get(blockElement) === record) operation.byBlock.delete(blockElement);
-          }
+        if (!inlineBlockCodec.matchesAppliedGraph(record.snapshot)) continue;
+        if (hasSettingsSignatureMismatch(operation, record)) {
+          if (restorePriorTranslation(record)) continue;
+        } else if (inlineBlockCodec.matchesAppliedOwnership(record.snapshot)) {
+          carryTranslation(record);
           continue;
         }
-        if (!owned) continue;
-        operation.byBlock.set(blockElement, record);
-        operation.records.push(record);
-        cacheTranslation(operation, record);
+        operation.deferredTranslations.set(blockElement, record);
       }
       return operationId;
     }
@@ -894,6 +905,19 @@
           if (inlineBlockCodec.matchesAppliedGraph(pending.snapshot)) return null;
           pendingRestores.delete(blockElement);
         }
+        const deferred = operation.deferredTranslations.get(blockElement);
+        if (deferred && inlineBlockCodec.matchesAppliedGraph(deferred.snapshot)) {
+          if (hasSettingsSignatureMismatch(operation, deferred)) {
+            if (!restorePriorTranslation(deferred)) return null;
+          } else {
+            if (inlineBlockCodec.matchesAppliedOwnership(deferred.snapshot)) {
+              operation.deferredTranslations.delete(blockElement);
+              carryTranslation(deferred);
+            }
+            return null;
+          }
+        }
+        operation.deferredTranslations.delete(blockElement);
         return admitBlock(operation, blockElement, revisitInitialRejections);
       },
       hasInitialRejections: () => operation.records.some(record =>

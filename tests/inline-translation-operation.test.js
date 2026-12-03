@@ -131,7 +131,64 @@ function createOperationFixture(options = {}) {
 }
 
 exports.name = 'inline translation operation';
-exports.tests = [{
+exports.tests = [...['same', 'changed', 'page edit'].map(mode => ({
+  name: `restart after hiding keeps the correct source with ${mode} settings or content`,
+  async fn() {
+    const f = createOperationFixture();
+    const original = f.block.textContent;
+    try {
+      await f.control('authorize');
+      await f.control('start');
+      const originalTemplate = f.pending[0].message.records[0].template;
+      await f.settle();
+      const translated = f.block.textContent;
+      assert.notEqual(translated, original);
+      await f.control('stop');
+      f.block.hidden = true;
+      if (mode === 'changed') f.setSettings({ apiKey: 'synthetic-test-key', targetLanguage: 'Japanese' });
+      const pageEdit = 'The page published a new paragraph.';
+      if (mode === 'page edit') f.block.textContent = pageEdit;
+      await f.control('start');
+      assert.equal(f.pending.length, 1);
+      f.block.hidden = false;
+      await f.rescan();
+      if (mode === 'same') {
+        assert.equal(f.pending.length, 1);
+        assert.equal(f.block.textContent, translated);
+      } else {
+        assert.equal(f.pending.length, 2);
+        assert.equal(f.pending[1].message.records[0].template, mode === 'changed' ? originalTemplate : pageEdit);
+        if (mode === 'changed') await f.settle(1, { template: originalTemplate.replace('Reasoning models', '推論モデル') });
+      }
+      await f.control('restore');
+      assert.equal(f.block.textContent, mode === 'page edit' ? pageEdit : original);
+    } finally { f.operation.stop(); }
+  },
+})), {
+  name: 'restart does not count a translated block whose page button became unsupported',
+  async fn() {
+    const f = createOperationFixture();
+    const button = f.document.createElement('button');
+    button.setAttribute('type', 'button');
+    button.textContent = 'Details';
+    f.block.appendChild(button);
+    try {
+      await f.control('authorize');
+      await f.control('start');
+      const record = f.pending[0].message.records[0];
+      await f.settle(0, { template: translatedTemplate(record) + record.atoms.at(-1).token });
+      const translated = f.block.textContent;
+      assert.match(translated, /추론 모델/);
+      await f.control('stop');
+      button.setAttribute('type', 'submit');
+      await f.control('start');
+      assert.doesNotMatch(f.operation.getStatus().progress, /Translated 1/);
+      assert.equal(f.pending.length, 1);
+      assert.equal(button.getAttribute('type'), 'submit');
+      assert.equal(f.block.textContent, translated);
+    } finally { f.operation.stop(); }
+  },
+}, {
   name: 'a queued paragraph can be submitted once after detachment and rediscovery',
   async fn() {
     const f = createOperationFixture();

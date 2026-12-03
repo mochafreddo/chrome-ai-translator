@@ -482,7 +482,8 @@ exports.tests.push(
         : send(message);
       let display;
       const controller = sidepanel.createTabStateController({
-        queryActiveTab: async () => ({ id: 9, documentId: 'document-9' }),
+        queryActiveTab: async () => ({ id: 9 }),
+        readDocumentId: async () => 'document-9',
         sendMessage: message => new Promise(resolve => worker.handlers.onMessage(message, {}, resolve)),
         render(value) { display = value; },
       });

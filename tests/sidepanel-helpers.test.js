@@ -279,7 +279,7 @@ exports.tests = [
           await Promise.resolve();
         }
 
-        await refreshInterval();
+        await settle();
         assert.equal(getElement('btnInlineTranslate').disabled, false);
         assert.equal(getElement('btnInlineTranslate').textContent, 'Translate visible text');
         assert.equal(getElement('btnInlineStop').disabled, true);
