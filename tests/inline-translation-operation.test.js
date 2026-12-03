@@ -215,6 +215,10 @@ exports.tests = [...['same', 'changed', 'page edit'].map(mode => ({
       const parent = f.block.parentNode;
       parent.removeChild(f.block);
       await f.control('restore');
+      const { getInlineTranslationPanelViewModel } = require('../extension/sidepanel');
+      const pending = getInlineTranslationPanelViewModel({ snapshot: f.operation.getStatus() });
+      assert.equal(pending.restoreDisabled, false);
+      assert.match(pending.statusText, /awaiting original text restoration/);
       assert.notEqual(f.block.textContent, original);
       parent.appendChild(f.block);
       await f.control('restore');

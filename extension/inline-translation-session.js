@@ -882,7 +882,7 @@
         return operationId;
       },
       get pendingRestoreCount() {
-        return [...pendingRestores].filter(([block, record]) => block.isConnected && isTranslatedState(record.state)).length;
+        return [...pendingRestores.values()].filter(record => isTranslatedState(record.state)).length;
       },
       // The current operation's local diagnostics, oldest first. The content script's
       // send-and-retry loop takes them from the front.

@@ -562,6 +562,10 @@ exports.tests = [
         ['INSTALLATION REQUIREMENTS', '설치 요구 사항', false, 2, 'apply'],
         ['HOW TO', 'HOW TO', false, 2, 'reject'],
         ['NATIONAL GEOGRAPHIC', 'NATIONAL GEOGRAPHIC', true, 1, 'apply'],
+        ['TV GUIDE', 'TV GUIDE', true, 1, 'apply'],
+        ['RELEASE NOTES', 'RELEASE NOTES', false, 2, 'reject'],
+        ['RELEASE NOTES', 'RELEASE NOTES', true, 2, 'reject'],
+        ['BASIC CONCEPTS', '기본 개념', false, 2, 'apply'],
         ['NASA JPL', 'NASA JPL', true, 1, 'apply'],
         ['시작하기', '시작하기', false, 1, 'apply'],
       ]) {

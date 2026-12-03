@@ -128,9 +128,10 @@
   ]);
 
   const ENGLISH_HEADING_WORDS = new Set([
-    'CHANGELOG', 'CONFIGURATION', 'CONTENTS', 'DOCUMENTATION', 'EXAMPLES', 'FEATURES', 'GUIDE',
-    'INSTALLATION', 'INSTRUCTIONS', 'INTRODUCTION', 'OVERVIEW', 'REQUIREMENTS', 'STARTED', 'SUMMARY',
-    'TROUBLESHOOTING', 'TUTORIAL', 'USAGE', 'WALKTHROUGH',
+    'CHANGELOG', 'CONFIGURATION', 'CONTENTS', 'DOCUMENTATION', 'EXAMPLES', 'FEATURES', 'GETTING',
+    'GUIDE', 'HOW', 'INSTALLATION', 'INSTRUCTIONS', 'INTRODUCTION', 'NOTES', 'OVERVIEW', 'QUICK',
+    'RELEASE', 'REQUIREMENTS', 'START', 'STARTED', 'SUMMARY', 'TROUBLESHOOTING', 'TUTORIAL',
+    'USAGE', 'WALKTHROUGH',
   ]);
   const ENGLISH_LABELS = new Set(['continue', 'details', 'download', 'optional', 'overview', 'recommended', 'required', 'settings']);
 
@@ -151,6 +152,13 @@
 
   function words(value) {
     return Array.from(value.matchAll(ENGLISH_WORD), (match) => match[0]);
+  }
+
+  function isUppercaseEnglishHeading(proseWords, namesOnly) {
+    if (!proseWords.every(word => word === word.toUpperCase())) return false;
+    const headingWords = proseWords.filter(word => ENGLISH_HEADING_WORDS.has(word) || ENGLISH_MARKERS.has(word.toLowerCase()));
+    if (namesOnly) return headingWords.length >= 2;
+    return headingWords.length > 0 || proseWords.filter(word => word.length >= 4 && /[AEIOUY]/.test(word)).length >= 2;
   }
 
   function residueWords(value, korean) {
@@ -278,10 +286,9 @@
       outputHangulCount,
     });
     const sourceLabel = sourceProse.trim().toLowerCase();
-    const uppercaseHeading = sourceProseWords.every(word => word === word.toUpperCase()) &&
-      sourceProseWords.some(word => ENGLISH_HEADING_WORDS.has(word) || ENGLISH_MARKERS.has(word.toLowerCase()));
     const unchangedLabel = output.trim().toLowerCase() === source.trim().toLowerCase() &&
-      (ENGLISH_MARKERS.has(sourceLabel) || ENGLISH_LABELS.has(sourceLabel) || uppercaseHeading);
+      (ENGLISH_MARKERS.has(sourceLabel) || ENGLISH_LABELS.has(sourceLabel) ||
+        isUppercaseEnglishHeading(sourceProseWords, namesOnly));
     // TODO: #160 - The casing bound refuses lowercase-initial names such as npm or iOS even when declared; replace it with a bound that admits them once a real case appears.
     if (
       namesOnly && !unchangedLabel &&
