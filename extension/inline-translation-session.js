@@ -766,7 +766,11 @@
       operation = createOperation(operationId, getCacheBucket(signature), settings, budget);
       for (const record of translatedRecords) {
         const blockElement = record.snapshot?.blockElement;
-        if (!blockElement?.isConnected || !isTranslatedState(record.state)) continue;
+        if (!blockElement || !isTranslatedState(record.state)) continue;
+        if (!blockElement.isConnected) {
+          operation.deferredTranslations.set(blockElement, record);
+          continue;
+        }
         if (pendingRestores.get(blockElement) === record) operation.byBlock.set(blockElement, record);
         if (!inlineBlockCodec.matchesAppliedGraph(record.snapshot)) continue;
         if (hasSettingsSignatureMismatch(operation, record)) {

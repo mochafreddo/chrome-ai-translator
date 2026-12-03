@@ -165,6 +165,45 @@ exports.tests = [...['same', 'changed', 'page edit'].map(mode => ({
     } finally { f.operation.stop(); }
   },
 })), {
+  name: 'reattached translated paragraphs keep the original through another Start',
+  async fn() {
+    for (const mode of ['same', 'changed', 'page edit', 'replacement']) {
+      const f = createOperationFixture();
+      try {
+        const original = f.block.textContent;
+        await f.control('authorize');
+        await f.control('start');
+        const originalTemplate = f.pending[0].message.records[0].template;
+        await f.settle();
+        const translated = f.block.textContent;
+        assert.notEqual(translated, original);
+        await f.control('stop');
+        const parent = f.block.parentNode;
+        parent.removeChild(f.block);
+        if (mode === 'changed') f.setSettings({ apiKey: 'synthetic-test-key', targetLanguage: 'Japanese' });
+        await f.control('start');
+        assert.equal(f.pending.length, 1);
+        const paragraph = mode === 'replacement' ? f.document.createElement('p') : f.block;
+        const pageEdit = 'The page published a new paragraph.';
+        if (mode === 'page edit' || mode === 'replacement') paragraph.textContent = pageEdit;
+        parent.appendChild(paragraph);
+        await f.rescan();
+        if (mode === 'same') {
+          assert.equal(f.pending.length, 1);
+          assert.equal(paragraph.textContent, translated);
+        } else {
+          assert.equal(f.pending.length, 2);
+          assert.equal(f.pending[1].message.records[0].template, mode === 'changed' ? originalTemplate : pageEdit);
+          if (mode === 'changed') await f.settle(1, { template: originalTemplate.replace('Reasoning models', '推論モデル') });
+        }
+        await f.control('restore');
+        assert.equal(paragraph.textContent, mode === 'replacement' || mode === 'page edit' ? pageEdit : original);
+      } finally {
+        f.operation.stop();
+      }
+    }
+  },
+}, {
   name: 'restart does not count a translated block whose page button became unsupported',
   async fn() {
     const f = createOperationFixture();
