@@ -51,6 +51,7 @@ These descriptive records retain their original paths so existing references con
 
 | Record | Baseline or context |
 | --- | --- |
+| [12월 3일 코드베이스 검토 후속 설계](design/codebase-review-remediation-2026-12-03.md) | `8322ed6`의 발견 사항 10건에 대한 동작 합의 |
 | [12월 2일 코드베이스 검토 후속 설계](design/codebase-review-remediation-2026-12-02.md) | `b1595fd`의 발견 사항 9건에 대한 설계와 검증 범위 확정 |
 | [12월 1일 코드베이스 검토 후속 설계](design/codebase-review-remediation-2026-12-01.md) | `1a5aec5`의 발견 사항 13건에 대한 설계와 검증 범위 확정 |
 | [11월 29일 코드베이스 검토 후속 설계](design/codebase-review-remediation-2026-11-29.md) | `bb69028`의 발견 사항 18건에 대한 설계와 검증 범위 확정 |
