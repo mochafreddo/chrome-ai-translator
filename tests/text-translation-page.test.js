@@ -1416,6 +1416,47 @@ exports.tests.push({
     assert.equal(settings.reasoningEffort, 'high');
   },
 }, {
+  name: 'Text Translation saves unrelated defaults without promoting an inherited invalid language',
+  async fn() {
+    const original = await openPage();
+    const legacy = 'L'.repeat(201);
+    await original.platform.chrome.storage.local.set({ settings: { targetLanguage: legacy } });
+    let page = await original.reload();
+    assert.equal(page.element('targetLanguage').value, legacy);
+
+    async function saveReasoning(value) {
+      page.element('reasoningEffort').value = value;
+      page.event('reasoningEffort', 'change');
+      page.event('translationSettings', 'change');
+      page.event('btnSaveDefaults', 'click');
+      await page.flush();
+      return page.messages.filter(({ type }) => type === 'SAVE_SETTINGS').at(-1)?.settings;
+    }
+
+    const initial = await saveReasoning('high');
+    assert.equal(initial?.reasoningEffort, 'high');
+    assert.equal(Object.hasOwn(initial, 'targetLanguage'), false);
+    assert.equal((await page.send({ type: 'GET_SETTINGS' })).settings.targetLanguage, legacy);
+    page = await page.reload();
+    assert.equal(page.element('targetLanguage').value, 'Korean');
+    const fallback = await saveReasoning('medium');
+    assert.equal(Object.hasOwn(fallback, 'targetLanguage'), false);
+
+    delete page.session['text-translation:90'].state.canSaveTargetLanguage;
+    page = await page.reload();
+    const oldDraft = await saveReasoning('low');
+    assert.equal(Object.hasOwn(oldDraft, 'targetLanguage'), false);
+
+    page.element('targetLanguage').value = 'Korean';
+    page.event('targetLanguage', 'input');
+    page.event('translationSettings', 'input');
+    await page.flush();
+    page = await page.reload();
+    const selected = await saveReasoning('high');
+    assert.equal(selected.targetLanguage, 'Korean');
+    assert.equal((await page.send({ type: 'GET_SETTINGS' })).settings.targetLanguage, 'Korean');
+  },
+}, {
   name: 'Text Translation validates the same normalized model and target lengths as Options',
   async fn() {
     const page = await openPage();

@@ -95,7 +95,9 @@
       openaiReasoningEffort: value.openaiReasoningEffort, openaiEdits: {
         model: value.openaiEdits?.model === true,
         reasoningEffort: value.openaiEdits?.reasoningEffort === true,
-      }, job };
+      },
+      ...(typeof value.canSaveTargetLanguage === 'boolean' ? { canSaveTargetLanguage: value.canSaveTargetLanguage } : {}),
+      job };
   }
 
   function serializeRetainedState(value, options) {
