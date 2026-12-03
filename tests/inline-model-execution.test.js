@@ -552,6 +552,33 @@ exports.tests = [
     },
   },
   {
+    name: 'repairs unchanged uppercase English headings once for Korean',
+    async fn() {
+      for (const [source, repaired, namesOnly, attempts, disposition] of [
+        ['GETTING STARTED', '시작하기', false, 2, 'apply'],
+        ['GETTING STARTED', 'GETTING STARTED', true, 2, 'reject'],
+        ['QUICK START GUIDE', 'QUICK START GUIDE', false, 2, 'reject'],
+        ['NASA JPL', 'NASA JPL', true, 1, 'apply'],
+        ['시작하기', '시작하기', false, 1, 'apply'],
+      ]) {
+        const record = { ...plainRecord(), template: source };
+        const requests = [];
+        const [result] = await execute([record], SETTINGS, async request => {
+          requests.push(JSON.parse(request.input).records[0]);
+          return response([{ id: record.id, template: requests.length === 1 ? source : repaired, namesOnly }]);
+        });
+        assert.equal(requests.length, attempts, source);
+        assert.equal(result.attemptCount, attempts);
+        assert.equal(result.disposition, disposition);
+        if (attempts === 2) assert.equal(requests[1].repair.previousErrorCode, 'quality.target_language_missing');
+        if (disposition === 'reject') {
+          assert.equal(result.terminalCode, 'quality.target_language_missing');
+          assert.equal(Object.hasOwn(result, 'template'), false);
+        } else assert.equal(result.template, repaired);
+      }
+    },
+  },
+  {
     name: 'keeps prose after a line break out of command Source Syntax',
     async fn() {
       const { document, element, text } = createTestDocument();
