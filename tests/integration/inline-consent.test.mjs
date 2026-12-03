@@ -124,6 +124,22 @@ async function main() {
       article.prepend(section);
     }
   })()`);
+  await ctx.page.evaluate(`(() => {
+    const article = document.querySelector('main');
+    for (const overflow of ['auto', 'scroll']) {
+      const box = document.createElement('div');
+      box.id = 'nested-' + overflow;
+      box.style.cssText = 'height:32px; overflow:' + overflow;
+      const partlyVisible = document.createElement('p');
+      partlyVisible.style.cssText = 'margin:0; padding-top:20px; line-height:24px';
+      partlyVisible.textContent = 'Partly visible prose in ' + overflow + ' scrollport.';
+      const hidden = document.createElement('p');
+      hidden.style.margin = '0';
+      hidden.textContent = 'Initially hidden prose in ' + overflow + ' scrollport.';
+      box.append(partlyVisible, hidden);
+      article.prepend(box);
+    }
+  })()`);
   initial = await ctx.page.evaluate('document.querySelector("main").textContent');
   const currentPanel = await ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
   const panel = await ctx.attach(currentPanel.id);
@@ -138,6 +154,16 @@ async function main() {
   assert.ok(submitted.some(text => text.includes('A partly clipped control paragraph')), 'Visible clipped control was submitted');
   assert.ok(!submitted.some(text => text.includes('A fully clipped paragraph')), 'Fully clipped prose was not submitted');
   console.log('PASS inline consent - fully clipped prose stays out of requests');
+  for (const overflow of ['auto', 'scroll']) {
+    assert.ok(submitted.some(text => text.includes('Partly visible prose in ' + overflow)), overflow);
+    assert.ok(!submitted.some(text => text.includes('Initially hidden prose in ' + overflow)), overflow);
+  }
+  await ctx.page.evaluate(`for (const box of document.querySelectorAll('[id^="nested-"]')) box.scrollTop = box.scrollHeight`);
+  assert.ok(await until(() => {
+    const sent = requests.slice(before).flatMap(body => JSON.parse(body.input).records.map(record => record.template));
+    return ['auto', 'scroll'].every(overflow => sent.some(text => text.includes('Initially hidden prose in ' + overflow)));
+  }, 5000, 100), 'Nested scroll admits both newly visible paragraphs');
+  console.log('PASS inline consent - nested scrollports admit visible prose on first exposure');
   await worker.evaluate(`(() => {
     globalThis.endedOperations = [];
     chrome.runtime.onMessage.addListener(message => {
