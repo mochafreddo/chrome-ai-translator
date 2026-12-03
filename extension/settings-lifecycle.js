@@ -82,8 +82,8 @@
         const visibilitySaved = !requestsAllPages || await hasAllSitesAccess().catch(() => false);
         if (!visibilitySaved) next.buttonVisibility = current.buttonVisibility;
         if (clearApiKey) delete next[keyService === 'openrouter' ? 'openrouterApiKey' : 'apiKey'];
-        await getChrome().storage.local.set({ settings: next });
         if (clearApiKey && keyService === 'openai') await getChrome().storage.local.remove('openai_api_key');
+        await getChrome().storage.local.set({ settings: next });
         const applied = await syncButtonVisibilityRegistrationSafely(next, generation);
         if (explicitVisibility) return {
           value: next.buttonVisibility, saved: visibilitySaved, applied: visibilitySaved && applied,
