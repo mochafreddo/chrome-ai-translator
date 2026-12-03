@@ -154,8 +154,11 @@
     return Array.from(value.matchAll(ENGLISH_WORD), (match) => match[0]);
   }
 
-  function isUppercaseEnglishHeading(proseWords, namesOnly) {
+  function isUppercaseEnglishHeading(prose, proseWords, namesOnly) {
     if (!proseWords.every(word => word === word.toUpperCase())) return false;
+    const heading = prose.trim();
+    if (ENGLISH_HEADING_WORDS.has(heading) ||
+        /^(?:HOW|WHAT|WHEN|WHERE|WHICH|WHO|WHY)\s+.+\?$/s.test(heading)) return true;
     const headingWords = proseWords.filter(word => ENGLISH_HEADING_WORDS.has(word) || ENGLISH_MARKERS.has(word.toLowerCase()));
     if (namesOnly) return headingWords.length >= 2;
     return headingWords.length > 0 || proseWords.filter(word => word.length >= 4 && /[AEIOUY]/.test(word)).length >= 2;
@@ -288,7 +291,7 @@
     const sourceLabel = sourceProse.trim().toLowerCase();
     const unchangedLabel = output.trim().toLowerCase() === source.trim().toLowerCase() &&
       (ENGLISH_MARKERS.has(sourceLabel) || ENGLISH_LABELS.has(sourceLabel) ||
-        isUppercaseEnglishHeading(sourceProseWords, namesOnly));
+        isUppercaseEnglishHeading(sourceProse, sourceProseWords, namesOnly));
     // TODO: #160 - The casing bound refuses lowercase-initial names such as npm or iOS even when declared; replace it with a bound that admits them once a real case appears.
     if (
       namesOnly && !unchangedLabel &&

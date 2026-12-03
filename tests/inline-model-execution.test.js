@@ -566,6 +566,10 @@ exports.tests = [
         ['RELEASE NOTES', 'RELEASE NOTES', false, 2, 'reject'],
         ['RELEASE NOTES', 'RELEASE NOTES', true, 2, 'reject'],
         ['BASIC CONCEPTS', '기본 개념', false, 2, 'apply'],
+        ['INSTALLATION', 'INSTALLATION', true, 2, 'reject'],
+        ['WHY NOW?', 'WHY NOW?', false, 2, 'reject'],
+        ['WHAT NEXT?', '다음은 무엇인가요?', false, 2, 'apply'],
+        ['INSTALLATION ART COLLECTIVE', 'INSTALLATION ART COLLECTIVE', true, 1, 'apply'],
         ['NASA JPL', 'NASA JPL', true, 1, 'apply'],
         ['시작하기', '시작하기', false, 1, 'apply'],
       ]) {
