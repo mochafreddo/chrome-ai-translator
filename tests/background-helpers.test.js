@@ -2161,7 +2161,7 @@ exports.tests = [
       ]);
       assert.equal(results[0].template, '성공한 번역입니다.');
       for (const result of results.slice(1)) {
-        assert.equal(result.terminalCode, 'runtime.repair_request_failed');
+        assert.equal(result.terminalCode, 'openai.transport');
         assert.equal(result.messageKey, 'repair_request_failed');
         assert.equal('template' in result, false);
       }

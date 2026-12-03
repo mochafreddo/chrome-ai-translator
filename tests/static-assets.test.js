@@ -512,6 +512,7 @@ exports.tests = [
         ['inline-template.js', 'inline-request.js', ['worker', 'page']],
         ['inline-request.js', 'inline-translation-session.js', ['page']],
         ['inline-request.js', 'inline-model-execution.js', ['worker']],
+        ['default-model.js', 'inline-model-execution.js', ['worker']],
         ['inline-diagnostics-protocol.js', 'inline-translation-session.js', ['page']],
         ['inline-translation-session.js', 'inline-translation-operation.js', ['page']],
         ['inline-viewport.js', 'inline-translation-operation.js', ['page']],

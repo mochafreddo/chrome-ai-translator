@@ -693,19 +693,22 @@
       .join('\n');
   }
 
-  function createInlineTranslationSession() {
-    let status = 'original';
-    let operationId = 0;
-    // One owner per page visit, shared by every operation, including a request an earlier
-    // one sent that comes back late. See ADR-0007.
+  function createSessionBudget() {
     let spent = 0;
-    const cacheBySettings = new Map();
-    let translatedRecords = [];
-    const pendingRestores = new Map();
-    const budget = {
+    return {
       get spent() { return spent; },
       charge(cost) { spent += cost; },
     };
+  }
+
+  function createInlineTranslationSession() {
+    let status = 'original';
+    let operationId = 0;
+    let budget = createSessionBudget();
+    const batchBudgets = new WeakMap();
+    const cacheBySettings = new Map();
+    let translatedRecords = [];
+    const pendingRestores = new Map();
     let session;
     let operation = null;
 
@@ -754,10 +757,8 @@
       cacheTranslation(operation, record);
     }
 
-    // Each block the visit translated is either carried into the new operation, when it was
-    // translated under these settings and the page still shows that translation, or put back,
-    // when it was translated under other settings. A carried block is already translated, so
-    // a rescan finds it done instead of queueing it again.
+    // A previous translation is carried or restored according to its settings and DOM
+    // ownership. A detached block is checked when discovery sees it again.
     function begin(settings) {
       keepTranslated();
       const signature = getSettingsSignature(settings);
@@ -831,15 +832,13 @@
       return operationId;
     }
 
-    // Settles a batch with its response, or with nothing when the request failed, and returns
-    // what the page must send the worker. The repair is charged before anything asks whether
-    // the batch's operation is still current: a replaced operation still sent that request,
-    // so the page visit pays for it, but it can neither apply the answer nor requeue anything,
-    // and has only tokens to release.
+    // Pass the array returned by takeBatch so repairs charge the originating visit.
+    // A stale batch can only return correlation tokens for release.
     function settle(batch, response) {
       const records = batch || [];
       const batchOperationId = records[0]?.operationId;
-      chargeRepairs(budget, records, response);
+      const submittedBudget = batchBudgets.get(batch);
+      if (submittedBudget) chargeRepairs(submittedBudget, records, response);
       if (!isCurrent(batchOperationId)) {
         return {
           runtimeOutcomes: [],
@@ -901,6 +900,7 @@
       },
       begin,
       stop,
+      resetBudget() { budget = createSessionBudget(); },
       restore,
       admit(blockElement, revisitInitialRejections, candidate) {
         if (!isEligibleBlock(operation, blockElement, candidate)) return null;
@@ -926,7 +926,11 @@
       },
       hasInitialRejections: () => operation.records.some(record =>
         record.state === 'failed' && record.code === 'runtime.unsupported_block' && !record.snapshot),
-      takeBatch: () => takeBatch(operation),
+      takeBatch() {
+        const batch = takeBatch(operation);
+        if (batch.length) batchBudgets.set(batch, operation.session);
+        return batch;
+      },
       settle,
       orderPending: () => orderPending(operation),
       resetQueue: () => resetQueue(operation),

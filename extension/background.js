@@ -34,6 +34,9 @@ if (typeof importScripts === 'function') {
   if (!globalThis.ChromeAiTranslatorTranslationSettings) {
     importScripts('translation-settings.js');
   }
+  if (!globalThis.ChromeAiTranslatorDefaultModel) {
+    importScripts('default-model.js');
+  }
   if (!globalThis.ChromeAiTranslatorInlineModelExecution) {
     importScripts('inline-model-execution.js');
   }
@@ -60,9 +63,6 @@ if (typeof importScripts === 'function') {
   }
   if (!globalThis.ChromeAiTranslatorInlineDiagnosticsController) {
     importScripts('inline-diagnostics-controller.js');
-  }
-  if (!globalThis.ChromeAiTranslatorDefaultModel) {
-    importScripts('default-model.js');
   }
   if (!globalThis.ChromeAiTranslatorSettingsLifecycle) {
     importScripts('settings-lifecycle.js');
@@ -660,6 +660,7 @@ function createBackgroundWorker(platform = {}) {
       await run.preflight();
 
       const results = await inlineModelExecution.execute(normalized, {
+        service: settings.service,
         model: settings.model,
         reasoningEffort: settings.reasoningEffort,
         targetLanguage: settings.targetLanguage,

@@ -4,6 +4,8 @@
   const { getToneInstruction, getTargetLanguageCode } =
     globalScope.ChromeAiTranslatorTranslationSettings ||
     (typeof module !== 'undefined' && module.exports ? require('./translation-settings.js') : {});
+  const { isServiceFailureCode } = globalScope.ChromeAiTranslatorDefaultModel ||
+    (typeof module !== 'undefined' && module.exports ? require('./default-model.js') : {});
   const requestPreparation = globalScope.ChromeAiTranslatorInlineRequest ||
     (typeof module !== 'undefined' && module.exports ? require('./inline-request.js') : null);
   const INLINE_BLOCK_MIN_OUTPUT_TOKENS = 4096;
@@ -497,7 +499,7 @@
         }
       } catch (error) {
         if (error?.code === 'inline.operation_ended') throw error;
-        const repairCode = String(error?.code || '').startsWith('protocol.')
+        const repairCode = isServiceFailureCode(settings.service, error?.code) || String(error?.code || '').startsWith('protocol.')
           ? error.code
           : 'runtime.repair_request_failed';
         for (const repair of repairs) {

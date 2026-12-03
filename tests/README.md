@@ -148,7 +148,8 @@ For `inline-button`, `heading-permalink`, and `github-release-accounts`, pass `-
 | Script suffix after `test:integration:` | Scope |
 | --- | --- |
 | `ui` | Options service switching and responsive form layout; diagnostic name, keyboard focus/scrolling and asynchronous load focus; Inline panel long errors and Text Translation entry; Floating Translate Button sizing and typography; disposable Chrome, no API key or model calls |
-| `inline-consent` | Real pointer clicks on host- or ancestor-concealed floating controls cannot start model requests; the panel button still starts and applies intercepted mock translation; disposable Chrome, synthetic key, no billed calls |
+| `inline-consent` | Concealed floating controls cannot start requests, the panel can start translation, and nested auto/scroll regions submit prose as it comes into view; disposable Chrome with mock responses |
+| `inline-history` | A genuine back/forward cache restoration waits for a new Start. Fragment navigation and tab visibility preserve active translation. Uses a disposable Chrome and intercepted responses. The check reports an unverified result when Chrome cannot restore from its cache |
 | `disclosure-summary` | Local standard and renderer-wrapped disclosures: collection, apply, placement, disclosure behavior, exact restore |
 | `ai-hero-disclosure` | Reported AI Hero disclosure: deterministic apply and restore |
 | `ai-hero-grill-with-docs` | Reported skill page: visible-block preflight and repository-coordinate Source Syntax |

@@ -637,6 +637,59 @@ exports.tests.push({
 });
 
 exports.tests.push({
+  name: 'a departed Inline Operation stays stopped until a fresh Start and budget',
+  async fn() {
+    await withInlineRequestLifecycle(async ({ operation, block, document, pending, paragraph, recordCost, viewportEvent, advance, setWarming, rescan }) => {
+      const oldRequest = pending[0];
+      const source = block.textContent;
+      block.rect = { top: 2000, bottom: 2024, left: 10, right: 300, width: 290, height: 24 };
+      await operation.depart();
+      const next = paragraph(3 * recordCost);
+      document.body.appendChild(next);
+      viewportEvent();
+      advance();
+      await flushMicrotasks();
+      assert.equal(operation.getStatus().status, 'stopped');
+      assert.equal(pending.length, 1);
+
+      operation.authorize();
+      operation.start();
+      await flushMicrotasks();
+      assert.equal(pending.length, 2);
+      assert.equal(pending[1].message.records[0].template, next.textContent);
+      pending[1].resolve({ ok: true, results: [{
+        id: pending[1].message.records[0].id, disposition: 'apply',
+        template: '복귀 후 시작한 문단의 번역입니다.', attemptCount: 1,
+      }] });
+      await flushMicrotasks();
+
+      setWarming(true);
+      let remaining = 150000 - 4 * recordCost - Math.floor(recordCost / 2);
+      while (remaining > 0) {
+        const cost = Math.min(4000, remaining);
+        document.body.appendChild(paragraph(cost));
+        remaining -= cost;
+      }
+      await rescan();
+      await flushMicrotasks(1024);
+      assert.match(operation.getStatus().progress, /Pending 0/);
+      setWarming(false);
+
+      oldRequest.resolve({ ok: true, results: [{
+        id: oldRequest.message.records[0].id, disposition: 'apply',
+        template: translatedTemplate(oldRequest.message.records[0]), attemptCount: 2,
+      }] });
+      await flushMicrotasks();
+      assert.equal(block.textContent, source);
+      const final = paragraph(recordCost);
+      document.body.appendChild(final);
+      await rescan();
+      assert.equal(pending[2]?.message.records[0].template, final.textContent);
+    }, { headroom: 2 });
+  },
+});
+
+exports.tests.push({
   name: 'Original text restores eligible DOM and retains cache on the next Start',
   async fn() {
     const f = createOperationFixture();
@@ -1344,6 +1397,33 @@ exports.tests.push({
       const panel = getInlineTranslationPanelViewModel({ snapshot: f.operation.getStatus() });
       assert.ok(panel.errorText.includes(guidance), failure);
       assert.doesNotMatch(panel.errorText, /raw provider error/);
+      f.operation.stop();
+    }
+  },
+});
+
+exports.tests.push({
+  name: 'Inline Translation Section displays repair-provider guidance after partial success',
+  async fn() {
+    const { getInlineTranslationPanelViewModel } = require('../extension/sidepanel');
+    const f = createOperationFixture({ settings: { service: 'openrouter', openrouterApiKey: 'synthetic' } });
+    const rejected = f.paragraph(100);
+    f.document.body.appendChild(rejected);
+    const original = rejected.textContent;
+    try {
+      await f.control('authorize');
+      await f.control('start');
+      const [sibling, repair] = f.pending[0].message.records;
+      f.pending[0].resolve({ ok: true, results: [
+        { id: sibling.id, disposition: 'apply', template: translatedTemplate(sibling), attemptCount: 1 },
+        { id: repair.id, disposition: 'reject', terminalCode: 'openrouter.credits', attemptCount: 2, repairRecordCost: 100 },
+      ] });
+      await flushMicrotasks();
+      assert.match(f.block.textContent, /추론 모델/);
+      assert.equal(rejected.textContent, original);
+      const panel = getInlineTranslationPanelViewModel({ snapshot: f.operation.getStatus() });
+      assert.match(panel.errorText, /OpenRouter has insufficient credits/);
+    } finally {
       f.operation.stop();
     }
   },

@@ -1042,6 +1042,28 @@ exports.tests = [
     },
   },
   {
+    name: 'retains classified provider failures from a failed repair',
+    async fn() {
+      for (const [service, code] of [['openai', 'openai.rate_limit'], ['openrouter', 'openrouter.credits']]) {
+        const records = [plainRecord('sibling'), plainRecord('repair')];
+        const requests = [];
+        const [sibling, repaired] = await execute(records, { ...SETTINGS, service }, async request => {
+          requests.push(JSON.parse(request.input).records);
+          if (requests.length === 2) throw Object.assign(new Error('Synthetic provider failure'), { code });
+          return response([{ id: 'sibling', template: '완료된 번역입니다.' },
+            { id: 'repair', template: records[1].template }]);
+        });
+        assert.deepEqual(requests.map(batch => batch.map(record => record.id)), [['sibling', 'repair'], ['repair']]);
+        assert.equal(sibling.disposition, 'apply');
+        assert.equal(sibling.template, '완료된 번역입니다.');
+        assert.equal(repaired.disposition, 'reject');
+        assert.equal(repaired.terminalCode, code);
+        assert.equal(repaired.attemptCount, 2);
+        assert.equal(Object.hasOwn(repaired, 'repairRecordCost'), false, 'a basic repair uses the existing source-cost estimate');
+      }
+    },
+  },
+  {
     name: 'repairs structure once, then rejects unsafe output without a template or third request',
     async fn() {
       const record = reasoningRecord();

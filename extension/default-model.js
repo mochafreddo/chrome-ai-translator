@@ -42,15 +42,19 @@
     'openrouter.request': 'OpenRouter request failed. Try again later.',
   });
 
+  function isServiceFailureCode(service, code) {
+    return typeof code === 'string' && code.startsWith(service + '.') && Object.hasOwn(SERVICE_FAILURE_MESSAGES, code);
+  }
+
   function getServiceFailureMessage(service, code) {
-    if (typeof code === 'string' && code.startsWith(service + '.') && Object.hasOwn(SERVICE_FAILURE_MESSAGES, code)) {
+    if (isServiceFailureCode(service, code)) {
       return SERVICE_FAILURE_MESSAGES[code];
     }
     return /^(?:response|protocol)\./.test(String(code || ''))
       ? `${service === 'openrouter' ? 'OpenRouter' : 'OpenAI'} returned an invalid or incomplete translation response.` : '';
   }
 
-  const api = { DEFAULT_MODEL, OPENROUTER_MODEL, normalizeOpenAIModel, getEffectiveModelSettings, getServiceFailureMessage };
+  const api = { DEFAULT_MODEL, OPENROUTER_MODEL, normalizeOpenAIModel, getEffectiveModelSettings, getServiceFailureMessage, isServiceFailureCode };
   globalScope.ChromeAiTranslatorDefaultModel = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(globalThis);

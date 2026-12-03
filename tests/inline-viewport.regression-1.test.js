@@ -53,6 +53,51 @@ exports.tests = [{
     } finally { viewport.stop(); }
   },
 }, {
+  name: 'ordinary nested scrolling gates discovery but does not cancel admitted prose',
+  fn() {
+    for (const overflow of ['auto', 'scroll']) {
+      const { document, element, text } = createTestDocument();
+      const paragraph = element('p', text('A paragraph moves through a nested scrolling container.'));
+      const scroller = element('div', paragraph);
+      const rect = (top, bottom) => ({ left: 10, right: 300, top, bottom, width: 290, height: bottom - top });
+      scroller.computedStyle = { overflow };
+      scroller.rect = rect(10, 50);
+      paragraph.rect = rect(75, 95);
+      document.createRange = () => ({
+        selectNodeContents() {},
+        getBoundingClientRect: () => paragraph.rect,
+        getClientRects: () => [paragraph.rect],
+      });
+      document.body.appendChild(scroller);
+      document.documentElement = { clientWidth: 500, clientHeight: 300 };
+      const session = createInlineTranslationSession();
+      session.begin({});
+      let rescan;
+      const platform = {
+        document, HTMLElement: scroller.constructor,
+        window: { innerWidth: 500, innerHeight: 300, getComputedStyle: document.defaultView.getComputedStyle,
+          addEventListener() {}, removeEventListener() {} },
+        setTimeout(callback) { rescan = callback; return 1; },
+        clearTimeout() {},
+        MutationObserver: class { observe() {} disconnect() {} },
+      };
+      const viewport = createInlineViewport({ session, platform });
+      session.selectRoot(document.body, viewport.isEligibleElement);
+      try {
+        viewport.start(document.body);
+        assert.equal(session.progress().counts.pending, 0);
+        paragraph.rect = rect(45, 65);
+        viewport.rescan();
+        rescan();
+        assert.equal(session.progress().counts.pending, 1);
+        paragraph.rect = rect(75, 95);
+        assert.equal(session.takeBatch()[0]?.template, paragraph.textContent);
+      } finally {
+        viewport.stop();
+      }
+    }
+  },
+}, {
   // Regression: ISSUE-001 - preserve positioned prose escaping an overflow clip.
   // Found by /qa on 2026-10-08
   // Report: .gstack/qa-reports/run-20261008T021900Z/qa-report-github.com-2026-10-08.md
