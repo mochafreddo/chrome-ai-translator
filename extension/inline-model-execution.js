@@ -127,7 +127,11 @@
     'to', 'use', 'uses', 'with', 'you', 'your',
   ]);
 
-  const UPPERCASE_ENGLISH_HEADINGS = /^(?:GETTING STARTED|QUICK START GUIDE|(?:INSTALLATION|USAGE) (?:GUIDE|INSTRUCTIONS))$/;
+  const ENGLISH_HEADING_WORDS = new Set([
+    'CHANGELOG', 'CONFIGURATION', 'CONTENTS', 'DOCUMENTATION', 'EXAMPLES', 'FEATURES', 'GUIDE',
+    'INSTALLATION', 'INSTRUCTIONS', 'INTRODUCTION', 'OVERVIEW', 'REQUIREMENTS', 'STARTED', 'SUMMARY',
+    'TROUBLESHOOTING', 'TUTORIAL', 'USAGE', 'WALKTHROUGH',
+  ]);
   const ENGLISH_LABELS = new Set(['continue', 'details', 'download', 'optional', 'overview', 'recommended', 'required', 'settings']);
 
   function validationError(code, message) {
@@ -274,9 +278,10 @@
       outputHangulCount,
     });
     const sourceLabel = sourceProse.trim().toLowerCase();
+    const uppercaseHeading = sourceProseWords.every(word => word === word.toUpperCase()) &&
+      sourceProseWords.some(word => ENGLISH_HEADING_WORDS.has(word) || ENGLISH_MARKERS.has(word.toLowerCase()));
     const unchangedLabel = output.trim().toLowerCase() === source.trim().toLowerCase() &&
-      (ENGLISH_MARKERS.has(sourceLabel) || ENGLISH_LABELS.has(sourceLabel) ||
-        UPPERCASE_ENGLISH_HEADINGS.test(sourceProseWords.join(' ')));
+      (ENGLISH_MARKERS.has(sourceLabel) || ENGLISH_LABELS.has(sourceLabel) || uppercaseHeading);
     // TODO: #160 - The casing bound refuses lowercase-initial names such as npm or iOS even when declared; replace it with a bound that admits them once a real case appears.
     if (
       namesOnly && !unchangedLabel &&

@@ -1457,6 +1457,25 @@ exports.tests.push({
     assert.equal((await page.send({ type: 'GET_SETTINGS' })).settings.targetLanguage, 'Korean');
   },
 }, {
+  name: 'Text Translation old drafts can inherit a blank shared language',
+  async fn() {
+    const initial = await openPage();
+    await initial.platform.chrome.storage.local.set({ settings: { targetLanguage: '' } });
+    const page = await initial.reload();
+    page.source('Previously retained source text.');
+    await page.flush();
+    delete page.session['text-translation:90'].state.canSaveTargetLanguage;
+    const restored = await page.reload();
+    restored.element('reasoningEffort').value = 'high';
+    restored.event('reasoningEffort', 'change');
+    restored.event('btnSaveDefaults', 'click');
+    await restored.flush();
+    const submitted = restored.messages.find(({ type }) => type === 'SAVE_SETTINGS');
+    assert.equal(submitted?.settings.reasoningEffort, 'high');
+    assert.equal(Object.hasOwn(submitted.settings, 'targetLanguage'), false);
+    assert.equal((await restored.send({ type: 'GET_SETTINGS' })).settings.targetLanguage, '');
+  },
+}, {
   name: 'Text Translation validates the same normalized model and target lengths as Options',
   async fn() {
     const page = await openPage();

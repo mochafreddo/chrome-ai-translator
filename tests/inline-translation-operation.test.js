@@ -204,6 +204,52 @@ exports.tests = [...['same', 'changed', 'page edit'].map(mode => ({
     }
   },
 }, {
+  name: 'Original text can be retried after a temporarily detached node returns',
+  async fn() {
+    const f = createOperationFixture();
+    const original = f.block.textContent;
+    try {
+      await f.control('authorize');
+      await f.control('start');
+      await f.settle();
+      const parent = f.block.parentNode;
+      parent.removeChild(f.block);
+      await f.control('restore');
+      assert.notEqual(f.block.textContent, original);
+      parent.appendChild(f.block);
+      await f.control('restore');
+      assert.equal(f.block.textContent, original);
+    } finally { f.operation.stop(); }
+  },
+}, {
+  name: 'departure leaves an original page without a stopped Operation',
+  async fn() {
+    const f = createOperationFixture();
+    f.operation.authorize();
+    await f.operation.depart();
+    assert.deepEqual(f.operation.getStatus(), { status: 'original', progress: '', error: '' });
+    assert.equal(f.pending.length, 0);
+  },
+}, {
+  name: 'returning from departure restores owned prose and starts without the old cached answers',
+  async fn() {
+    const f = createOperationFixture();
+    const original = f.block.textContent;
+    const sibling = createReasoningFixture().block;
+    try {
+      await f.control('authorize');
+      await f.control('start');
+      const template = f.pending[0].message.records[0].template;
+      await f.settle();
+      await f.operation.depart();
+      assert.equal(f.block.textContent, original);
+      f.document.body.appendChild(sibling);
+      await f.control('authorize');
+      await f.control('start');
+      assert.deepEqual(f.pending[1].message.records.map(record => record.template), [template, template]);
+    } finally { f.operation.stop(); }
+  },
+}, {
   name: 'restart does not count a translated block whose page button became unsupported',
   async fn() {
     const f = createOperationFixture();

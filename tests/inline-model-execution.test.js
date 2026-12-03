@@ -558,6 +558,10 @@ exports.tests = [
         ['GETTING STARTED', '시작하기', false, 2, 'apply'],
         ['GETTING STARTED', 'GETTING STARTED', true, 2, 'reject'],
         ['QUICK START GUIDE', 'QUICK START GUIDE', false, 2, 'reject'],
+        ['TROUBLESHOOTING GUIDE', 'TROUBLESHOOTING GUIDE', true, 2, 'reject'],
+        ['INSTALLATION REQUIREMENTS', '설치 요구 사항', false, 2, 'apply'],
+        ['HOW TO', 'HOW TO', false, 2, 'reject'],
+        ['NATIONAL GEOGRAPHIC', 'NATIONAL GEOGRAPHIC', true, 1, 'apply'],
         ['NASA JPL', 'NASA JPL', true, 1, 'apply'],
         ['시작하기', '시작하기', false, 1, 'apply'],
       ]) {

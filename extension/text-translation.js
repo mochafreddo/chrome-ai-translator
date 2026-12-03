@@ -365,8 +365,10 @@
       if (!retained?.ok) throw new Error('Could not restore this translation. Reload this page to try again.');
       if (retained.state) {
         const state = readRetainedState(retained.state);
-        canSaveTargetLanguage = state.canSaveTargetLanguage ??
-          (canSaveTargetLanguage || state.settings.targetLanguage !== draftFields.targetLanguage);
+        canSaveTargetLanguage = state.canSaveTargetLanguage ?? (
+          Boolean(normalizeBoundedSetting(state.settings.targetLanguage)) &&
+          (canSaveTargetLanguage || state.settings.targetLanguage !== draftFields.targetLanguage)
+        );
         for (const [key, value] of Object.entries(state.settings)) {
           get(key).value = value;
         }

@@ -754,7 +754,6 @@
     function carryTranslation(record) {
       operation.byBlock.set(record.snapshot.blockElement, record);
       operation.records.push(record);
-      cacheTranslation(operation, record);
     }
 
     // A previous translation is carried or restored according to its settings and DOM
@@ -796,7 +795,7 @@
 
     // Puts back every block the visit translated, including those of earlier operations,
     // and returns each of the current operation's records to `original` with them. A block
-    // the page has changed since cannot be put back and is left marked changed.
+    // the page has changed since is marked changed. Detached or hidden blocks stay pending.
     function restore() {
       const restoredBlocks = new Set();
       pendingRestores.clear();
@@ -808,9 +807,12 @@
         if (
           blockElement &&
           isTranslatedState(record.state) &&
-          blockElement.isConnected &&
           !restoredBlocks.has(blockElement)
         ) {
+          if (!blockElement.isConnected) {
+            pendingRestores.set(blockElement, record);
+            continue;
+          }
           const result = inlineBlockCodec.restoreBlock(record.snapshot);
           if (result.errorCode === 'restore_hidden') {
             pendingRestores.set(blockElement, record);
@@ -900,7 +902,14 @@
       },
       begin,
       stop,
-      resetBudget() { budget = createSessionBudget(); },
+      depart() {
+        const departingWithTranslation = status !== 'original';
+        stopOperation(operation);
+        budget = createSessionBudget();
+        cacheBySettings.clear();
+        restore();
+        if (departingWithTranslation) status = 'stopped';
+      },
       restore,
       admit(blockElement, revisitInitialRejections, candidate) {
         if (!isEligibleBlock(operation, blockElement, candidate)) return null;

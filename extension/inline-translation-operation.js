@@ -225,24 +225,30 @@
       }
     }
 
-    function stop(readerGesture = false) {
+    function stop(readerGesture = false, departing = false) {
       preparation = null;
-      session.stop();
+      if (departing) {
+        authorizedUntil = 0;
+        session.depart();
+      } else session.stop();
       current?.scanner.stop();
       current?.transport.stop();
-      update();
+      if (departing) {
+        current = null;
+        error = '';
+      }
+      if (departing && session.status === 'original') {
+        progress = '';
+        blockFeedback = '';
+        onChange();
+      } else update();
       return endWorkerOperation(readerGesture);
     }
 
     return Object.freeze({
       authorize() { authorizedUntil = now() + AUTH_MS; },
       start, stop,
-      depart() {
-        authorizedUntil = 0;
-        const ending = stop();
-        session.resetBudget();
-        return ending;
-      },
+      depart: () => stop(false, true),
       restore(readerGesture = false) {
         preparation = null;
         current?.scanner.stop();
