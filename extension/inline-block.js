@@ -93,7 +93,7 @@
   // deciding whether a link label is a protected atom, and the content script, deciding
   // whether a candidate text node is worth scanning at all. It lives here because the codec
   // already owns what a protected atom is, and one home is what keeps the two answers equal.
-  function isCodeLikeInlineText(text) {
+  function isCodeLikeInlineText(text, allowUppercaseProse = false) {
     const value = String(text || '').trim();
     if (!value) return true;
     if (/^https?:\/\/\S+$/i.test(value)) return true;
@@ -114,7 +114,7 @@
         /^(?: +(?:--|--?[\w-]+(?:=\S+| +\d+)?|\.{1,2}|[.~]{1,2}\/\S+|\/\S+|https?:\/\/\S+|(?:[\w.-]+\/)*[\w-]+\.[\w-]+|"[^"\r\n]+"|'[^'\r\n]+'))*$/.test(value.slice(command[0].length))) {
       return true;
     }
-    if (/^[A-Z0-9_./-]{1,24}$/.test(value)) return true;
+    if (/^[A-Z0-9_./-]{1,24}$/.test(value) && !(allowUppercaseProse && /^[A-Z]+$/.test(value))) return true;
     if (/^[a-zA-Z_$][\w$]*(\.[a-zA-Z_$][\w$]*){1,}$/.test(value)) {
       return true;
     }
@@ -690,7 +690,7 @@
       isPair(secondClasses, firstClasses);
   }
 
-  function isCssDisplayNone(node) {
+  function isCssDisplayNone(node, readStyle) {
     if (
       node?.nodeType !== 1 ||
       node?.hidden ||
@@ -699,12 +699,9 @@
     ) {
       return false;
     }
-    const getComputedStyle = node?.ownerDocument?.defaultView?.getComputedStyle;
-    if (typeof getComputedStyle !== 'function') return false;
     try {
-      return String(
-        getComputedStyle.call(node.ownerDocument.defaultView, node)?.display || ''
-      ).toLowerCase() === 'none';
+      const style = readStyle ? readStyle(node) : node.ownerDocument?.defaultView?.getComputedStyle?.(node);
+      return String(style?.display || '').toLowerCase() === 'none';
     } catch {
       return false;
     }
@@ -714,7 +711,7 @@
   // sibling spans and let a media query display exactly one. This deliberately
   // recognizes only that label-group shape: arbitrary hidden prose elsewhere
   // remains unsupported, as do labels with accessibility or action semantics.
-  function isResponsiveAlternativeLabel(node) {
+  function getResponsiveVisibleLabel(node) {
     if (
       getTagName(node) !== 'SPAN' ||
       getTagName(node?.parentElement) !== 'SPAN' ||
@@ -732,7 +729,7 @@
     if (
       labels.length !== 2 ||
       labels.some((label) => getTagName(label) !== 'SPAN') ||
-      labels.filter(isCssDisplayNone).length !== 1
+      labels.filter(label => isCssDisplayNone(label)).length !== 1
     ) {
       return false;
     }
@@ -745,12 +742,13 @@
     ) {
       return false;
     }
-    return siblings.every(
-      (child) =>
-        isIgnorableWhitespace(child) ||
-        labels.includes(child) ||
-        isInertPageNode(child)
-    );
+    return siblings.every((child) => isIgnorableWhitespace(child) || labels.includes(child) || isInertPageNode(child))
+      ? visible : null;
+  }
+
+  function hasResponsiveVisibilityChange(snapshot, readStyle) {
+    return snapshot.responsiveLabels.some(({ hidden, visible }) =>
+      !isCssDisplayNone(hidden, readStyle) || isCssDisplayNone(visible, readStyle));
   }
 
   function describeLocalRejection(reason, node) {
@@ -944,10 +942,12 @@
     const edgeRetainedSubtreeNodes = new Set();
     const opaqueAtomNodes = new Set();
     const inertPageNodes = new Set();
+    const responsiveLabels = [];
     const retainedNodes = new Set();
     const contextualSourceSyntax = new Set();
     let wrapperIndex = 0;
     let atomIndex = 0;
+    let proseTextNodes = 0;
     let failed = null;
 
     function rememberContainer(node) {
@@ -1016,6 +1016,7 @@
         const value = String(node.nodeValue || '');
         originalTextValues.set(node, value);
         rememberLiteralTokens(value);
+        if (/[\p{L}\p{N}]/u.test(value)) proseTextNodes += 1;
         return value;
       }
       if (node?.nodeType === 8) {
@@ -1047,9 +1048,10 @@
         failed = describeLocalRejection('unsupported_descendant', node);
         return '';
       }
-      const responsive = isResponsiveAlternativeLabel(node);
+      const responsive = getResponsiveVisibleLabel(node);
       if (responsive || isInertPageNode(node)) {
-        inertPageNodes.add(node);
+        if (responsive) responsiveLabels.push({ hidden: node, visible: responsive });
+        else inertPageNodes.add(node);
         const opaqueFailure = rememberOpaqueSubtree(node, opaqueAtomNodes);
         if (opaqueFailure) {
           failed = opaqueFailure;
@@ -1123,16 +1125,18 @@
       const linkedSourceSyntax = getLinkedSourceSyntax(node);
       if (linkedSourceSyntax) contextualSourceSyntax.add(linkedSourceSyntax);
       const entryCount = contractEntries.length;
+      const textCount = proseTextNodes;
       const inner = getChildNodes(node)
         .map((child) => visit(child, id))
         .join('');
+      if ((tagName === 'A' || anchoredWrapper) && proseTextNodes > textCount) entry.requiresText = true;
       // Droppable only when it wraps visible text and nothing else: an empty <i> is an icon,
       // and a wrapper holding tokens would take them with it.
       if (
         DROPPABLE_WRAPPER_TAGS.has(tagName) &&
         !anchoredWrapper &&
         contractEntries.length === entryCount &&
-        /[\p{L}\p{N}]/u.test(inner)
+        proseTextNodes > textCount
       ) {
         entry.droppable = true;
       }
@@ -1162,16 +1166,7 @@
       namespace,
       entries: contractEntries,
       maxOutputChars: Math.min(48000, Math.max(2000, template.length * 4)),
-      requiresText: /[\p{L}\p{N}]/u.test(
-        contractEntries.reduce((value, entry) => {
-          if (entry.kind === 'wrapper') {
-            return value
-              .replace(entry.openToken, '')
-              .replace(entry.closeToken, '');
-          }
-          return value.replace(entry.token, '');
-        }, template)
-      ),
+      requiresText: proseTextNodes > 0,
       literalTokens: Array.from(literalTokenCounts, ([value, count]) => ({
         value,
         count,
@@ -1189,6 +1184,7 @@
         parentId: entry.parentId,
         atomKind: entry.atomKind || '',
         ...(entry.placement ? { placement: entry.placement } : {}),
+        ...(entry.requiresText ? { requiresText: true } : {}),
       })),
       atoms: atoms.map((atom) => ({
         kind: atom.kind,
@@ -1208,6 +1204,7 @@
       blockChildNodes,
       opaqueAtomNodes,
       inertPageNodes,
+      responsiveLabels,
       retainedNodes,
       originalSignature,
       contract,
@@ -1266,7 +1263,7 @@
     return true;
   }
 
-  function matchesSupportedClassification(snapshot) {
+  function matchesSupportedClassification(snapshot, allowResponsiveSwap = false) {
     if (isUnsupportedElement(snapshot?.blockElement)) return false;
     const recipe = findMiseRecipe(snapshot.blockElement);
     if ((recipe?.proseContainer || findTransparentWrapper(snapshot.blockElement) || snapshot.blockElement) !== snapshot.proseContainer ||
@@ -1275,13 +1272,14 @@
       if (getEdgeRetainedPlacement(retained.node, snapshot.blockElement, retained.classifier,
         snapshot.blockChildNodes, snapshot.proseContainer) !== retained.placement) return false;
     }
-    for (const node of snapshot?.inertPageNodes || []) {
-      if (
-        !isInertPageNode(node) &&
-        !isResponsiveAlternativeLabel(node)
-      ) {
-        return false;
-      }
+    for (const node of snapshot.inertPageNodes) {
+      if (!isInertPageNode(node)) return false;
+    }
+    const newlyHidden = [];
+    for (const { hidden, visible } of snapshot.responsiveLabels) {
+      if (getResponsiveVisibleLabel(hidden) === visible) continue;
+      if (!allowResponsiveSwap || getResponsiveVisibleLabel(visible) !== hidden) return false;
+      newlyHidden.push(visible);
     }
     // A node outside the block is a dropped emphasis an applied answer left out (ADR-0010).
     // Detached, it has no layout box and would read as hidden; before apply,
@@ -1290,6 +1288,7 @@
       if (
         snapshot.edgeRetainedSubtreeNodes?.has(container.node) ||
         snapshot.opaqueAtomNodes?.has(container.node) ||
+        newlyHidden.some(label => isNodeWithinBlock(container.node, label)) ||
         !isNodeWithinBlock(container.node, snapshot.blockElement)
       ) continue;
       if (isUnsupportedElement(container.node)) return false;
@@ -1301,6 +1300,7 @@
       if (
         entry.node?.nodeType === 8 ||
         snapshot.opaqueAtomNodes?.has(entry.node) ||
+        newlyHidden.some(label => isNodeWithinBlock(entry.node, label)) ||
         !isNodeWithinBlock(entry.node, snapshot.blockElement)
       ) continue;
       if (isUnsupportedElement(entry.node)) return false;
@@ -1518,7 +1518,7 @@
         return validationError('restore_hidden');
       }
     }
-    if (!matchesSupportedClassification(snapshot)) {
+    if (!matchesSupportedClassification(snapshot, true)) {
       for (const { atomKind, node } of snapshot.entries.values()) {
         if (node.nodeType === 1 && atomKind !== 'button' && !snapshot.opaqueAtomNodes.has(node) &&
             isNodeWithinBlock(node, block) && isHiddenForRestoration(node)) {
@@ -1542,6 +1542,7 @@
     CODEC_VERSION,
     MAX_STRUCTURE_NODES,
     applyTranslatedTemplate,
+    hasResponsiveVisibilityChange,
     matchesAppliedGraph,
     matchesAppliedOwnership,
     matchesOriginalOwnership,

@@ -216,6 +216,21 @@
       return validationError('token_parent_changed');
     }
 
+    const requiredLabels = new Set(contract.entries.filter(entry => entry.requiresText === true).map(entry => entry.id));
+    if (requiredLabels.size) {
+      function checkLabelText(node) {
+        if (node.type === 'text') return /[\p{L}\p{N}]/u.test(node.value);
+        let hasText = false;
+        for (const child of node.children || []) {
+          if (checkLabelText(child)) hasText = true;
+        }
+        if (hasText) requiredLabels.delete(node.id);
+        return hasText;
+      }
+      checkLabelText(walked.tree);
+      if (requiredLabels.size) return validationError('output_parse_failed');
+    }
+
     return { ok: true, tree: walked.tree, template, droppedWrappers };
   }
 

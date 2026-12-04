@@ -31,11 +31,6 @@ async function inspectBlocks(selector) {
 }
 
 const blockTags = new Set('P LI H1 H2 H3 H4 H5 H6 BLOCKQUOTE FIGCAPTION DT DD TH TD SPAN SUMMARY'.split(' '));
-const rejectionTags = new Set([...blockTags, ...(
-  'A ABBR ARTICLE ASIDE AUDIO B BR BUTTON CANVAS CODE DEL DETAILS DIV DL EM FIGURE FORM I IFRAME IMG INPUT ' +
-  'KBD LABEL MARK MATH NAV OL OPTION PRE S SAMP SECTION SELECT SMALL STRONG SUB SUP SVG TABLE TBODY ' +
-  'TEXTAREA THEAD TIME TR U UL VIDEO WBR'
-).split(' ')]);
 
 function validatedReport(result) {
   const invalid = () => new Error('Invalid inspection metadata');
@@ -49,7 +44,6 @@ function validatedReport(result) {
     }
     const rejection = diagnostics.serializeLocalRejection(block.localRejection);
     if (ok !== false || block.errorCode !== 'unsupported_block' || !rejection) throw invalid();
-    if (!rejectionTags.has(rejection.tag)) delete rejection.tag;
     return { index, tagName, ok, errorCode: 'unsupported_block', localRejection: rejection };
   });
   return { schemaVersion: 1, syntheticProbe: true, blocks };

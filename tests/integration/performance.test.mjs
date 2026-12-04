@@ -40,8 +40,9 @@ try {
     };
     paragraph(root, 'First visible paragraph.', 'position:absolute;top:10px;left:10px');
     const clip = document.createElement('div');
-    clip.style.cssText = 'width:1px;height:1px;overflow:hidden';
+    clip.style.cssText = 'position:absolute;top:1800px;width:1px;height:1px;overflow:hidden';
     root.appendChild(clip);
+    paragraph(root, 'Ordinary visible sibling.', 'position:absolute;top:40px;left:10px');
     for (let index = 0; index < 4800; index++) {
       (index < 2400 ? clip : root).appendChild(document.createElement('div'));
     }
@@ -111,15 +112,15 @@ try {
   console.log(JSON.stringify({ browser: ctx.browserVersion, viewport,
     fixture: '4800 empty elements across a clipped and an unclipped subtree', scans: result?.scans }));
   assert.ok(result?.scans.length > 1, 'The initial scan must yield before reaching the tail');
-  assert.equal(result.scans[0].admitted, 1, 'The first paragraph is available before continuation');
+  assert.equal(result.scans[0].admitted, 2, 'Visible siblings are available before continuation');
   assert.ok(result.scans.some(scan => scan.fragmentReads > 0 && scan.fragments > 0),
     'The scan exercises overflow fragment measurements');
   assert.ok(result.scans.every(scan => scan.styles <= 1250 && scan.rectangles + scan.fragmentReads <= 1250 &&
     scan.fragments <= 1250), 'Per-scan layout reads and measured fragments stay bounded');
-  const valid = ['First visible paragraph.', 'Fixed visible paragraph.', 'First sample within the overflow box.',
-    'Partly visible sample within the overflow box.', 'Last visible paragraph.'];
-  assert.deepEqual(result.admissions, [...valid, 'runtime.unsupported_block']);
-  assert.deepEqual(result.sent, valid, 'The wide candidate is refused without stopping later scan work');
+  const visible = ['First visible paragraph.', 'Ordinary visible sibling.', 'First sample within the overflow box.',
+    'Partly visible sample within the overflow box.', 'Last visible paragraph.', 'Fixed visible paragraph.'];
+  assert.deepEqual(result.admissions, [...visible.slice(0, -1), 'runtime.unsupported_block', visible.at(-1)]);
+  assert.deepEqual(result.sent, visible, 'The wide candidate is refused without stopping later scan work');
   console.log('PASS performance - bounded DOM continuation and synchronous layout reads');
   const clipping = await ctx.page.evaluate(`(() => {
     document.body.innerHTML = '<main><section style="overflow:hidden;height:36px;width:240px">' +
@@ -187,6 +188,45 @@ try {
   assert.equal(cached.requests, 0);
   assert.equal(cached.restored, true);
   console.log('PASS performance - real cache mutations invalidate continuation and restore exact nodes');
+  const responsive = await ctx.page.evaluate(`(() => {
+    document.body.innerHTML = '<main style="height:300px">' +
+      '<p style="position:absolute;top:40px">Visible sibling after translated labels.</p></main>';
+    const root = document.querySelector('main');
+    const makeLabel = () => {
+      const block = document.createElement('p');
+      block.style.cssText = 'position:absolute;top:0;width:400px';
+      block.innerHTML = '<span><span class="min-[901px]:hidden" style="display:none">Short label</span>' +
+        '<span class="hidden min-[901px]:inline">Read the full instructions</span></span>';
+      root.insertBefore(block, root.lastChild);
+      return block;
+    };
+    const visit = ChromeAiTranslatorInlineTranslationSession.createInlineTranslationSession();
+    visit.begin({ targetLanguage: 'Korean' });
+    visit.admit(makeLabel());
+    const batch = visit.takeBatch();
+    visit.settle(batch, { ok: true, results: batch.map(record => ({
+      id: record.id, disposition: 'apply', attemptCount: 1,
+      template: record.template.replace('Read the full instructions', '전체 지침 보기'),
+    })) });
+    for (let index = 1; index < 800; index++) visit.admit(makeLabel());
+    const translated = visit.progress().counts.translated;
+    for (const block of root.children) if (block !== root.lastChild) block.style.top = '3000px';
+    const getStyle = window.getComputedStyle;
+    let styles = 0;
+    window.getComputedStyle = function(...args) { styles++; return getStyle.apply(this, args); };
+    const viewport = ChromeAiTranslatorInlineViewport.createInlineViewport({ session: visit });
+    try {
+      viewport.start(root);
+      return { translated, styles, sent: visit.takeBatch().map(record => record.template) };
+    } finally {
+      viewport.stop();
+      window.getComputedStyle = getStyle;
+    }
+  })()`);
+  assert.equal(responsive.translated, 800, 'Responsive label blocks were seeded through the Session cache');
+  assert.deepEqual(responsive.sent, ['Visible sibling after translated labels.']);
+  assert.ok(responsive.styles <= 1250, 'Previously translated responsive blocks share the scan layout limit');
+  console.log('PASS performance - previously translated responsive labels share the scan limit');
 } finally {
   ctx?.close();
   await browser(['close', '--session', session], 30000).catch(() => {});

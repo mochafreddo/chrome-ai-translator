@@ -659,6 +659,14 @@ exports.tests = [...['same', 'changed', 'page edit'].map(mode => ({
     f.operation.authorize();
     f.operation.start();
     assert.equal(f.settingsRequests.length, 1);
+    const { getInlineTranslatorUiModel } = require('../extension/content');
+    const { getInlineTranslationPanelViewModel } = require('../extension/sidepanel');
+    const floating = getInlineTranslatorUiModel({ operation: f.operation });
+    const panel = getInlineTranslationPanelViewModel({ snapshot: f.operation.getStatus() });
+    assert.equal(floating.toggleText, 'Preparing…');
+    assert.equal(floating.stopDisabled, false);
+    assert.match(panel.statusText, /Preparing/);
+    assert.equal(panel.stopDisabled, false);
     f.operation.stop();
     const stopped = f.operation.getStatus();
     f.settingsRequests[0].resolve({ ok: true, settings: { apiKey: 'synthetic-test-key' } });
@@ -671,6 +679,36 @@ exports.tests = [...['same', 'changed', 'page edit'].map(mode => ({
 }];
 
 exports.tests.push({
+  name: 'Stop during document confirmation keeps earlier translation restorable and rejects the late Start',
+  async fn() {
+    const f = createOperationFixture();
+    f.operation.authorize();
+    await f.control('start');
+    const original = f.block.textContent;
+    await f.settle();
+    await f.control('stop');
+    let confirm;
+    f.operation.start(() => new Promise(resolve => { confirm = resolve; }));
+    await flushMicrotasks();
+    assert.equal(f.operation.getStatus().preparing, true);
+    const { getInlineTranslationPanelViewModel } = require('../extension/sidepanel');
+    const panel = getInlineTranslationPanelViewModel({ snapshot: f.operation.getStatus() });
+    assert.equal(panel.stopDisabled, false);
+    assert.equal(panel.restoreDisabled, false);
+    await f.control('stop');
+    const fresh = f.document.createElement('p');
+    fresh.textContent = 'A new visible paragraph.';
+    f.document.body.appendChild(fresh);
+    await f.control('start');
+    assert.equal(f.pending.length, 2);
+    assert.equal(f.pending[1].message.records[0].template, fresh.textContent);
+    confirm(true);
+    await flushMicrotasks();
+    assert.equal(f.pending.length, 2);
+    await f.control('restore');
+    assert.equal(f.block.textContent, original);
+  },
+}, {
   name: 'Start sends admitted Semantic Blocks and applies the current response',
   async fn() {
     const f = createOperationFixture();
@@ -689,10 +727,11 @@ exports.tests.push({
 exports.tests.push({
   name: 'a departed Inline Operation stays stopped until a fresh Start and budget',
   async fn() {
-    await withInlineRequestLifecycle(async ({ operation, block, document, pending, paragraph, recordCost, viewportEvent, advance, setWarming, rescan }) => {
+    await withInlineRequestLifecycle(async ({ operation, block, strong, link, document, pending, paragraph, recordCost, viewportEvent, advance, setWarming, rescan }) => {
       const oldRequest = pending[0];
       const source = block.textContent;
       block.rect = { top: 2000, bottom: 2024, left: 10, right: 300, width: 290, height: 24 };
+      strong.rect = link.rect = block.rect;
       await operation.depart();
       const next = paragraph(3 * recordCost);
       document.body.appendChild(next);
@@ -993,6 +1032,7 @@ exports.tests.push(
         const record = request.message.records[0];
         // Keep the old block offscreen so restarting cannot submit it a second time.
         block.rect = { top: 2000, bottom: 2024, left: 10, right: 300, width: 290, height: 24 };
+        strong.rect = link.rect = block.rect;
         for (const control of controls) await instruct(control);
         const before = operation.getStatus();
         request.resolve({ ok: true, results: [{
@@ -1355,6 +1395,31 @@ exports.tests.push({
 });
 
 exports.tests.push({
+  name: 'shows diagnostic detail failure alongside the original provider error',
+  async fn() {
+    const f = createOperationFixture();
+    f.operation.authorize();
+    await f.control('start');
+    f.pending[0].resolve({ ok: false, error: { code: 'openai.rate_limit', diagnosticsUnavailable: true } });
+    await flushMicrotasks();
+    const { getInlineTranslationPanelViewModel } = require('../extension/sidepanel');
+    const panel = getInlineTranslationPanelViewModel({ snapshot: f.operation.getStatus() });
+    assert.match(panel.errorText, /OpenAI.*rate limit/i);
+    assert.match(panel.errorText, /Diagnostics could not be saved/);
+  },
+}, {
+  name: 'a stopped Operation ignores a late provider and diagnostic failure',
+  async fn() {
+    const f = createOperationFixture();
+    f.operation.authorize();
+    await f.control('start');
+    await f.control('stop');
+    const stopped = f.operation.getStatus();
+    f.pending[0].resolve({ ok: false, error: { code: 'openai.rate_limit', diagnosticsUnavailable: true } });
+    await flushMicrotasks();
+    assert.deepEqual(f.operation.getStatus(), stopped);
+  },
+}, {
   name: 'service switches preserve active snapshots and Stop excludes an obsolete OpenRouter result',
   async fn() {
     const f = createOperationFixture({ settings: { service: 'openrouter', apiKey: '', openrouterApiKey: '***' } });
@@ -1558,12 +1623,108 @@ exports.tests.push(...['stop', 'restore'].map(control => ({
   },
 })));
 
-exports.tests.push({
+exports.tests.push(...[false, true].map(restart => ({
+  name: restart ? 'resumes a reattached responsive block with a fresh Operation record'
+    : 'reuses responsive variants within an Operation and preserves page edits',
+  async fn() {
+    const f = createOperationFixture();
+    const short = f.document.createElement('span');
+    short.textContent = 'Read this guide';
+    short.setAttribute('class', 'min-[901px]:hidden');
+    const long = f.document.createElement('span');
+    long.textContent = 'Read the full instructions';
+    long.setAttribute('class', 'hidden min-[901px]:inline');
+    const labels = f.document.createElement('span');
+    labels.replaceChildren(short, long);
+    const block = f.document.createElement('p');
+    block.appendChild(labels);
+    f.document.body.replaceChildren(block);
+    const resize = async (mobile) => {
+      short.computedStyle = { display: mobile ? 'inline' : 'none' };
+      long.computedStyle = { display: mobile ? 'none' : 'inline' };
+      f.viewportEvent('resize');
+      f.advance();
+      await flushMicrotasks();
+    };
+    const translate = async (index, original, translation) => {
+      const request = f.pending[index];
+      assert.ok(request);
+      const [record] = request.message.records;
+      assert.ok(record.template.includes(original));
+      assert.equal(record.template.includes(original === 'Read this guide' ? 'Read the full instructions' : 'Read this guide'), false);
+      request.resolve({ ok: true, results: [{ id: record.id, disposition: 'apply',
+        attemptCount: 1, template: record.template.replace(original, translation) }] });
+      await flushMicrotasks();
+    };
+    await resize(true);
+    f.operation.authorize();
+    await f.control('start');
+    await translate(0, 'Read this guide', '안내 보기');
+    assert.equal(short.textContent, '안내 보기');
+    if (restart) {
+      await f.control('stop');
+      f.document.body.removeChild(block);
+      await f.control('start');
+      f.document.body.appendChild(block);
+    }
+    await resize(false);
+    await translate(1, 'Read the full instructions', '전체 지침 보기');
+    assert.equal(f.pending[0].message.operationId !== f.pending[1].message.operationId, restart);
+    assert.equal(long.textContent, '전체 지침 보기');
+    await resize(true);
+    assert.equal(short.textContent, '안내 보기');
+    assert.equal(f.pending.length, 2);
+    const hiddenNode = long.childNodes[0];
+    hiddenNode.nodeValue = '';
+    await resize(false);
+    assert.match(f.operation.getStatus().progress, /Changed 1/);
+    assert.equal(f.pending.length, 2);
+    hiddenNode.nodeValue = 'Read the full instructions';
+    const translatedNode = short.childNodes[0];
+    translatedNode.nodeValue = 'Edited by the page';
+    short.setAttribute('aria-label', 'Page label');
+    f.mutation({ type: 'characterData', target: translatedNode });
+    f.advance();
+    await flushMicrotasks();
+    await resize(false);
+    assert.equal(short.textContent, 'Edited by the page');
+    assert.equal(short.getAttribute('aria-label'), 'Page label');
+    assert.doesNotMatch(f.operation.getStatus().progress, /Translated 1/);
+    assert.equal(f.pending.length, 2);
+    await f.control('restore');
+    assert.equal(short.textContent, 'Edited by the page');
+    assert.equal(f.operation.getStatus().pendingRestoreCount, 1);
+    translatedNode.nodeValue = '안내 보기';
+    short.attributes.delete('aria-label');
+    await f.control('restore');
+    assert.equal(short.textContent, 'Read this guide');
+    assert.equal(long.textContent, 'Read the full instructions');
+  },
+})), {
+  name: 'sends displayed uppercase headings while keeping code context protected',
+  async fn() {
+    const f = createOperationFixture();
+    const heading = f.document.createElement('h2');
+    heading.textContent = 'INSTALLATION';
+    const codeHeading = f.document.createElement('h2');
+    const code = f.document.createElement('code');
+    code.textContent = 'README';
+    codeHeading.appendChild(code);
+    const paragraph = f.document.createElement('p');
+    paragraph.textContent = 'Read ./docs/guide.md before using this example.';
+    f.document.body.replaceChildren(heading, codeHeading, paragraph);
+    f.operation.authorize();
+    await f.control('start');
+    const records = f.pending.flatMap(request => request.message.records);
+    assert.deepEqual(records.map(record => record.template), ['INSTALLATION', paragraph.textContent]);
+    assert.ok(records[1].contract.sourceSyntax.some(item => item.value === './docs/guide.md'));
+  },
+}, {
   name: 'an eligible Semantic Block can contain prose positioned outside a clipped ancestor',
   async fn() {
     const f = createOperationFixture();
     const clipped = f.document.createElement('div');
-    clipped.rect = { top: 20, bottom: 21, left: 10, right: 11, width: 1, height: 1 };
+    clipped.rect = { top: 620, bottom: 621, left: 10, right: 11, width: 1, height: 1 };
     clipped.computedStyle = { overflow: 'hidden' };
     const visible = f.document.createElement('p');
     const positioned = f.document.createElement('span');
@@ -1573,12 +1734,24 @@ exports.tests.push({
     const concealed = f.document.createElement('p');
     concealed.textContent = 'Clipped adjacent prose.';
     clipped.replaceChildren(visible, concealed);
-    f.document.body.replaceChildren(clipped);
+    for (let index = 0; index < 1200; index += 1) {
+      clipped.insertBefore(f.document.createElement('div'), visible);
+    }
+    const sibling = f.document.createElement('p');
+    sibling.textContent = 'Ordinary visible sibling.';
+    f.document.body.replaceChildren(clipped, sibling);
     await f.control('authorize');
     await f.control('start');
-    const records = f.pending.flatMap(request => request.message.records);
-    assert.equal(records.length, 1);
-    assert.match(records[0].template, /Visible positioned prose\./);
+    const sent = () => f.pending.flatMap(request => request.message.records.map(record => record.template));
+    assert.deepEqual(sent(), ['Ordinary visible sibling.']);
+    assert.ok(f.timers.size > 0);
+    for (let slice = 0; f.timers.size && slice < 4; slice += 1) {
+      f.advance();
+      await flushMicrotasks();
+    }
+    assert.equal(sent().length, 2);
+    assert.match(sent()[1], /Visible positioned prose\./);
+    assert.equal(f.timers.size, 0);
     await f.control('stop');
   },
 });

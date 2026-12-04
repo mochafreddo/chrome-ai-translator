@@ -142,12 +142,9 @@ export function summarizeQuality(records, observer, { live = false } = {}) {
   for (const record of records) {
     const key = `${record.page}|${record.flow}`;
     const hashes = JSON.stringify(record.requests.filter(request => request.phase === 'initial')
-      .map(request => [request.inputHash, request.maxOutputTokens]));
-    if (paired.has(key) && paired.get(key) !== hashes) {
-      if (!live) throw new Error('Candidate initial inputs differ.');
-      initialInputsMatched = false;
-    }
-    paired.set(key, hashes);
+      .map(request => JSON.stringify([request.inputHash, request.maxOutputTokens])).sort());
+    if (!paired.has(key)) paired.set(key, hashes);
+    else if (paired.get(key) !== hashes) initialInputsMatched = false;
   }
   return { experiment: live ? 'model-quality-live' : 'model-quality-mock', initialInputsMatched,
     groups: [...new Set(records.map(record => record.profileKey))].map(key => {

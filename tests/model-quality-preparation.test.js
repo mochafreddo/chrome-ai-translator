@@ -206,7 +206,18 @@ exports.tests = [{
     assert.throws(() => summarizeQuality(records, failedResponse), /completion evidence/);
 
     const mismatched = [records[0], { ...records[1], requests: [{ ...records[1].requests[0], inputHash: 'different-input' }] }];
-    assert.throws(() => summarizeQuality(mismatched, makeObserver(mismatched)), /initial inputs differ/);
+    assert.equal(summarizeQuality(mismatched, makeObserver(mismatched)).initialInputsMatched, false);
+
+    const [first, second] = records;
+    first.requests.push({ ...first.requests[0], networkId: 'a2', inputHash: 'another-input' });
+    second.requests.unshift({ ...second.requests[0], networkId: 'b2', inputHash: 'another-input' });
+    assert.equal(summarizeQuality(records, makeObserver(records)).initialInputsMatched, true);
+    assert.deepEqual(second.requests.map(request => request.networkId), ['b2', 'network-b']);
+    second.requests[0].maxOutputTokens++;
+    assert.equal(summarizeQuality(records, makeObserver(records)).initialInputsMatched, false);
+    second.requests[0].maxOutputTokens--;
+    second.requests.push({ ...second.requests[0], networkId: 'b3' });
+    assert.equal(summarizeQuality(records, makeObserver(records)).initialInputsMatched, false);
   },
 }, {
   name: 'rejects missing source prose and serializer refusals',
@@ -341,7 +352,7 @@ exports.tests.push({
         const execution = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload),
           cli, '--output', output, '--wmt-corpus', manifestPath, '--budget-usd', '5'], { encoding: 'utf8', timeout: 10000 });
         assert.ifError(execution.error);
-        assert.equal(execution.status, expected === null ? 1 : 0, execution.stderr);
+        assert.equal(execution.status, expected === true ? 0 : 1, execution.stderr);
         const read = (...parts) => JSON.parse(readFileSync(join(output, ...parts), 'utf8'));
         const completion = read('completion.json');
         assert.equal(completion.comparisonEligible, expected);

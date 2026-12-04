@@ -26,6 +26,12 @@
     'inline.operation_ended', 'settings.service_unsupported',
   ]);
   const unknownCode = 'runtime.request_failed';
+  const rejectionTags = new Set((
+    'P LI H1 H2 H3 H4 H5 H6 BLOCKQUOTE FIGCAPTION DT DD TH TD SPAN SUMMARY ' +
+    'A ABBR ARTICLE ASIDE AUDIO B BR BUTTON CANVAS CODE DEL DETAILS DIV DL EM FIGURE FORM I IFRAME IMG INPUT ' +
+    'KBD LABEL MARK MATH NAV OL OPTION PRE S SAMP SECTION SELECT SMALL STRONG SUB SUP SVG TABLE TBODY ' +
+    'TEXTAREA THEAD TIME TR U UL VIDEO WBR'
+  ).split(' '));
 
   const protocol = Object.freeze({
     messages: Object.freeze({
@@ -84,10 +90,7 @@
       const reason = protocol.localRejectionReasons.includes(value.reason) ? value.reason : '';
       if (!reason) return null;
       if (reason === 'custom_element') return { reason };
-      const tag = typeof value.tag === 'string' && /^[A-Z][A-Z0-9]{0,31}$/.test(value.tag)
-        ? value.tag
-        : '';
-      return tag ? { reason, tag } : { reason };
+      return rejectionTags.has(value.tag) ? { reason, tag: value.tag } : { reason };
     },
   });
 

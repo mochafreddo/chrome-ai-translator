@@ -105,8 +105,10 @@
                   isServiceFailureCode(service, result.terminalCode));
                 if (failure) store.serviceError = getServiceFailureMessage(service, failure.terminalCode);
               }
+              if (settled.diagnosticsUnavailable || response?.error?.diagnosticsUnavailable === true) {
+                store.diagnosticsUnavailable = true;
+              }
             }
-            if (settled.diagnosticsUnavailable) store.diagnosticsUnavailable = true;
             fileOutcomes(store, settled);
           }).catch(() => {}) // Filing failures cannot undo already settled Semantic Blocks.
             .finally(() => {
@@ -161,7 +163,6 @@
       const openrouter = settings.service === 'openrouter';
       if (!(openrouter ? response.settings?.openrouterApiKey : response.settings?.apiKey)) {
         error = `Open Options and paste your ${openrouter ? 'OpenRouter' : 'OpenAI'} API key.`;
-        onChange();
         return;
       }
       const root = pickArticleRoot();
@@ -174,9 +175,7 @@
     }
 
     function start(confirmStart) {
-      const requested = preparation = {};
       error = '';
-      onChange();
       // An existing operation keeps its authorization even when the initial grant expires.
       if (session.status === 'active') {
         const root = pickArticleRoot();
@@ -195,9 +194,13 @@
         onChange();
         return;
       }
+      const requested = preparation = {};
+      onChange();
       prepare(requested, confirmStart).catch(failure => {
+        if (preparation === requested) error = failure?.message || String(failure);
+      }).finally(() => {
         if (preparation !== requested) return;
-        error = failure?.message || String(failure);
+        preparation = null;
         onChange();
       });
     }
@@ -264,6 +267,7 @@
       },
       getStatus: () => ({
         status: session.status, progress,
+        ...(preparation && session.status !== 'active' && { preparing: true }),
         error: [endUnconfirmed && unconfirmed, error, blockFeedback, current?.serviceError,
           current?.diagnosticsUnavailable && 'Diagnostics could not be saved.'].filter(Boolean).join('\n'),
         ...(endUnconfirmed && { endUnconfirmed }),

@@ -60,7 +60,7 @@ async function load() {
 
   // We never show the existing key in plain text.
   elApiKey.value = '';
-  elTargetLanguage.value = loadedTargetLanguage = s.targetLanguage || 'Korean';
+  elTargetLanguage.value = loadedTargetLanguage = s.targetLanguage ?? 'Korean';
   elTone.value = s.tone || 'technical';
   elModel.value = s.model || DEFAULT_MODEL;
   elReasoningEffort.value = s.reasoningEffort || 'none';

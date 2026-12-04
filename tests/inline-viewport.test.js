@@ -1068,19 +1068,24 @@ exports.tests = [
     },
   })),
   {
-    name: 'offscreen subtrees do not consume the text-node scan budget',
+    name: 'defers offscreen subtrees until after visible siblings and bounds their traversal',
     fn() {
       const { document, element, text } = createTestDocument();
       const offscreen = element('div', ...Array.from({ length: 1201 }, () => element('p', text('Far above.'))));
       offscreen.rect = { top: -1000, bottom: -900, left: 0, right: 100, width: 100, height: 100 };
+      for (const paragraph of offscreen.childNodes) paragraph.rect = offscreen.rect;
       const visible = element('p', text('The paragraph the reader sees.'));
       const root = element('div', offscreen, visible);
       document.body.appendChild(root);
       const f = scannerFixture(root);
-      f.viewport.start(root);
-      assert.deepEqual(f.admissions, [visible]);
-      assert.equal(f.timers.size, 0);
-      f.viewport.stop();
+      try {
+        f.viewport.start(root);
+        assert.deepEqual(f.admissions.map(block => block.textContent), [visible.textContent]);
+        assert.equal(f.timers.size, 1);
+        for (let scan = 0; scan < 3 && f.timers.size; scan += 1) f.advance();
+        assert.equal(f.timers.size, 0);
+        assert.deepEqual(f.admissions.map(block => block.textContent), [visible.textContent]);
+      } finally { f.viewport.stop(); }
     },
   },
   {

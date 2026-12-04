@@ -11,13 +11,16 @@ import { createBrowserSessionId,
   browser,
   createChecks,
   launchExtensionBrowser,
+  serveFixture,
   until,
   wait,
 } from './harness.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
-const EXTENSION_DIR = join(ROOT, 'extension');
+const [mode, extensionPath, ...extra] = process.argv.slice(2);
+if (extra.length || (mode && mode !== '--fixture')) throw new Error('Use --fixture [extension-directory] for the local comparison.');
+const EXTENSION_DIR = extensionPath || join(ROOT, 'extension');
 const SESSION = createBrowserSessionId('ai-hero-responsive-labels');
 const PAGE_URL = 'https://www.aihero.dev/skills-to-tickets';
 const { check, failures, finish } = createChecks('ai hero responsive labels');
@@ -132,6 +135,86 @@ async function exerciseLabels(page, context, width) {
   })().catch((error) => ({ error: error.message, stack: error.stack }))`);
 }
 
+async function exerciseLocalOperation() {
+  const fixture = await serveFixture(join(HERE, 'fixtures', 'inline-translation.html'));
+  let context;
+  try {
+    context = await launchExtensionBrowser({ session: SESSION, url: fixture.url, extensionDir: EXTENSION_DIR });
+    const { page, cdp } = context;
+    await injectInlineTranslation(page.evaluate);
+    const resize = width => cdp.send('Emulation.setDeviceMetricsOverride',
+      { width, height: 800, deviceScaleFactor: 1, mobile: false }, page.sessionId);
+    await resize(1200);
+    await page.evaluate(`(() => {
+      document.body.innerHTML = '<style>.desktop {display:none} @media(min-width:901px){' +
+        '.mobile{display:none}.desktop{display:inline}}</style>' +
+        '<main><p><span><span class="mobile min-[901px]:hidden">Read this guide</span>' +
+        '<span class="desktop hidden min-[901px]:inline">Read the full instructions</span></span></p></main>';
+      const desktop = document.querySelector('.desktop');
+      const mobile = document.querySelector('.mobile');
+      const requests = [];
+      const operation = ChromeAiTranslatorInlineTranslationOperation.createInlineTranslationOperation({
+        pickArticleRoot: () => document.querySelector('main'),
+        async sendMessage(message) {
+          if (message.type === 'GET_SETTINGS') return { ok: true, settings: { apiKey: 'synthetic-fixture-key' } };
+          if (message.type !== 'TRANSLATE_VISIBLE_BLOCK_BATCH') return { ok: true };
+          requests.push(message);
+          return { ok: true, results: message.records.map(({ id, template }) => ({
+            id, disposition: 'apply', attemptCount: 1,
+            template: template.replace('Read the full instructions', '전체 지침 보기').replace('Read this guide', '안내 보기'),
+          })) };
+        },
+      });
+      globalThis.responsiveFixture = { operation, desktop, mobile, requests };
+      operation.authorize();
+      operation.start();
+    })()`);
+    const expectState = async (expression, description) => {
+      const observed = await until(() => page.evaluate(expression), 5000, 50);
+      return check(description, observed === true);
+    };
+    if (!await expectState('responsiveFixture.desktop.textContent === "전체 지침 보기"', 'the initial desktop label translates')) return;
+    await resize(600);
+    if (!await expectState('responsiveFixture.mobile.textContent === "안내 보기"', 'resizing translates the newly visible label')) return;
+    const evidence = await page.evaluate(`responsiveFixture.requests.map(request => ({
+      id: request.operationId, records: request.records.map(record => record.template)
+    }))`);
+    check('each request contains only its visible label within the same Operation',
+      evidence.length === 2 && evidence[0].id === evidence[1].id &&
+      evidence.every(entry => entry.records.length === 1) &&
+      evidence[0].records[0].includes('Read the full instructions') && !evidence[0].records[0].includes('Read this guide') &&
+      evidence[1].records[0].includes('Read this guide') && !evidence[1].records[0].includes('Read the full instructions'));
+    await resize(1200);
+    if (!await expectState('responsiveFixture.desktop.textContent === "전체 지침 보기" && responsiveFixture.requests.length === 2',
+      'returning to desktop reuses the cached result')) return;
+    await page.evaluate('responsiveFixture.desktop.setAttribute("aria-label", "Page label")');
+    await resize(600);
+    if (!await expectState('responsiveFixture.operation.getStatus().progress.includes("Changed 1")',
+      'an unsafe label swap is excluded from completed progress')) return;
+    check('the page edit and the previous translation survive the unsafe swap',
+      await page.evaluate(`responsiveFixture.desktop.textContent === '전체 지침 보기' &&
+        responsiveFixture.desktop.getAttribute('aria-label') === 'Page label' && responsiveFixture.requests.length === 2`));
+    await page.evaluate(`(async () => {
+      const { desktop, operation } = responsiveFixture;
+      const node = desktop.firstChild;
+      const value = node.nodeValue;
+      node.nodeValue = 'Edited by the page';
+      await operation.restore();
+      if (node.nodeValue !== 'Edited by the page' || operation.getStatus().pendingRestoreCount !== 1) {
+        throw new Error('Unsafe restoration discarded the page edit or the retained restoration record');
+      }
+      node.nodeValue = value;
+      desktop.removeAttribute('aria-label');
+      await operation.restore();
+    })()`);
+    await expectState(`responsiveFixture.desktop.textContent === 'Read the full instructions' &&
+      responsiveFixture.mobile.textContent === 'Read this guide'`, 'Original text restores both source labels');
+  } finally {
+    context?.close();
+    await fixture.close();
+  }
+}
+
 async function main() {
   let context = null;
   let stopWatchingRequests = null;
@@ -207,7 +290,8 @@ async function main() {
 }
 
 try {
-  await main();
+  if (mode === '--fixture') await exerciseLocalOperation();
+  else await main();
 } catch (error) {
   failures.push('harness');
   console.error(

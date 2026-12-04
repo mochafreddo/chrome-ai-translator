@@ -38,8 +38,9 @@ function getInlineTranslationPanelViewModel({
   hasPageAccess = true,
 } = {}) {
   const status = snapshot?.status || 'original';
+  const preparing = snapshot?.preparing === true;
   const { isActive, canStop, canRestore } =
-    getInlineTranslationControlAvailability(status, snapshot?.endUnconfirmed, snapshot?.pendingRestoreCount);
+    getInlineTranslationControlAvailability(status, snapshot?.endUnconfirmed, snapshot?.pendingRestoreCount, preparing);
   // Start is not among the rules — it stays pressable in every status — so what the tab's
   // status decides here is only which of the two things the label promises.
   const startText = isActive ? 'Scan visible text' : 'Translate visible text';
@@ -105,7 +106,7 @@ function getInlineTranslationPanelViewModel({
     startDisabled: false,
     stopDisabled: !canStop,
     restoreDisabled: !canRestore,
-    statusText: [snapshot?.progress, restoreProgress].filter(Boolean).join('\n'),
+    statusText: [preparing ? 'Preparing translation…' : snapshot?.progress, restoreProgress].filter(Boolean).join('\n'),
     // Newest first. The panel's own account of the click it just made comes ahead of a
     // shortcut press the worker recorded before it, and a control the tab never received
     // leaves no page state behind to report either of them.

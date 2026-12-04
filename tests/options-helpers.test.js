@@ -390,6 +390,23 @@ exports.tests = [
     },
   },
   {
+    name: 'Options keeps a stored blank target until the reader selects a language',
+    async fn() {
+      await withOptionsScreen(async ({ element, messages, flush }) => {
+        assert.equal(element('targetLanguage').value, '');
+        element('tone').value = 'formal';
+        element('btnSave').listeners.click();
+        await flush();
+        assert.equal(messages.at(-1).settings.tone, 'formal');
+        assert.equal(Object.hasOwn(messages.at(-1).settings, 'targetLanguage'), false);
+        element('targetLanguage').value = 'Korean';
+        element('btnSave').listeners.click();
+        await flush();
+        assert.equal(messages.at(-1).settings.targetLanguage, 'Korean');
+      }, { readSettings: async () => ({ ok: true, settings: { targetLanguage: '' } }) });
+    },
+  },
+  {
     name: 'Options can save an unrelated edit with a legacy invalid target',
     async fn() {
       const legacy = 'a'.repeat(201);
