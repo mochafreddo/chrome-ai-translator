@@ -501,6 +501,36 @@ exports.tests.push(
     },
   })),
   {
+    name: 'the first ordered document confirmation exposes preparation on both controls and can be stopped',
+    async fn() {
+      const f = createOperationFixture();
+      const page = createContentPage(f);
+      page.inject();
+      page.instruct('mountFloatingTranslateButton');
+      page.instruct('grantInlineTranslationAuthorization');
+      const send = f.adapters.sendMessage;
+      const confirmations = [];
+      f.adapters.sendMessage = message => message.type === 'CONFIRM_INLINE_TRANSLATION_CONTROL'
+        ? new Promise(resolve => confirmations.push(resolve)) : send(message);
+      const start = page.message({ type: 'RUN_INLINE_INSTRUCTION', instruction: 'startInlineTranslation',
+        order: { epoch: 'test', sequence: 1 } });
+      await flushMicrotasks();
+      assert.equal(confirmations.length, 1);
+      assert.equal(page.toggle().textContent, 'Preparing…');
+      assert.equal(page.button('stop').disabled, false);
+      const panel = sidepanel.getInlineTranslationPanelViewModel({ snapshot: page.snapshot() });
+      assert.match(panel.statusText, /Preparing/);
+      assert.equal(panel.stopDisabled, false);
+      page.button('stop').click();
+      assert.equal(page.snapshot().status, 'stopped');
+      confirmations[0]({ ok: true, current: true });
+      await start;
+      await flushMicrotasks();
+      assert.equal(page.snapshot().status, 'stopped');
+      assert.equal(f.pending.length, 0);
+    },
+  },
+  {
     name: 'floating start opens controls while panel instructions start translation',
     async fn() {
       const f = createOperationFixture();

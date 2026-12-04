@@ -113,6 +113,38 @@ async function main() {
   const panel = await ctx.attach(currentPanel.id);
   assert.ok(await until(() => panel.evaluate("!document.getElementById('btnInlineTranslate').disabled"), 10000, 100),
     'Panel can reach the current page');
+  await worker.evaluate(`(() => {
+    const storage = chrome.storage.local;
+    const get = storage.get.bind(storage);
+    storage.get = async keys => {
+      if (!globalThis.releaseInlinePreparation && Array.isArray(keys) && keys.includes('settings')) {
+        await new Promise(resolve => { globalThis.releaseInlinePreparation = resolve; });
+      }
+      return get(keys);
+    };
+  })()`);
+  await panel.evaluate("document.getElementById('btnInlineTranslate').click()");
+  assert.ok(await until(() => worker.evaluate("typeof globalThis.releaseInlinePreparation === 'function'"), 5000, 100),
+    'The preparation settings read is waiting');
+  assert.ok(await until(() => panel.evaluate(`document.getElementById('inlineStatus').textContent.includes('Preparing') &&
+    !document.getElementById('btnInlineStop').disabled`), 5000, 100), 'Preparing is visible and cancellable in the panel');
+  const togglePoint = await ctx.page.evaluate(`(() => {
+    const { x, y, width, height } = document.getElementById('chrome-ai-translator-inline').getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  })()`);
+  await click(ctx.page, togglePoint);
+  assert.ok(await until(async () => {
+    const { nodes } = await ctx.cdp.send('Accessibility.getFullAXTree', {}, ctx.page.sessionId);
+    return nodes?.some(node => node.role?.value === 'button' && node.name?.value === 'Preparing…') &&
+      nodes.some(node => node.role?.value === 'button' && node.name?.value === 'Stop' &&
+        !node.properties?.some(property => property.name === 'disabled' && property.value?.value));
+  }, 5000, 100), 'Preparing is visible and cancellable in the floating control');
+  await panel.evaluate("document.getElementById('btnInlineStop').click()");
+  assert.ok(await until(() => panel.evaluate("document.getElementById('inlineStatus').textContent.includes('stopped')"), 5000, 100));
+  await worker.evaluate('globalThis.releaseInlinePreparation()');
+  await wait(400);
+  assert.equal(requests.length, before, 'Late settings cannot start a canceled batch');
+  console.log('PASS inline consent - both controls offer Stop before the first model request');
   await panel.evaluate("document.getElementById('btnInlineTranslate').click()");
   assert.ok(await until(() => requests.length > before, 10000, 100), 'Panel button starts a model request');
   assert.ok(await until(() => ctx.page.evaluate('/[가-힣]/.test(document.querySelector("main").textContent)'), 10000, 100),

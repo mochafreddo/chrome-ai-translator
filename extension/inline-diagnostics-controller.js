@@ -230,6 +230,22 @@
         modelRequestAttempts += 1;
       }
 
+      async function persistCompactFinal(finalOutcome, finalSummary, language = targetLanguageCode) {
+        const persistence = await translationDiagnostics.persistRun(chrome, {
+          runId,
+          startedAt: new Date(startedAtMs).toISOString(),
+          finishedAt: new Date().toISOString(),
+          extensionVersion: chrome.runtime?.getManifest?.().version || '',
+          model,
+          targetLanguageCode: language,
+          outcome: finalOutcome,
+          summary: finalSummary,
+          blocks: [],
+        });
+        if (!persistence.persisted) await translationDiagnostics.discardRun(chrome, runId);
+        return persistence;
+      }
+
       async function complete(results) {
         let diagnosticsPersisted = true;
         const finalOutcome = results.some((result) => result.disposition === 'reject')
@@ -238,21 +254,6 @@
             ? 'partial'
             : 'done';
         const finalSummary = summarizeBlockBatchResults(results, modelRequestAttempts);
-        async function persistCompactFinal() {
-          const persistence = await translationDiagnostics.persistRun(chrome, {
-            runId,
-            startedAt: new Date(startedAtMs).toISOString(),
-            finishedAt: new Date().toISOString(),
-            extensionVersion: chrome.runtime?.getManifest?.().version || '',
-            model,
-            targetLanguageCode,
-            outcome: finalOutcome,
-            summary: finalSummary,
-            blocks: [],
-          });
-          if (!persistence.persisted) await translationDiagnostics.discardRun(chrome, runId);
-          return persistence;
-        }
         const correlationsById = new Map();
         const normalizedById = new Map(normalized.map((record) => [record.id, record]));
         try {
@@ -306,10 +307,10 @@
           });
           // A compact write cannot restore detailed diagnostics or authorize a token.
           diagnosticsPersisted = persistence.persisted;
-          if (!persistence.persisted) await persistCompactFinal();
+          if (!persistence.persisted) await persistCompactFinal(finalOutcome, finalSummary);
         } catch {
           // Diagnostics must never change an otherwise valid translation result.
-          await persistCompactFinal();
+          await persistCompactFinal(finalOutcome, finalSummary);
           diagnosticsPersisted = false;
         }
         let issuedTokens = new Map();
@@ -335,17 +336,18 @@
       }
 
       async function fail(error) {
-        await translationDiagnostics.persistRun(chrome, {
+        const summary = createBlockCountSummary({
+          attemptedBlocks: normalized.length,
+          failedBlocks: normalized.length,
+          modelRequestAttempts,
+        });
+        const persistence = await translationDiagnostics.persistRun(chrome, {
           runId,
           startedAt: new Date(startedAtMs).toISOString(),
           finishedAt: new Date().toISOString(),
           model,
           outcome: 'failed',
-          summary: createBlockCountSummary({
-            attemptedBlocks: normalized.length,
-            failedBlocks: normalized.length,
-            modelRequestAttempts,
-          }),
+          summary,
           blocks: [{
             diagnosticId: `${runId}/request`,
             terminalCode: error?.code || 'runtime.request_failed',
@@ -358,6 +360,8 @@
             }],
           }],
         });
+        if (!persistence.persisted) await persistCompactFinal('failed', summary, '');
+        return persistence.persisted;
       }
 
       return { describe, preflight, modelAttempt, complete, fail };

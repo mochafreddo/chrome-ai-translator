@@ -258,11 +258,11 @@
       return true;
     }
 
-    function shouldSkipInlineBlockCandidateTextNode(textNode, reads, viewport = null) {
+    function shouldSkipInlineBlockCandidateTextNode(textNode, block, reads, viewport = null) {
       if (!isEligibleElement(textNode?.parentElement, reads)) return true;
       const value = String(textNode.nodeValue || '').replace(/\s+/g, ' ').trim();
       if (!/\p{L}/u.test(value)) return true;
-      if (inlineBlockCodec.isCodeLikeInlineText(value)) return true;
+      if (inlineBlockCodec.isCodeLikeInlineText(value, /^H[1-6]$/.test(block?.tagName))) return true;
       const clip = getAncestorOverflowClip(textNode.parentElement, reads, viewport);
       if (clip) return !hasVisibleTextFragment(textNode, clip, viewport);
       return Boolean(viewport && !isInlineRectInViewport(getInlineTextNodeRect(textNode, reads), viewport));
@@ -272,7 +272,7 @@
       return Boolean(node && node.nodeType === 3);
     }
 
-    function shouldSkipInlineElementSubtree(node, viewport, reads) {
+    function shouldSkipInlineElementSubtree(node, reads) {
       if (isInlineTranslationExcludedElement(node)) return true;
       if (!(node instanceof platform.HTMLElement)) return false;
       if (
@@ -281,23 +281,23 @@
       ) {
         return true;
       }
-      const rect = getInlineElementRect(node, reads);
-      return rect ? !isInlineRectInViewport(rect, viewport) : false;
+      return false;
     }
 
     function isWithinRoot(node) {
       return Boolean(node?.isConnected) && isWithin(node, root);
     }
 
-    function collectVisibleBlocks() {
+    function collectVisibleBlocks(reads) {
       const limit = 1200;
       const viewport = getInlineViewportInfo();
-      const reads = { styles: new Map(), rects: new Map() };
       const queuedBlocks = new Map();
-      const stack = scanStack || [{ children: [root], next: 0 }];
+      const sweep = scanStack || { stack: [{ children: [root], next: 0 }], deferred: [], nextDeferred: 0 };
+      const { stack, deferred } = sweep;
       let inspected = 0;
 
-      while (stack.length && inspected < limit) {
+      while (inspected < limit && (stack.length || sweep.nextDeferred < deferred.length)) {
+        if (!stack.length) stack.push(deferred[sweep.nextDeferred++]);
         const frame = stack.at(-1);
         if (frame.next >= frame.children.length || (frame.parent && !isWithinRoot(frame.parent))) {
           stack.pop();
@@ -307,21 +307,26 @@
         inspected += 1;
         if (!isWithinRoot(node)) continue;
         if (isInlineTextNode(node)) {
-          if (!shouldSkipInlineBlockCandidateTextNode(node, reads, viewport)) {
-            const block = findInlineSemanticBlock(node, root);
-            if (block && !queuedBlocks.has(block)) {
-              queuedBlocks.set(block, node);
-            }
+          const block = findInlineSemanticBlock(node, root);
+          if (block && !queuedBlocks.has(block) && !shouldSkipInlineBlockCandidateTextNode(node, block, reads, viewport)) {
+            queuedBlocks.set(block, node);
           }
           continue;
         }
 
-        if (shouldSkipInlineElementSubtree(node, viewport, reads)) continue;
+        const skipSubtree = shouldSkipInlineElementSubtree(node, reads);
+        const style = reads.styles.get(node);
+        if (style) session.observeResponsiveLabel?.(node, style.display);
+        if (skipSubtree) continue;
         const children = node.childNodes;
-        if (children?.length) stack.push({ parent: node, children, next: 0 });
+        if (!children?.length) continue;
+        const frameForChildren = { parent: node, children, next: 0 };
+        const rect = sweep.nextDeferred ? null : getInlineElementRect(node, reads);
+        if (rect && !isInlineRectInViewport(rect, viewport)) deferred.push(frameForChildren);
+        else stack.push(frameForChildren);
       }
 
-      scanStack = stack.length ? stack : null;
+      scanStack = stack.length || sweep.nextDeferred < deferred.length ? sweep : null;
       return queuedBlocks;
     }
 
@@ -366,14 +371,16 @@
 
     function scan() {
       if (!root?.isConnected || !isCurrent()) return;
-      const blocks = collectVisibleBlocks();
+      const reads = { styles: new Map(), rects: new Map() };
+      const readStyle = node => getInlineStyle(node, reads);
+      const blocks = collectVisibleBlocks(reads);
       const targets = [...revisitTargets];
       for (const [block, candidate] of blocks) {
         if (!isCurrent()) break;
         if (!isWithinRoot(block)) continue;
         const revisit = revisitAll || targets.some(target =>
           isWithin(block, target) || isWithin(target, block));
-        session.admit(block, revisit, candidate);
+        session.admit(block, revisit, candidate, readStyle);
       }
       if (!isCurrent()) return;
       if (blocks.size && orderAfterAttributeChange) session.orderPending?.();
@@ -512,7 +519,7 @@
     function hasEligibleOwnProse(block, candidate) {
       const reads = { styles: new Map(), rects: new Map() };
       if (candidate) return candidate.isConnected && findInlineSemanticBlock(candidate, root) === block &&
-        !shouldSkipInlineBlockCandidateTextNode(candidate, reads);
+        !shouldSkipInlineBlockCandidateTextNode(candidate, block, reads);
       const stack = [{ children: block.childNodes, next: 0 }];
       let inspected = 0;
       while (stack.length && inspected < inlineBlockCodec.MAX_STRUCTURE_NODES) {
@@ -524,7 +531,7 @@
         const node = frame.children[frame.next++];
         inspected += 1;
         if (isInlineTextNode(node)) {
-          if (!shouldSkipInlineBlockCandidateTextNode(node, reads)) return true;
+          if (!shouldSkipInlineBlockCandidateTextNode(node, block, reads)) return true;
         } else if (!isInlineTranslationExcludedElement(node) && !inlineBlockCodec.isSemanticBlockElement(node) &&
           !inlineBlockCodec.isBlockChildContainerElement(node)) {
           if (node.childNodes?.length) stack.push({ children: node.childNodes, next: 0 });

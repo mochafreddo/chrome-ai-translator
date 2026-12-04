@@ -145,15 +145,15 @@ function getInlineTranslatorUiModel(
   state = inlineState,
   settings = state?.translationSettings || INLINE_TRANSLATION_SETTINGS_DEFAULTS
 ) {
-  const { status = 'original', endUnconfirmed, pendingRestoreCount } = state?.operation?.getStatus() || {};
+  const { status = 'original', endUnconfirmed, pendingRestoreCount, preparing } = state?.operation?.getStatus() || {};
   const targetLanguage =
     settings?.targetLanguage || INLINE_TRANSLATION_SETTINGS_DEFAULTS.targetLanguage;
   const menuOpen = Boolean(state?.menuOpen);
   const { isActive, canStop, canRestore } =
-    inlineTranslationControls.getInlineTranslationControlAvailability(status, endUnconfirmed, pendingRestoreCount);
+    inlineTranslationControls.getInlineTranslationControlAvailability(status, endUnconfirmed, pendingRestoreCount, preparing);
 
   return {
-    toggleText: isActive
+    toggleText: preparing ? 'Preparing…' : isActive
       ? 'Translated'
       : status === 'stopped'
       ? 'Stopped'
@@ -487,13 +487,14 @@ function handleInlineContentMessage(msg, sendResponse, state = inlineState) {
           if (response?.ok !== true) throw new Error('The worker could not confirm the translation control.');
           return response.current && localEnd === state.localEnd;
         };
-        if (!(await confirm()) ||
-            (state.appliedOrder?.epoch === msg.order.epoch && state.appliedOrder.sequence >= msg.order.sequence)) {
+        const willPrepare = msg.instruction === 'startInlineTranslation' && state.operation.getStatus().status !== 'active';
+        if ((!willPrepare && !(await confirm())) ||
+            (state.lastControlOrder?.epoch === msg.order.epoch && state.lastControlOrder.sequence >= msg.order.sequence)) {
           sendResponse({ ok: true });
           return;
         }
-        state.appliedOrder = msg.order;
-        confirmStart = async () => await confirm() && state.appliedOrder === msg.order;
+        state.lastControlOrder = msg.order;
+        confirmStart = async () => await confirm() && state.lastControlOrder === msg.order;
       }
       const handled = await runInlineInstruction(msg.instruction, getDefaultInlineInstructionHandlers(state, confirmStart));
       if (!handled) {

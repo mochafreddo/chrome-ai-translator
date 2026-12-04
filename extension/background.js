@@ -178,6 +178,7 @@ function safeError(err) {
     name: err.name,
   };
   if (typeof err.code === 'string' && err.code) safe.code = err.code;
+  if (err.diagnosticsUnavailable === true) safe.diagnosticsUnavailable = true;
   return safe;
 }
 
@@ -676,7 +677,7 @@ function createBackgroundWorker(platform = {}) {
       documentRequest?.assertCurrent();
       return completed;
     } catch (error) {
-      await run.fail(error);
+      if (!(await run.fail(error))) error.diagnosticsUnavailable = true;
       throw error;
     } finally {
       documentRequest?.release();

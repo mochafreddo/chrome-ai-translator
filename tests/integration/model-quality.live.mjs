@@ -78,7 +78,7 @@ export async function main(args = process.argv.slice(2)) {
     save('result.json', { completePlan: comparison.completePlan, comparisonEligible: comparison.comparisonEligible,
       qualified, budget: budget.snapshot(),
       semanticReview: 'pending blinded source-based review', comparisonRuns: comparison.records.length });
-    if (!comparison.completePlan) process.exitCode = 1;
+    if (!comparison.comparisonEligible) process.exitCode = 1;
   } finally {
     save('completion.json', { budget: budget.snapshot(), compatibilityRuns: probes?.records.length ?? null,
       comparisonRuns: comparison?.records.length ?? null, completePlan: comparison?.completePlan === true,

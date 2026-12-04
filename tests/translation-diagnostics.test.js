@@ -510,6 +510,28 @@ exports.tests = [
     },
   },
   {
+    name: 'uses the same tag allowlist for fresh writes and legacy exports',
+    async fn() {
+      const blocks = ['SAMPLE', 'SAMP'].map((tag) => ({
+        diagnosticId: tag,
+        terminalDisposition: 'reject',
+        localRejection: { reason: 'unsupported_descendant', tag },
+      }));
+      const memory = createMemoryChrome({
+        'inlineDiagnostics:v2:index': ['legacy'],
+        'inlineDiagnostics:v2:run:legacy': { runId: 'legacy', blocks },
+        'inlineDiagnostics:v3:index': ['previous'],
+        'inlineDiagnostics:v3:run:previous': { runId: 'previous', blocks },
+      });
+      const expected = [{ reason: 'unsupported_descendant' }, { reason: 'unsupported_descendant', tag: 'SAMP' }];
+      assert.equal((await createDiagnostics().persistRun(memory.chromeApi, { runId: 'fresh', blocks })).persisted, true);
+      assert.deepEqual(memory.stored['inlineDiagnostics:v3:run:fresh'].blocks.map(block => block.localRejection), expected);
+      const runs = diagnostics.exportDiagnostics((await diagnostics.loadDiagnostics(memory.chromeApi)).runs).runs;
+      assert.equal(runs.length, 3);
+      for (const run of runs) assert.deepEqual(run.blocks.map(block => block.localRejection), expected);
+    },
+  },
+  {
     name: 'stamps the schema version on an export with no runs',
     fn() {
       // The options page hands the export straight to the clipboard and to a file, so an

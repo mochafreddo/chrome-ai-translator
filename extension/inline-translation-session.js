@@ -80,6 +80,7 @@
       operationId,
       session,
       byBlock: new WeakMap(),
+      responsiveByLabel: new WeakMap(),
       deferredTranslations: new WeakMap(),
       records: [],
       queue: [],
@@ -145,8 +146,16 @@
     return record;
   }
 
+  function indexResponsiveLabels(operation, record) {
+    const { snapshot } = record;
+    for (const { hidden, visible } of snapshot.responsiveLabels) {
+      operation.responsiveByLabel.set(hidden, { record, snapshot, wasHidden: true });
+      operation.responsiveByLabel.set(visible, { record, snapshot, wasHidden: false });
+    }
+  }
+
   function createQueuedRecordFromSerialized(operation, blockElement, serialized, options = {}) {
-    return Object.assign(options.record || createRecord(operation, blockElement), {
+    const record = Object.assign(options.record || createRecord(operation, blockElement), {
       template: serialized.template,
       atoms: serialized.atoms,
       contract: serialized.contract,
@@ -158,6 +167,8 @@
       state: 'queued',
       code: null,
     });
+    indexResponsiveLabels(operation, record);
+    return record;
   }
 
   function cacheTranslation(operation, record) {
@@ -214,10 +225,17 @@
     return true;
   }
 
+  function needsResponsiveRefresh(record, readStyle) {
+    const { snapshot } = record;
+    return record.responsiveChanged || (snapshot.responsiveLabels.length > 0 &&
+      (!inlineBlockCodec.matchesAppliedGraph(snapshot) || inlineBlockCodec.hasResponsiveVisibilityChange(snapshot, readStyle)));
+  }
+
   // Admitting a block element: applied from the cache, queued for a request, refused locally
   // when it cannot be serialized, or passed over when the operation already has it. Returns the
   // record a scan counts as newly admitted, queued or refused, and null otherwise.
-  function admitBlock(operation, blockElement, revisitInitialRejections) {
+
+  function admitBlock(operation, blockElement, revisitInitialRejections, readStyle) {
     if (!operation?.byBlock || !blockElement?.isConnected || !inlineBlockCodec) {
       return null;
     }
@@ -230,8 +248,15 @@
       operation.queue.splice(queuePosition, 1);
       existing.state = 'original';
     }
-    if (isTranslatedState(existing?.state) && inlineBlockCodec.matchesAppliedGraph(existing.snapshot)) {
-      return null;
+    if (isTranslatedState(existing?.state)) {
+      if (needsResponsiveRefresh(existing, readStyle)) {
+        if (!inlineBlockCodec.restoreBlock(existing.snapshot).ok) {
+          existing.responsiveChanged = true;
+          return null;
+        }
+        existing.responsiveChanged = false;
+        existing.state = 'original';
+      } else if (inlineBlockCodec.matchesAppliedGraph(existing.snapshot)) return null;
     }
     if (skipPreservedOnlyBlock(operation, blockElement)) return null;
     const recoverableRejection = existing?.state === 'failed' &&
@@ -240,7 +265,7 @@
     if (recoverableRejection && !revisitInitialRejections && existing.snapshot &&
         inlineBlockCodec.matchesOriginalOwnership(existing.snapshot)) return null;
     if (existing) {
-      if (queuePosition < 0 && existing.state === 'original' && !existing.retryOf &&
+      if (queuePosition < 0 && existing.state === 'original' && !existing.retryOf && existing.operationId === operation.operationId &&
         inlineBlockCodec.matchesOriginalOwnership(existing.snapshot)) {
         existing.state = 'queued';
         if (applyCachedTranslation(operation, existing)) return null;
@@ -256,7 +281,8 @@
       }
     }
 
-    const reusable = existing && !existing.retryOf && (existing.state === 'original' || recoverableRejection);
+    const reusable = existing?.operationId === operation.operationId && !existing.retryOf &&
+      (existing.state === 'original' || recoverableRejection);
     const serialized = inlineBlockCodec.serializeBlock(blockElement);
     if (!serialized.ok) {
       if (recoverableRejection) return null;
@@ -584,6 +610,10 @@
   function getStatusCounts(records) {
     const counts = { translated: 0, partial: 0, pending: 0, changed: 0, failed: 0 };
     for (const record of records || []) {
+      if (record.responsiveChanged) {
+        counts.changed += 1;
+        continue;
+      }
       if (record.state === 'translated') counts.translated += 1;
       if (record.state === 'translated_with_warning') counts.partial += 1;
       if (record.state === 'queued' || record.state === 'translating') {
@@ -653,6 +683,7 @@
   ]);
 
   function getTerminalReasonCategory(record) {
+    if (record?.responsiveChanged) return 'page_changed';
     if (
       !record ||
       record.supersededByRetryId ||
@@ -754,6 +785,7 @@
     function carryTranslation(record) {
       operation.byBlock.set(record.snapshot.blockElement, record);
       operation.records.push(record);
+      indexResponsiveLabels(operation, record);
     }
 
     // A previous translation is carried or restored according to its settings and DOM
@@ -772,6 +804,11 @@
           continue;
         }
         if (pendingRestores.get(blockElement) === record) operation.byBlock.set(blockElement, record);
+        if (needsResponsiveRefresh(record)) {
+          if (hasSettingsSignatureMismatch(operation, record) && restorePriorTranslation(record)) continue;
+          carryTranslation(record);
+          continue;
+        }
         if (!inlineBlockCodec.matchesAppliedGraph(record.snapshot)) continue;
         if (hasSettingsSignatureMismatch(operation, record)) {
           if (restorePriorTranslation(record)) continue;
@@ -814,7 +851,7 @@
             continue;
           }
           const result = inlineBlockCodec.restoreBlock(record.snapshot);
-          if (result.errorCode === 'restore_hidden') {
+          if (!result.ok && (result.errorCode === 'restore_hidden' || record.snapshot.responsiveLabels.length)) {
             pendingRestores.set(blockElement, record);
             continue;
           }
@@ -911,15 +948,18 @@
         if (departingWithTranslation) status = 'stopped';
       },
       restore,
-      admit(blockElement, revisitInitialRejections, candidate) {
+      admit(blockElement, revisitInitialRejections, candidate, readStyle) {
         if (!isEligibleBlock(operation, blockElement, candidate)) return null;
         const pending = pendingRestores.get(blockElement);
         if (pending) {
-          if (inlineBlockCodec.matchesAppliedGraph(pending.snapshot)) return null;
+          if (pending.snapshot.responsiveLabels.length || inlineBlockCodec.matchesAppliedGraph(pending.snapshot)) return null;
           pendingRestores.delete(blockElement);
         }
         const deferred = operation.deferredTranslations.get(blockElement);
-        if (deferred && inlineBlockCodec.matchesAppliedGraph(deferred.snapshot)) {
+        if (deferred && needsResponsiveRefresh(deferred, readStyle)) {
+          operation.deferredTranslations.delete(blockElement);
+          carryTranslation(deferred);
+        } else if (deferred && inlineBlockCodec.matchesAppliedGraph(deferred.snapshot)) {
           if (hasSettingsSignatureMismatch(operation, deferred)) {
             if (!restorePriorTranslation(deferred)) return null;
           } else {
@@ -931,7 +971,14 @@
           }
         }
         operation.deferredTranslations.delete(blockElement);
-        return admitBlock(operation, blockElement, revisitInitialRejections);
+        return admitBlock(operation, blockElement, revisitInitialRejections, readStyle);
+      },
+      observeResponsiveLabel(node, display) {
+        const label = operation.responsiveByLabel.get(node);
+        if (!label || label.wasHidden === (display === 'none')) return;
+        const { record, snapshot } = label;
+        if (isTranslatedState(record.state) && record.snapshot === snapshot &&
+            operation.byBlock.get(record.blockElement) === record) record.responsiveChanged = true;
       },
       hasInitialRejections: () => operation.records.some(record =>
         record.state === 'failed' && record.code === 'runtime.unsupported_block' && !record.snapshot),

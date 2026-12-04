@@ -18,5 +18,5 @@ if (args[2] === '--plan') {
 } else {
   const result = await runEvaluation({ output, experiment: createQualityExperiment({ corpus }),
     adapter: createBrowserAdapter({ transport: createMockTransport() }), budget: createBudget({ inputTokenLimit: 1048576 }) });
-  if (!result.completePlan) process.exitCode = 1;
+  if (!result.comparisonEligible) process.exitCode = 1;
 }

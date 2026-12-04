@@ -11,6 +11,7 @@ const SETTINGS = { service: 'openai', model: 'gpt-5.4-mini', reasoningEffort: 'n
 
 function createWorker(answer, storageOptions = {}) {
   const stored = { settings: { ...SETTINGS, apiKey: 'synthetic-request-flow-key' } };
+  if (storageOptions.failCleanup) stored.inlineTranslationLogs = [];
   const requests = [];
   const storageReads = [];
   const storageWrites = [];
@@ -30,8 +31,16 @@ function createWorker(answer, storageOptions = {}) {
             keys.filter(key => Object.hasOwn(stored, key)).map(key => [key, stored[key]])
           ));
         },
-        async set(values) { storageWrites.push(values); Object.assign(stored, values); },
-        async remove(keys) { for (const key of keys) delete stored[key]; },
+        async set(values) {
+          const failedDetail = Object.values(values).some(run => run?.outcome === 'failed' && run.blocks.length);
+          if (storageOptions.failFailedDetail && failedDetail) throw new Error('detail write failed');
+          storageWrites.push(values);
+          Object.assign(stored, values);
+        },
+        async remove(keys) {
+          if (storageOptions.failCleanup) throw new Error('cleanup failed');
+          for (const key of keys) delete stored[key];
+        },
       } },
     },
     async fetch(url, options) {
@@ -74,6 +83,63 @@ async function translateBatch(visit, worker) {
 
 exports.name = 'inline request flow';
 exports.tests = [{
+  name: 'repairs empty links and disclosure labels before applying any translated DOM',
+  async fn() {
+    for (const repair of [false, true]) {
+      const { document, element, text } = createTestDocument();
+      const link = element('a', element('strong', text('Read the guide')));
+      link.setAttribute('href', '/guide');
+      const summary = element('summary', text('Installation details'));
+      const disclosureBlock = element('p', summary, text(' More context follows.'));
+      const detail = element('details', disclosureBlock);
+      detail.setAttribute('open', '');
+      const block = element('p', link, text(' for more context.'));
+      document.body.appendChild(block);
+      document.body.appendChild(detail);
+      const visit = createInlineTranslationSession();
+      visit.begin(SETTINGS);
+      visit.admit(block);
+      visit.admit(disclosureBlock);
+      const worker = createWorker((records, attempt) => records.map(({ id, template }) => ({
+        id, template: template.replace(/Read the guide|Installation details/g,
+          () => repair && attempt === 2 ? '설치 안내' : '')
+          .replace(' for more context.', ' 추가 설명입니다.')
+          .replace('More context follows.', '추가 내용입니다.'),
+      })));
+      const { response } = await translateBatch(visit, worker);
+      assert.equal(worker.requests.length, 2);
+      assert.deepEqual(response.results.map(result => result.disposition), repair ? ['apply', 'apply'] : ['reject', 'reject']);
+      assert.equal(link.textContent, repair ? '설치 안내' : 'Read the guide');
+      assert.equal(summary.textContent, repair ? '설치 안내' : 'Installation details');
+      assert.equal(block.childNodes[0], link);
+      assert.equal(disclosureBlock.childNodes[0], summary);
+    }
+  },
+}, {
+  name: 'retains failed provider runs through detail and cleanup write failures',
+  async fn() {
+    const { document, element, text } = createTestDocument();
+    const block = element('p', text('An ordinary sentence reaches the provider.'));
+    document.body.appendChild(block);
+    for (const failFailedDetail of [true, false]) {
+      const visit = createInlineTranslationSession();
+      visit.begin(SETTINGS);
+      visit.admit(block);
+      const worker = createWorker(null, { rateLimitAttempt: 1, failFailedDetail, failCleanup: !failFailedDetail });
+      const response = await worker.send({ type: 'TRANSLATE_VISIBLE_BLOCK_BATCH',
+        records: visit.takeBatch(), settingsSnapshot: SETTINGS, operationId: visit.operationId });
+      assert.equal(response.ok, false);
+      assert.equal(response.error.code, 'openai.rate_limit');
+      assert.equal(response.error.diagnosticsUnavailable === true, failFailedDetail);
+      const saved = worker.storageWrites.flatMap(Object.values)
+        .filter(value => value?.schemaVersion === 3);
+      assert.equal(saved.at(-1).runId, saved[0].runId);
+      assert.equal(saved.at(-1).outcome, 'failed');
+      assert.equal(saved.at(-1).summary.modelRequestAttempts, 1);
+      assert.equal(saved.at(-1).blocks.length, failFailedDetail ? 0 : 1);
+    }
+  },
+}, {
   name: 'keeps an OpenAI repair rate limit alongside an applied sibling through the worker',
   async fn() {
     const { document, element, text } = createTestDocument();

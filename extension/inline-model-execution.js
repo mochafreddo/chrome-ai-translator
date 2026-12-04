@@ -21,6 +21,7 @@
       'Return one translation object for every input record and preserve every id exactly.',
       'Preserve every token byte-for-byte and emit each token exactly once.',
       'Translate all source-language prose, including text between wrapper OPEN and CLOSE tokens; wrapper tokens preserve formatting, not wording.',
+      'Keep descriptive link and disclosure labels inside their original wrapper tokens.',
       'Translate prose in quoted headings, named sections and cross-references. Quotation marks, capitalization and emphasis do not protect wording; preserve code, paths and identifiers, not their surrounding descriptions.',
       'Translate ordinary words adjacent to atom tokens, including prose sharing the same wrapper as an atom.',
       'Use atom labels only as context; atomic visible text remains represented by its token and only atom text marked preserveText may remain unchanged.',
@@ -133,7 +134,7 @@
     'RELEASE', 'REQUIREMENTS', 'START', 'STARTED', 'SUMMARY', 'TROUBLESHOOTING', 'TUTORIAL',
     'USAGE', 'WALKTHROUGH',
   ]);
-  const ENGLISH_LABELS = new Set(['continue', 'details', 'download', 'optional', 'overview', 'recommended', 'required', 'settings']);
+  const ENGLISH_LABELS = new Set(['continue', 'details', 'dismiss', 'download', 'echoed', 'optional', 'overview', 'recommended', 'required', 'settings']);
 
   function validationError(code, message) {
     const error = new Error(message);
