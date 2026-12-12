@@ -196,8 +196,9 @@
 
   function getEdgeRetainedPlacement(node, block, classifier, blockChildNodes, proseContainer = block) {
     if (node?.parentNode !== proseContainer || !classifier(node, block)) return null;
+    const includeBlockChildren = getTagName(node) === 'BUTTON';
     const siblings = getChildNodes(proseContainer).filter((child) =>
-      !isIgnorableWhitespace(child) && (child === node || !blockChildNodes.has(child)));
+      !isIgnorableWhitespace(child) && (includeBlockChildren || child === node || !blockChildNodes.has(child)));
     const placement = siblings[0] === node
       ? 'leading'
       : siblings[siblings.length - 1] === node ? 'trailing' : null;
@@ -296,7 +297,7 @@
     if (node.parentNode !== block || getAttribute(node, 'type').toLowerCase() !== 'button' ||
       getAttribute(node, 'data-anchor-id') !== getAttribute(block, 'id') ||
       !getAttribute(node, 'aria-label').trim() || !['', 'button'].includes(getAttribute(node, 'role').toLowerCase()) ||
-      isEffectivelyEditable(node) || hasInlineActionSemantics(node)) return false;
+      isEffectivelyEditable(node)) return false;
     const children = getChildNodes(node).filter((child) => !isIgnorableWhitespace(child));
     return children.length === 1 && getTagName(children[0]) === 'SVG' &&
       isInertPageNode(children[0], HEADING_ICON_TAGS);

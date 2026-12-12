@@ -51,6 +51,12 @@ async function exerciseHeadings(fixture) {
     const target = action.getAttribute(button ? 'data-anchor-id' : 'href');
     const label = action.getAttribute('aria-label');
     let clicks = 0;
+    let buttonClicks = 0;
+    if (button) button.onclick = () => { buttonClicks += 1; };
+    const clickReachedTarget = (count) => {
+      action.click();
+      return clicks === count && (button ? buttonClicks === count && target === heading.id : location.hash === target);
+    };
     const onClick = () => { clicks += 1; };
     action.addEventListener('click', onClick);
     const session = ChromeAiTranslatorInlineTranslationSession.createInlineTranslationSession();
@@ -78,8 +84,7 @@ async function exerciseHeadings(fixture) {
     const preserved = control.outerHTML === controlHtml && action.isConnected &&
       (leading ? heading.firstChild === control : heading.lastChild === control) &&
       document.activeElement === action;
-    action.click();
-    const clickedAfterApply = clicks === 1 && (button ? target === heading.id : location.hash === target);
+    const clickedAfterApply = clickReachedTarget(1);
     // Fragment navigation may move focus to the heading; focus the control
     // again so restoration is tested independently from that native behavior.
     action.focus();
@@ -88,11 +93,10 @@ async function exerciseHeadings(fixture) {
     const restored = session.status === 'original';
     const exactGraph = graph.matches();
     const focusedAfterRestore = document.activeElement === action;
-    action.click();
     results.push({ collected: true, applied, translated: output !== record.template,
       localOnly, preserved, focusedBefore, clickedAfterApply, restored,
       exactGraph, exactHtml: heading.outerHTML === originalHtml, focusedBeforeRestore, focusedAfterRestore,
-      clickedAfterRestore: clicks === 2 && (button ? target === heading.id : location.hash === target) });
+      clickedAfterRestore: clickReachedTarget(2) });
     action.removeEventListener('click', onClick);
   }
   return results;

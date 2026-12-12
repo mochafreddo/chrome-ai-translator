@@ -1220,6 +1220,11 @@ exports.tests = [
       for (const mutate of [
         ({ block }) => { block.tagName = 'P'; },
         ({ block, text }) => block.appendChild(text(' more prose')),
+        ({ block, element, text }) => {
+          const child = element('span', text('Separate paragraph'));
+          child.setAttribute('data-as', 'p');
+          block.appendChild(child);
+        },
         ({ button }) => button.setAttribute('type', 'submit'),
         ({ button }) => button.setAttribute('type', ''),
         ({ button }) => button.setAttribute('data-anchor-id', 'other'),
