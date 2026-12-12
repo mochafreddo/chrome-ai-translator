@@ -356,7 +356,9 @@ exports.tests = [
       fixture(({ directory, git, write, run }) => {
         const output = path.join(directory, 'evidence');
         const summary = path.join(output, 'summary.json');
-        assert.equal(run('--output', output).status, 0);
+        const created = run('--output', output);
+        assert.equal(created.status, 0);
+        assert.doesNotMatch(created.stdout, /cannot be reused/);
         assert.equal(run('--check-reuse', summary).status, 0);
         git('commit', '--quiet', '-m', 'test(verification): retain unchanged inputs');
         assert.equal(run('--check-reuse', summary).status, 0);
@@ -397,7 +399,9 @@ exports.tests = [
           write('scripts/check-syntax.js', source);
           git('add', '.');
           const output = path.join(directory, 'failed');
-          assert.equal(run('--output', output).status, 1);
+          const created = run('--output', output);
+          assert.equal(created.status, 1);
+          assert.match(created.stdout, /verification did not succeed/);
           const summaryFile = path.join(output, 'summary.json');
           const summary = JSON.parse(fs.readFileSync(summaryFile, 'utf8'));
           assert.equal(summary.success, false);
@@ -439,7 +443,9 @@ exports.tests = [
         write('tests/run.js', 'require("node:fs").writeFileSync("tracked.txt", "after");');
         git('add', '.');
         const output = path.join(directory, 'changed');
-        assert.equal(run('--output', output).status, 1);
+        const created = run('--output', output);
+        assert.equal(created.status, 1);
+        assert.match(created.stdout, /input stability could not be verified/);
         const summary = JSON.parse(fs.readFileSync(path.join(output, 'summary.json'), 'utf8'));
         assert.equal(summary.inputsUnchanged, false);
         assert.equal(summary.success, false);
@@ -485,19 +491,25 @@ exports.tests = [
   {
     name: 'does not reuse runs with untracked inputs or unmanaged dependencies',
     fn() {
-      for (const kind of ['untracked', 'dependency', 'ignored']) {
+      for (const kind of ['untracked', 'dependency', 'ignored', 'dependency+ignored']) {
         fixture(({ directory, write, git, run }) => {
           if (kind === 'untracked') write('untracked.js', 'const input = true;');
-          else if (kind === 'dependency') {
+          if (kind.includes('dependency')) {
             write('package.json', '{"private":true,"devDependencies":{"fixture":"1.0.0"}}');
             git('add', '.');
-          } else {
+          }
+          if (kind.includes('ignored')) {
             write('.gitignore', '.env.local\nnode_modules/\nignored.js\n');
             git('add', '.gitignore');
             write('ignored.js', 'const input = true;');
           }
           const output = path.join(directory, 'evidence');
-          assert.equal(run('--output', output).status, 0);
+          const created = run('--output', output);
+          assert.equal(created.status, 0);
+          assert.match(created.stdout, /cannot be reused/);
+          assert.equal(created.stdout.includes('unmanaged dependencies'), kind.includes('dependency'));
+          assert.equal(created.stdout.includes('untracked or ignored inputs'), kind !== 'dependency');
+          assert.doesNotMatch(created.stdout, /ignored\.js|untracked\.js/);
           assert.equal(run('--check-reuse', path.join(output, 'summary.json')).status, 1);
         });
       }
@@ -557,7 +569,9 @@ exports.tests = [
           cwd: root, env: environment, encoding: 'utf8', timeout: 30000,
         });
         const output = path.join(directory, 'evidence');
-        assert.equal(run('--output', output).status, 0);
+        const created = run('--output', output);
+        assert.equal(created.status, 0);
+        assert.match(created.stdout, /nonstandard Node execution environment/);
         assert.equal(run('--check-reuse', path.join(output, 'summary.json')).status, 1);
       });
     },

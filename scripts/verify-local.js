@@ -151,6 +151,14 @@ function inputs(root) {
         .map((name) => [name, process.env[name] || '']) })) } };
 }
 
+function reuseBlockers(context) {
+  const reasons = [];
+  if (!context.managedDependencies) reasons.push('unmanaged dependencies');
+  if (!context.plainNode) reasons.push('nonstandard Node execution environment');
+  if (context.hasUntrackedInputs || context.hasIgnoredInputs) reasons.push('untracked or ignored inputs');
+  return reasons;
+}
+
 function rejectReuse(reason) {
   throw new Error(`Local verification cannot be reused: ${reason}.`);
 }
@@ -173,9 +181,8 @@ function checkReuse(root, requested) {
     !Array.isArray(previous.checkoutIdentity)) rejectReuse('invalid verification record');
   if (summary.inputsUnchanged !== true) rejectReuse('input stability could not be verified');
   if (summary.success !== true) rejectReuse('verification did not succeed');
-  if (!current.managedDependencies) rejectReuse('unmanaged dependencies');
-  if (!current.plainNode) rejectReuse('nonstandard Node execution environment');
-  if (current.hasUntrackedInputs || current.hasIgnoredInputs) rejectReuse('untracked or ignored inputs');
+  const [blocker] = reuseBlockers(current);
+  if (blocker) rejectReuse(blocker);
   if (JSON.stringify(previous) !== JSON.stringify(current)) {
     if (previous.root !== current.root ||
       JSON.stringify(previous.checkoutIdentity) !== JSON.stringify(current.checkoutIdentity)) rejectReuse('checkout changed');
@@ -245,11 +252,16 @@ function main(args) {
   let inputsUnchanged = false;
   try { inputsUnchanged = JSON.stringify(before) === JSON.stringify(inputs(root)); }
   catch {}
-  const success = inputsUnchanged && checks.every((check) => check.exitCode === 0 && !check.signal && !check.errorCode);
+  const checksPassed = checks.every((check) => check.exitCode === 0 && !check.signal && !check.errorCode);
+  const success = inputsUnchanged && checksPassed;
   const summary = path.join(directory, 'summary.json');
   fs.writeFileSync(summary, JSON.stringify({ schemaVersion: 1, success, inputs: before.context, inputsUnchanged, checks }, null, 2) + '\n',
     { flag: 'wx', mode: 0o600 });
   requirePrivate(summary);
+  const blockers = reuseBlockers(before.context);
+  if (!inputsUnchanged) blockers.push('input stability could not be verified');
+  if (!checksPassed) blockers.push('verification did not succeed');
+  if (blockers.length) console.log(`Local verification cannot be reused: ${blockers.join(', ')}.`);
   console.log(`Verification record: ${summary}`);
   process.exitCode = success ? 0 : 1;
 }
