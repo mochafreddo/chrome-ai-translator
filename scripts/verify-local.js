@@ -169,7 +169,9 @@ function checkReuse(root, requested) {
   const previous = summary?.inputs;
   if (summary?.schemaVersion !== 1 || !previous || !Array.isArray(summary.checks) ||
     summary.checks.length !== CHECKS.length) rejectReuse('invalid verification record');
-  if (summary.inputsUnchanged !== true) rejectReuse('inputs changed during verification');
+  if (Object.keys(current).some((key) => typeof previous[key] !== typeof current[key]) ||
+    !Array.isArray(previous.checkoutIdentity)) rejectReuse('invalid verification record');
+  if (summary.inputsUnchanged !== true) rejectReuse('input stability could not be verified');
   if (summary.success !== true) rejectReuse('verification did not succeed');
   if (!current.managedDependencies) rejectReuse('unmanaged dependencies');
   if (!current.plainNode) rejectReuse('nonstandard Node execution environment');

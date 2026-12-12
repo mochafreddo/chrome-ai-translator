@@ -234,8 +234,9 @@ export async function launchExtensionBrowser({ session, url, extensionDir, headl
     const tabs = await cdp.send('Target.getTargets', { filter: [{ type: 'tab' }] });
     if (!Array.isArray(tabs.targetInfos)) throw new Error();
     const pages = (await listPages()).filter((target) => target.type === 'page');
-    const tab = tabs.targetInfos.filter((target) => target.url.startsWith(url)).pop();
-    const pageTarget = pages.filter((target) => target.url.startsWith(url)).pop();
+    const matchesUrl = (target) => target.url.startsWith(url);
+    const tab = tabs.targetInfos.filter(matchesUrl).pop();
+    const pageTarget = pages.filter(matchesUrl).pop();
     if (!tab || !pageTarget) {
       if (!tabs.targetInfos.length) stage = 'initial tab missing';
       else if (!pages.length) stage = 'initial page missing';

@@ -413,6 +413,25 @@ exports.tests = [
     },
   },
   {
+    name: 'distinguishes incomplete records from changed verification inputs',
+    fn() {
+      fixture(({ directory, run }) => {
+        const output = path.join(directory, 'evidence');
+        assert.equal(run('--output', output).status, 0);
+        const file = path.join(output, 'summary.json');
+        const original = fs.readFileSync(file, 'utf8');
+        for (const key of ['conditionsHash', 'sourceHash', 'dependencyHash']) {
+          const record = JSON.parse(original);
+          delete record.inputs[key];
+          fs.writeFileSync(file, JSON.stringify(record));
+          const reuse = run('--check-reuse', file);
+          assert.equal(reuse.status, 1);
+          assert.match(reuse.stderr, /invalid verification record/);
+        }
+      });
+    },
+  },
+  {
     name: 'rejects changed inputs during checks and changed runtime conditions',
     fn() {
       fixture(({ directory, git, write, run, root }) => {
@@ -425,6 +444,9 @@ exports.tests = [
         assert.equal(summary.inputsUnchanged, false);
         assert.equal(summary.success, false);
         assert.equal(summary.checks.every(({ exitCode }) => exitCode === 0), true);
+        const unstable = run('--check-reuse', path.join(output, 'summary.json'));
+        assert.equal(unstable.status, 1);
+        assert.match(unstable.stderr, /input stability could not be verified/);
         write('tests/run.js', 'console.log("unit fixture");');
         const stable = path.join(directory, 'stable');
         assert.equal(run('--output', stable).status, 0);
