@@ -190,8 +190,7 @@ exports.tests.push({
   name: 'drains an in-flight transmission and settlement before closing its transport on execution error',
   async fn() {
     await fixture(async ({ runEvaluation, experiment, budget, output, events, adapter }) => {
-      let release;
-      const pending = new Promise(resolve => { release = resolve; });
+      const { promise: pending, resolve: release } = Promise.withResolvers();
       const withTransport = adapter.withTransport;
       adapter.withTransport = execute => withTransport(transport => execute(async args => {
         events.push('in-flight');

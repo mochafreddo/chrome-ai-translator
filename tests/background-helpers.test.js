@@ -328,10 +328,8 @@ exports.tests = [
     name: 'a late unavailable-document lookup cannot attach its error to a replacement document',
     async fn() {
       const { worker, chrome } = createInvocationWorker();
-      let release;
-      let entered;
-      const ready = new Promise(resolve => { entered = resolve; });
-      const gate = new Promise(resolve => { release = resolve; });
+      const { promise: ready, resolve: entered } = Promise.withResolvers();
+      const { promise: gate, resolve: release } = Promise.withResolvers();
       chrome.webNavigation.getFrame = async () => null;
       chrome.tabs.get = async () => { entered(); await gate; return { id: 4201, url: 'chrome://settings/' }; };
       const pending = worker.handlers.onCommand('translate-inline', { id: 4201 });
@@ -349,11 +347,10 @@ exports.tests = [
   {
     name: 'a departed Inline request lookup cannot invalidate the replacement document owner',
     async fn() {
-      let releaseLookup, lookupEntered, releaseModel, modelEntered;
-      const lookupReady = new Promise(resolve => { lookupEntered = resolve; });
-      const lookupGate = new Promise(resolve => { releaseLookup = resolve; });
-      const modelReady = new Promise(resolve => { modelEntered = resolve; });
-      const modelGate = new Promise(resolve => { releaseModel = resolve; });
+      const { promise: lookupReady, resolve: lookupEntered } = Promise.withResolvers();
+      const { promise: lookupGate, resolve: releaseLookup } = Promise.withResolvers();
+      const { promise: modelReady, resolve: modelEntered } = Promise.withResolvers();
+      const { promise: modelGate, resolve: releaseModel } = Promise.withResolvers();
       let currentDocument = 'document-42';
       let lookups = 0;
       let replacementSignal;
@@ -409,9 +406,8 @@ exports.tests = [
   {
     name: 'an Inline document capture resolving after tab closure cannot recreate its deleted lifetime',
     async fn() {
-      let release, entered;
-      const ready = new Promise(resolve => { entered = resolve; });
-      const gate = new Promise(resolve => { release = resolve; });
+      const { promise: ready, resolve: entered } = Promise.withResolvers();
+      const { promise: gate, resolve: release } = Promise.withResolvers();
       const broadcasts = [];
       const chrome = createPageChrome({ settings: { apiKey: 'synthetic' },
         onStateMessage: message => broadcasts.push(message) });
@@ -434,10 +430,8 @@ exports.tests = [
     name: 'shortcut captures the event document before awaiting settings',
     async fn() {
       const { worker, chrome, calls } = createInvocationWorker();
-      let releaseTab;
-      let tabEntered;
-      const tabReady = new Promise(resolve => { tabEntered = resolve; });
-      const tabGate = new Promise(resolve => { releaseTab = resolve; });
+      const { promise: tabReady, resolve: tabEntered } = Promise.withResolvers();
+      const { promise: tabGate, resolve: releaseTab } = Promise.withResolvers();
       let captured = false;
       chrome.webNavigation.getFrame = async () => { captured = true; return { documentId: 'document-4201' }; };
       chrome.storage.local.get = async () => { tabEntered(); await tabGate; return { settings: {} }; };
@@ -481,10 +475,8 @@ exports.tests = [
     name: `${trigger} navigation between preparation and start cannot authorize a replacement document`,
     async fn() {
       const { worker, chrome } = createInvocationWorker();
-      let entered;
-      let release;
-      const ready = new Promise(resolve => { entered = resolve; });
-      const gate = new Promise(resolve => { release = resolve; });
+      const { promise: ready, resolve: entered } = Promise.withResolvers();
+      const { promise: gate, resolve: release } = Promise.withResolvers();
       const sent = [];
       const answer = chrome.tabs.sendMessage;
       chrome.tabs.sendMessage = async (tabId, message, options) => {
@@ -512,10 +504,8 @@ exports.tests = [
   ...['navigation', 'closure'].map(departure => ({
     name: `Inline ${departure} aborts pending transport and discards its repair and result`,
     async fn() {
-      let entered;
-      let release;
-      const ready = new Promise(resolve => { entered = resolve; });
-      const gate = new Promise(resolve => { release = resolve; });
+      const { promise: ready, resolve: entered } = Promise.withResolvers();
+      const { promise: gate, resolve: release } = Promise.withResolvers();
       let requests = 0;
       let signal;
       const chrome = createBlockBatchChrome();
@@ -561,9 +551,8 @@ exports.tests = [
     async fn() {
       for (const closedId of [4201, 999]) {
         const { worker, chrome, calls, broadcasts } = createInvocationWorker();
-        let release;
         let lookupStarted = false;
-        const gate = new Promise(resolve => { release = resolve; });
+        const { promise: gate, resolve: release } = Promise.withResolvers();
         chrome.webNavigation.getFrame = async () => null;
         chrome.tabs.get = async tabId => { lookupStarted = true; await gate; return { id: tabId }; };
         const pending = worker.handlers.onCommand('translate-inline', { id: 4201 });
@@ -600,10 +589,8 @@ exports.tests = [
     name: `does not restore a closed tab error after a late ${trigger} invocation failure`,
     async fn() {
       const { worker, chrome, broadcasts } = createInvocationWorker();
-      let release;
-      let entered;
-      const gate = new Promise(resolve => { release = resolve; });
-      const ready = new Promise(resolve => { entered = resolve; });
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const { promise: ready, resolve: entered } = Promise.withResolvers();
       const send = chrome.tabs.sendMessage;
       chrome.tabs.sendMessage = async (tabId, message) => {
         if ((trigger === 'action' && message.type === 'GET_INLINE_TRANSLATION_STATE') ||
@@ -918,10 +905,8 @@ exports.tests = [
   {
     name: 'startup waits for the pending all-pages save before checking its permission',
     async fn() {
-      let release;
-      let started;
-      const gate = new Promise((resolve) => { release = resolve; });
-      const ready = new Promise((resolve) => { started = resolve; });
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const { promise: ready, resolve: started } = Promise.withResolvers();
       let granted = true;
       let registered = false;
       const { worker, send } = createSettingsWorker({
@@ -950,10 +935,8 @@ exports.tests = [
   ...['onStartup', 'onInstalled'].map((event) => ({
     name: `${event} overlapping visibility saves completes with the latest all-pages grant`,
     async fn() {
-      let release;
-      let started;
-      const gate = new Promise((resolve) => { release = resolve; });
-      const ready = new Promise((resolve) => { started = resolve; });
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const { promise: ready, resolve: started } = Promise.withResolvers();
       let writes = 0;
       let granted = false;
       let registered = false;
@@ -985,10 +968,8 @@ exports.tests = [
   ...[true, false].map((clearFirst) => ({
     name: `${clearFirst ? 'key removal then installation' : 'installation then key removal'} leaves no stored key`,
     async fn() {
-      let release;
-      let started;
-      const gate = new Promise((resolve) => { release = resolve; });
-      const ready = new Promise((resolve) => { started = resolve; });
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const { promise: ready, resolve: started } = Promise.withResolvers();
       let writes = 0;
       const { worker, send } = createSettingsWorker({
         settings: { model: 'retained-model' }, legacyKey: 'sk-legacy-synthetic',
@@ -1061,10 +1042,8 @@ exports.tests = [
   {
     name: 'installation normalization cannot overwrite an overlapping user save',
     async fn() {
-      let release;
-      let started;
-      const gate = new Promise((resolve) => { release = resolve; });
-      const ready = new Promise((resolve) => { started = resolve; });
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const { promise: ready, resolve: started } = Promise.withResolvers();
       let writes = 0;
       const { worker, send } = createSettingsWorker({
         settings: { model: 'initial-model', inlineAutoShow: true },
@@ -2627,8 +2606,7 @@ exports.tests.push(...['stop', 'restore', 'start'].map((control) => ({
   name: `discards a superseded control after Authorization waits for ${control}`,
   async fn() {
     const sent = [];
-    let release;
-    const waiting = new Promise((resolve) => { release = resolve; });
+    const { promise: waiting, resolve: release } = Promise.withResolvers();
     const worker = helpers.createBackgroundWorker({ chrome: { webNavigation: { async getFrame({ tabId }) {
       return { documentId: `document-${tabId}` };
     } }, tabs: {
@@ -2960,8 +2938,7 @@ exports.tests.push({
   name: 'controls on separate tabs retain their Authorization and execution order',
   async fn() {
     const sent = [];
-    let release;
-    const waiting = new Promise((resolve) => { release = resolve; });
+    const { promise: waiting, resolve: release } = Promise.withResolvers();
     const worker = helpers.createBackgroundWorker({ chrome: { webNavigation: { async getFrame({ tabId }) {
       return { documentId: `document-${tabId}` };
     } }, tabs: {
@@ -3061,9 +3038,8 @@ exports.tests.push(...[1, 2].map(stopAfter => ({
     chrome.runtime.sendMessage = async () => {};
     const sender = { tab: { id: 4201 }, frameId: 0, documentId: 'document-4201' };
     const record = { ...createTestPlainBlockRecord(), template: 'English remains untranslated.' };
-    let entered, release;
-    const ready = new Promise(resolve => { entered = resolve; });
-    const gate = new Promise(resolve => { release = resolve; });
+    const { promise: ready, resolve: entered } = Promise.withResolvers();
+    const { promise: gate, resolve: release } = Promise.withResolvers();
     let calls = 0;
     const worker = helpers.createBackgroundWorker({ chrome, fetch: async () => {
       calls += 1;
@@ -3171,8 +3147,7 @@ exports.tests.push(...['stop', 'restore'].map(control => ({
     }, {});
     const inject = chrome.scripting.executeScript;
     let release;
-    let entered;
-    const injectionStarted = new Promise(resolve => { entered = resolve; });
+    const { promise: injectionStarted, resolve: entered } = Promise.withResolvers();
     chrome.scripting.executeScript = () => new Promise(resolve => { release = resolve; entered(); });
     const shortcut = worker.handlers.onCommand('translate-inline', { id: 4201 });
     await injectionStarted;
@@ -3221,10 +3196,8 @@ exports.tests.push(...['stop', 'restore'].map(control => ({
     if (control === 'restore') assert.deepEqual(await panel('stop'), { ok: true });
     assert.equal(page.button(control).disabled, false);
 
-    let release;
-    let entered;
-    const held = new Promise(resolve => { release = resolve; });
-    const dispatched = new Promise(resolve => { entered = resolve; });
+    const { promise: held, resolve: release } = Promise.withResolvers();
+    const { promise: dispatched, resolve: entered } = Promise.withResolvers();
     const send = chrome.tabs.sendMessage;
     chrome.tabs.sendMessage = async (tabId, message) => {
       if (message.instruction === 'startInlineTranslation') { entered(); await held; }

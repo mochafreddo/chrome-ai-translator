@@ -196,8 +196,7 @@ exports.tests = [
   {
     name: 'Options confirms key removal through the worker and waits for its reply',
     async fn() {
-      let resolveClear;
-      const response = new Promise((resolve) => { resolveClear = resolve; });
+      const { promise: response, resolve: resolveClear } = Promise.withResolvers();
       await withOptionsScreen(async ({ element, messages, events, flush }) => {
         element('apiKey').value = 'sk-input-synthetic';
         element('btnClear').listeners.click();
@@ -215,9 +214,8 @@ exports.tests = [
   {
     name: 'Options keeps Save and Clear ordered and preserves edits made while clearing',
     async fn() {
-      let grant, acknowledgeClear;
-      const granted = new Promise(resolve => { grant = resolve; });
-      const clearing = new Promise(resolve => { acknowledgeClear = resolve; });
+      const { promise: granted, resolve: grant } = Promise.withResolvers();
+      const { promise: clearing, resolve: acknowledgeClear } = Promise.withResolvers();
       let writes = 0;
       await withOptionsScreen(async ({ element, inputs, events, messages, flush }) => {
         helpers.checkChoice(inputs, 'allPages');
@@ -263,8 +261,7 @@ exports.tests = [
   {
     name: 'Options submits the service and key from the save gesture while permission is pending',
     async fn() {
-      let grant;
-      const granted = new Promise(resolve => { grant = resolve; });
+      const { promise: granted, resolve: grant } = Promise.withResolvers();
       await withOptionsScreen(async ({ element, inputs, services, events, messages, flush }) => {
         helpers.checkChoice(inputs, 'allPages');
         element('apiKey').value = 'first-synthetic';
@@ -298,8 +295,7 @@ exports.tests = [
   {
     name: 'Options preserves a new edit with identical text while awaiting save confirmation',
     async fn() {
-      let confirmSave;
-      const response = new Promise(resolve => { confirmSave = resolve; });
+      const { promise: response, resolve: confirmSave } = Promise.withResolvers();
       await withOptionsScreen(async ({ element, flush }) => {
         const key = element('apiKey');
         key.value = 'synthetic';
@@ -319,8 +315,7 @@ exports.tests = [
   {
     name: 'Options saves a new key once and reports a lost worker response without exposing the key',
     async fn() {
-      let rejectSave;
-      const pending = new Promise((_resolve, reject) => { rejectSave = reject; });
+      const { promise: pending, reject: rejectSave } = Promise.withResolvers();
       await withOptionsScreen(async ({ element, messages, flush }) => {
         element('apiKey').value = 'sk-new-synthetic';
         const click = element('btnSave').listeners.click;

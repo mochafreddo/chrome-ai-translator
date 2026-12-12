@@ -47,10 +47,8 @@ exports.tests = [
   {
     name: 'keeps pending saves independent across lifecycle instances',
     async fn() {
-      let release;
-      let started;
-      const gate = new Promise((resolve) => { release = resolve; });
-      const ready = new Promise((resolve) => { started = resolve; });
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const { promise: ready, resolve: started } = Promise.withResolvers();
       const first = createLifecycle({ async set() { started(); await gate; } });
       const second = createLifecycle();
       const pending = first.lifecycle.save({ model: 'first-model' });
@@ -68,10 +66,8 @@ exports.tests = [
   {
     name: 'reconciliation waits for accepted saves without blocking their registration',
     async fn() {
-      let release;
-      let started;
-      const gate = new Promise((resolve) => { release = resolve; });
-      const ready = new Promise((resolve) => { started = resolve; });
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const { promise: ready, resolve: started } = Promise.withResolvers();
       let granted = true;
       let registered = false;
       const { lifecycle } = createLifecycle({
@@ -99,10 +95,8 @@ exports.tests = [
   {
     name: 'reads committed settings while an accepted save is still pending',
     async fn() {
-      let release;
-      let started;
-      const gate = new Promise((resolve) => { release = resolve; });
-      const ready = new Promise((resolve) => { started = resolve; });
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const { promise: ready, resolve: started } = Promise.withResolvers();
       const { lifecycle } = createLifecycle({
         settings: { model: 'committed-model' },
         async set() { started(); await gate; },
@@ -635,10 +629,8 @@ exports.tests = [
   {
     name: 'a newer all-pages gesture keeps its grant while an older unregister is pending',
     async fn() {
-      let release;
-      let started;
-      const gate = new Promise((resolve) => { release = resolve; });
-      const ready = new Promise((resolve) => { started = resolve; });
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const { promise: ready, resolve: started } = Promise.withResolvers();
       let granted = false;
       let registered = false;
       const { lifecycle } = createLifecycle({
@@ -663,10 +655,8 @@ exports.tests = [
   {
     name: 'a later all-pages gesture keeps access when an earlier never save finishes',
     async fn() {
-      let release;
-      let started;
-      const gate = new Promise((resolve) => { release = resolve; });
-      const ready = new Promise((resolve) => { started = resolve; });
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const { promise: ready, resolve: started } = Promise.withResolvers();
       let writes = 0;
       let granted = false;
       let registered = false;
@@ -695,10 +685,8 @@ exports.tests = [
   {
     name: 'key removal responds only after the legacy key removal finishes',
     async fn() {
-      let release;
-      let started;
-      const gate = new Promise((resolve) => { release = resolve; });
-      const ready = new Promise((resolve) => { started = resolve; });
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const { promise: ready, resolve: started } = Promise.withResolvers();
       const { lifecycle } = createLifecycle({
         settings: { apiKey: 'sk-current-synthetic' }, legacyKey: 'sk-legacy-synthetic',
         async remove() { started(); await gate; },
@@ -716,10 +704,8 @@ exports.tests = [
   {
     name: 'later overlapping settings request owns the same field and final Button Visibility registration',
     async fn() {
-      let release;
-      let started;
-      const gate = new Promise((resolve) => { release = resolve; });
-      const ready = new Promise((resolve) => { started = resolve; });
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const { promise: ready, resolve: started } = Promise.withResolvers();
       let writes = 0;
       const registrations = [];
       const { lifecycle } = createLifecycle({
@@ -748,10 +734,8 @@ exports.tests = [
   {
     name: 'preserves different fields from overlapping settings saves after storage completes',
     async fn() {
-      let releaseWrite;
-      let writeStarted;
-      const started = new Promise((resolve) => { writeStarted = resolve; });
-      const blocked = new Promise((resolve) => { releaseWrite = resolve; });
+      const { promise: started, resolve: writeStarted } = Promise.withResolvers();
+      const { promise: blocked, resolve: releaseWrite } = Promise.withResolvers();
       let writes = 0;
       const { lifecycle } = createLifecycle({
         settings: { model: 'initial-model', apiKey: 'sk-synthetic' },
@@ -783,10 +767,8 @@ exports.tests = [
   ].map(([order, settings, clearFirst]) => ({
     name: `overlapping ${order} preserves settings and follows explicit key intent`,
     async fn() {
-      let release;
-      let started;
-      const gate = new Promise((resolve) => { release = resolve; });
-      const ready = new Promise((resolve) => { started = resolve; });
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const { promise: ready, resolve: started } = Promise.withResolvers();
       let writes = 0;
       const { lifecycle, snapshot } = createLifecycle({
         settings: { apiKey: 'sk-current-synthetic', model: 'retained-model' },
@@ -811,10 +793,8 @@ exports.tests = [
   ...[['get', true], ['set', true], ['get', false], ['set', false]].map(([failure, laterGrant]) => ({
     name: `an earlier visibility save still synchronizes after a newer ${laterGrant ? 'all-pages' : 'tone'} ${failure} fails`,
     async fn() {
-      let release;
-      let started;
-      const gate = new Promise((resolve) => { release = resolve; });
-      const ready = new Promise((resolve) => { started = resolve; });
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const { promise: ready, resolve: started } = Promise.withResolvers();
       let writes = 0;
       let reads = 0;
       let granted = true;

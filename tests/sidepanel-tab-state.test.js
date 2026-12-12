@@ -4,12 +4,6 @@ const vm = require('node:vm');
 const helpers = require('../extension/sidepanel.js');
 const { createTestDocument } = require('./inline-block.test');
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
-  return { promise, resolve, reject };
-}
 async function settle() {
   for (let i = 0; i < 64; i += 1) await Promise.resolve();
 }
@@ -89,7 +83,7 @@ exports.tests = [
     name: 'initial document lookup cannot undo a newer navigation on the active tab',
     async fn() {
       const panel = domPanel();
-      const initial = deferred();
+      const initial = Promise.withResolvers();
       panel.setFrame(() => initial.promise);
       await settle();
       panel.navigate('doc-fresh');
@@ -105,8 +99,8 @@ exports.tests = [
     async fn() {
       const panel = domPanel();
       await settle();
-      const activation = deferred();
-      const periodic = deferred();
+      const activation = Promise.withResolvers();
+      const periodic = Promise.withResolvers();
       let reads = 0;
       panel.setFrame(() => ++reads === 1 ? activation.promise : periodic.promise);
       panel.activate(2);
@@ -125,7 +119,7 @@ exports.tests = [
     async fn() {
       const panel = domPanel();
       await settle();
-      const activation = deferred();
+      const activation = Promise.withResolvers();
       let reads = 0;
       panel.setFrame(() => ++reads === 1 ? activation.promise : Promise.resolve({ documentId: 'replacement' }));
       panel.activate(2);
@@ -148,7 +142,7 @@ exports.tests = [
     async fn() {
       const panel = domPanel();
       await settle();
-      const next = deferred();
+      const next = Promise.withResolvers();
       panel.setSend(() => next.promise);
       panel.navigate('doc-2');
       assert.doesNotMatch(panel.element('inlineError').textContent, /shortcut 1/);
@@ -204,7 +198,7 @@ exports.tests = [
     async fn() {
       const panel = domPanel();
       await settle();
-      const old = deferred();
+      const old = Promise.withResolvers();
       panel.setSend((message) => message.type === type && message.tabId === 1
         ? old.promise : response(message.type, String(message.tabId)));
       panel.poll();
@@ -251,7 +245,7 @@ exports.tests.push({
   name: 'a slow initial active tab query survives later polling ticks',
   async fn() {
     const panel = modulePanel();
-    const first = deferred();
+    const first = Promise.withResolvers();
     let queries = 0;
     panel.setQuery(() => {
       queries += 1;
@@ -306,7 +300,7 @@ exports.tests.push(
   async fn() {
     const panel = modulePanel();
     await panel.controller.start(10);
-    const old = deferred();
+    const old = Promise.withResolvers();
     panel.setSend(msg => msg.type === 'GET_STATE' ? old.promise : response(msg.type, 'inline'));
     const pending = panel.controller.refresh();
     await settle();
@@ -323,8 +317,8 @@ exports.tests.push(
   async fn() {
     const panel = modulePanel();
     await panel.controller.start(10);
-    const old = deferred();
-    const fresh = deferred();
+    const old = Promise.withResolvers();
+    const fresh = Promise.withResolvers();
     let calls = 0;
     panel.setSend(msg => msg.type === 'GET_STATE'
       ? (++calls === 1 ? old.promise : fresh.promise) : response(msg.type, 'independent'));
@@ -361,7 +355,7 @@ exports.tests.push(
     panel.setSend(() => ({ ok: false, error: { message: 'previous control failed' } }));
     await panel.controller.runInlineControl('START');
     assert.equal(panel.display().inline.controlError, 'previous control failed');
-    const query = deferred();
+    const query = Promise.withResolvers();
     panel.setQuery(() => query.promise);
     const next = panel.controller.runInlineControl('STOP');
     assert.equal(panel.display().inline.controlError, '');
@@ -377,12 +371,12 @@ exports.tests.push(...['failure', 'rejection'].flatMap((outcome) =>
     async fn() {
       const panel = modulePanel();
       await panel.controller.start(10);
-      const old = deferred();
+      const old = Promise.withResolvers();
       panel.setSend((msg) => msg.type === 'RUN_INLINE_TRANSLATION_CONTROL'
         ? old.promise : response(msg.type, 'current'));
       const first = panel.controller.runInlineControl('START');
       await settle();
-      const next = deferred();
+      const next = Promise.withResolvers();
       if (waiting === 'tab query') panel.setQuery(() => next.promise);
       panel.setSend((msg) => msg.type === 'RUN_INLINE_TRANSLATION_CONTROL'
         ? waiting === 'success' ? { ok: true } : next.promise
@@ -408,7 +402,7 @@ exports.tests.push({
     panel.setSend((msg) => msg.type === 'GET_INLINE_TRANSLATION_STATE'
       ? { ok: false } : response(msg.type, 'unreachable'));
     await panel.controller.refresh();
-    const old = deferred();
+    const old = Promise.withResolvers();
     panel.setSend(() => old.promise);
     const first = panel.controller.runInlineControl('START');
     await settle();
@@ -434,12 +428,12 @@ exports.tests.push(...['GET_STATE', 'GET_INLINE_TRANSLATION_STATE'].flatMap((typ
       panel.setSend((msg) => msg.type === 'GET_INLINE_TRANSLATION_STATE'
         ? { ok: false } : response(msg.type, 'unreachable'));
       await panel.controller.refresh();
-      const followUp = deferred();
+      const followUp = Promise.withResolvers();
       panel.setSend((msg) => msg.type === 'RUN_INLINE_TRANSLATION_CONTROL'
         ? { ok: true } : msg.type === type ? followUp.promise : response(msg.type, 'first'));
       const first = panel.controller.runInlineControl('START');
       await settle();
-      const query = deferred();
+      const query = Promise.withResolvers();
       if (latestStage === 'tab query') panel.setQuery(() => query.promise);
       panel.setSend((msg) => msg.type === 'RUN_INLINE_TRANSLATION_CONTROL'
         ? latestStage === 'success' ? { ok: true }
@@ -462,12 +456,12 @@ exports.tests.push(...['failure', 'rejection'].map((outcome) => ({
   async fn() {
     const panel = domPanel();
     await settle();
-    const old = deferred();
+    const old = Promise.withResolvers();
     panel.setSend((msg) => msg.type === 'RUN_INLINE_TRANSLATION_CONTROL'
       ? old.promise : response(msg.type, 'current'));
     panel.element('btnInlineTranslate').listeners.click();
     await settle();
-    const latest = deferred();
+    const latest = Promise.withResolvers();
     panel.setSend((msg) => msg.type === 'RUN_INLINE_TRANSLATION_CONTROL'
       ? latest.promise : response(msg.type, 'latest'));
     panel.element('btnInlineRestore').listeners.click();
@@ -523,7 +517,7 @@ exports.tests.push(
     async fn() {
       const panel = domPanel();
       await settle();
-      const pending = deferred();
+      const pending = Promise.withResolvers();
       panel.setSend(() => pending.promise);
       panel.activate(2);
       assert.doesNotMatch(panel.element('inlineError').textContent, /shortcut 1/);
@@ -545,7 +539,7 @@ exports.tests.push(
     async fn() {
       const panel = modulePanel();
       await panel.controller.start(10);
-      const old = deferred();
+      const old = Promise.withResolvers();
       let hold = true;
       panel.setSend((msg) => hold && msg.type === type && msg.tabId === 1
         ? old.promise : response(msg.type, 'new A'));
@@ -566,7 +560,7 @@ exports.tests.push(
     async fn() {
       const panel = domPanel();
       await settle();
-      const old = deferred();
+      const old = Promise.withResolvers();
       let hold = true;
       panel.setSend((msg) => hold && msg.tabId === 1 ? old.promise : response(msg.type, 'new A'));
       panel.poll();
@@ -587,7 +581,7 @@ exports.tests.push(
     async fn() {
       const panel = modulePanel();
       await panel.controller.start(10);
-      const old = deferred();
+      const old = Promise.withResolvers();
       panel.setQuery(() => old.promise);
       const first = panel.controller.refresh();
       await panel.controller.navigate({ tabId: 1, frameId: 0, documentId: 'doc-fresh' });
@@ -595,7 +589,7 @@ exports.tests.push(
       await first;
       assert.equal(panel.display().tabId, 1);
       assert.ok(panel.sent.at(-1).documentId === 'doc-fresh');
-      const beforeActivation = deferred();
+      const beforeActivation = Promise.withResolvers();
       panel.setQuery(() => beforeActivation.promise);
       const second = panel.controller.refresh();
       await panel.activate(3);
@@ -653,8 +647,8 @@ exports.tests.push(...[false, true].map((actual) => ({
     const panel = actual ? domPanel() : modulePanel();
     if (actual) await settle();
     else await panel.controller.start(10);
-    const old = deferred();
-    const inline = deferred();
+    const old = Promise.withResolvers();
+    const inline = Promise.withResolvers();
     panel.setSend((msg) => msg.type === 'GET_STATE' ? old.promise : inline.promise);
     const first = actual ? panel.poll() : panel.controller.refresh();
     await settle();
@@ -689,7 +683,7 @@ exports.tests.push(...[false, true].flatMap((actual) => [false, true].map((oldHa
     const panel = actual ? domPanel() : modulePanel();
     if (actual) await settle();
     else await panel.controller.start(10);
-    const old = deferred();
+    const old = Promise.withResolvers();
     panel.setSend((msg) => msg.type === 'GET_INLINE_TRANSLATION_STATE' ? old.promise : response(msg.type, 'current'));
     const first = actual ? panel.poll() : panel.controller.refresh();
     await settle();
@@ -717,7 +711,7 @@ exports.tests.push(...[false, true].map((actual) => ({
     const panel = actual ? domPanel() : modulePanel();
     if (actual) await settle();
     else await panel.controller.start(10);
-    const old = deferred();
+    const old = Promise.withResolvers();
     panel.setSend((msg) => msg.type === 'GET_STATE' ? old.promise : response(msg.type, 'current'));
     const first = actual ? panel.poll() : panel.controller.refresh();
     await settle();
@@ -746,7 +740,7 @@ exports.tests.push({
     for (const waitingType of ['GET_STATE', 'GET_INLINE_TRANSLATION_STATE']) {
       const panel = modulePanel();
       await panel.controller.start(10);
-      const pending = deferred();
+      const pending = Promise.withResolvers();
       panel.setSend((msg) => msg.type === waitingType ? pending.promise : response(msg.type, 'first'));
       const first = panel.controller.refresh();
       await settle();
@@ -778,7 +772,7 @@ exports.tests.push({
   async fn() {
     const panel = modulePanel();
     await panel.controller.start(10);
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     panel.setSend((msg) => msg.type === 'RUN_INLINE_TRANSLATION_CONTROL'
       ? pending.promise : response(msg.type, 'polled'));
     const button = panel.controller.runInlineControl('STOP');
@@ -795,7 +789,7 @@ exports.tests.push({
   async fn() {
     const panel = modulePanel();
     await panel.controller.start(10);
-    const waiting = deferred();
+    const waiting = Promise.withResolvers();
     panel.setQuery(() => waiting.promise);
     panel.setSend(() => ({ ok: true }));
     const button = panel.controller.runInlineControl('STOP');
@@ -814,7 +808,7 @@ exports.tests.push(...['stop', 'restore', 'start'].map((control) => ({
   async fn() {
     const panel = modulePanel();
     await panel.controller.start(10);
-    const waiting = deferred();
+    const waiting = Promise.withResolvers();
     panel.setQuery(() => waiting.promise);
     panel.setSend((msg) => msg.type === 'RUN_INLINE_TRANSLATION_CONTROL'
       ? { ok: true } : response(msg.type, 'current'));
@@ -835,7 +829,7 @@ exports.tests.push(...[false, true].map((returnToA) => ({
   async fn() {
     const panel = modulePanel();
     await panel.controller.start(10);
-    const waiting = deferred();
+    const waiting = Promise.withResolvers();
     panel.setQuery(() => waiting.promise);
     const old = panel.controller.runInlineControl('start');
     await panel.activate(2);
@@ -866,7 +860,7 @@ exports.tests.push(...['failure', 'rejection'].flatMap((outcome) => [false, true
       const panel = actual ? domPanel() : modulePanel();
       if (actual) await settle();
       else await panel.controller.start(10);
-      const pending = deferred();
+      const pending = Promise.withResolvers();
       const actionType = 'RUN_INLINE_TRANSLATION_CONTROL';
       panel.setSend((msg) => msg.type === actionType ? pending.promise
         : response(msg.type, 'current'));
@@ -904,8 +898,8 @@ exports.tests.push({
     for (const switchDuringFollowUp of [false, true]) {
       const panel = modulePanel();
       await panel.controller.start(10);
-      const pending = deferred();
-      const followUp = deferred();
+      const pending = Promise.withResolvers();
+      const followUp = Promise.withResolvers();
       const actionType = 'RUN_INLINE_TRANSLATION_CONTROL';
       panel.setSend((msg) => msg.type === actionType ? pending.promise
         : followUp.promise);
@@ -942,7 +936,7 @@ exports.tests.push(...['failure', 'rejection', 'success'].map((outcome) => ({
   async fn() {
     const panel = modulePanel();
     await panel.controller.start(10);
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     const actionType = 'RUN_INLINE_TRANSLATION_CONTROL';
     panel.setSend((msg) => msg.type === actionType ? pending.promise : response(msg.type, 'polled'));
     const running = panel.controller.runInlineControl('STOP');
@@ -974,7 +968,7 @@ exports.tests.push({
   async fn() {
     const panel = modulePanel();
     await panel.controller.start(10);
-    const old = deferred();
+    const old = Promise.withResolvers();
     panel.setSend(() => old.promise);
     const polling = panel.controller.refresh();
     await settle();

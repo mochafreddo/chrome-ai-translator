@@ -763,7 +763,7 @@
     function restore() {
       const restoredBlocks = new Set();
       pendingRestores.clear();
-      for (const record of [...new Set([...translatedRecords, ...operation.records])]) {
+      for (const record of new Set([...translatedRecords, ...operation.records])) {
         const blockElement = record.snapshot?.blockElement;
         if (
           blockElement &&

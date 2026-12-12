@@ -214,8 +214,7 @@ exports.tests = [
       const memory = createMemoryChrome();
       const storage = memory.chromeApi.storage.local;
       const getKeys = storage.getKeys;
-      let release;
-      const blocked = new Promise(resolve => { release = resolve; });
+      const { promise: blocked, resolve: release } = Promise.withResolvers();
       let enumerations = 0;
       storage.getKeys = async () => {
         if (++enumerations === 1) await blocked;
@@ -655,10 +654,8 @@ exports.tests = [
         const storage = memory.chromeApi.storage.local;
         const get = storage.get;
         const remove = storage.remove;
-        let release;
-        let entered;
-        const blocked = new Promise((resolve) => { release = resolve; });
-        const started = new Promise((resolve) => { entered = resolve; });
+        const { promise: blocked, resolve: release } = Promise.withResolvers();
+        const { promise: started, resolve: entered } = Promise.withResolvers();
         let reads = 0;
         storage.get = async (...args) => {
           if (++reads === 1) {

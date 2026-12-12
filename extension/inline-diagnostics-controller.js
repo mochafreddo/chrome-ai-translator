@@ -225,20 +225,23 @@
         modelRequestAttempts += 1;
       }
 
-      async function persistCompactFinal(finalOutcome, finalSummary, language = targetLanguageCode) {
-        const persistence = await translationDiagnostics.persistRun(chrome, {
+      function persistFinal(outcome, summary, blocks, language = targetLanguageCode) {
+        return translationDiagnostics.persistRun(chrome, {
           runId,
           startedAt: new Date(startedAtMs).toISOString(),
           finishedAt: new Date().toISOString(),
           extensionVersion: chrome.runtime?.getManifest?.().version || '',
           model,
           targetLanguageCode: language,
-          outcome: finalOutcome,
-          summary: finalSummary,
-          blocks: [],
+          outcome,
+          summary,
+          blocks,
         });
+      }
+
+      async function persistCompactFinal(outcome, summary, language) {
+        const persistence = await persistFinal(outcome, summary, [], language);
         if (!persistence.persisted) await translationDiagnostics.discardRun(chrome, runId);
-        return persistence;
       }
 
       async function complete(results) {
@@ -249,7 +252,7 @@
             ? 'partial'
             : 'done';
         const finalSummary = summarizeBlockBatchResults(results, modelRequestAttempts);
-        const correlationsById = new Map();
+        let correlationsById;
         const normalizedById = new Map(normalized.map((record) => [record.id, record]));
         try {
           const correlationEntries = await Promise.all(results.map(async (result) => {
@@ -268,7 +271,7 @@
               targetLanguageCode,
             }];
           }));
-          for (const [id, correlation] of correlationEntries) correlationsById.set(id, correlation);
+          correlationsById = new Map(correlationEntries);
           const problemResults = results.filter(
             (result) =>
               result.attemptCount === 2 ||
@@ -289,19 +292,9 @@
               timeline: result.diagnostic.timeline,
             };
           });
-          const persistence = await translationDiagnostics.persistRun(chrome, {
-            runId,
-            startedAt: new Date(startedAtMs).toISOString(),
-            finishedAt: new Date().toISOString(),
-            extensionVersion: chrome.runtime?.getManifest?.().version || '',
-            model,
-            targetLanguageCode,
-            outcome: finalOutcome,
-            summary: finalSummary,
-            blocks: diagnosticBlocks,
-          });
+          const persistence = await persistFinal(finalOutcome, finalSummary, diagnosticBlocks);
           diagnosticsPersisted = persistence.persisted;
-          if (!persistence.persisted) await persistCompactFinal(finalOutcome, finalSummary);
+          if (!diagnosticsPersisted) await persistCompactFinal(finalOutcome, finalSummary);
         } catch {
           await persistCompactFinal(finalOutcome, finalSummary);
           diagnosticsPersisted = false;

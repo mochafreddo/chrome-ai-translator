@@ -58,8 +58,7 @@ function createContentPage(fixture, selectors = null) {
   }
   function message(value) {
     let response;
-    let deliver;
-    const pending = new Promise(resolve => { deliver = resolve; });
+    const { promise: pending, resolve: deliver } = Promise.withResolvers();
     for (const listener of runtimeListeners) {
       const handled = listener(value, {}, reply => {
         response = JSON.parse(JSON.stringify(reply));
