@@ -1,16 +1,3 @@
-// Read-only smoke check of the reported AI Hero page: inject the local serializer
-// and a deterministic translated template, then prove apply and restore.
-//
-// Not part of `npm test`. That suite is pure Node with no browser. Not part of
-// `test:integration` either: that command guards ADR-0001's action click. Not a
-// billed check: the defect is local and pre-request, so this never reads an API
-// key and never asks a model. Run it explicitly:
-// `npm run test:integration:ai-hero-disclosure`.
-//
-// The page is on the open web. If its disclosure markup leaves the wrapped
-// leading-summary shape this check looks for, the run goes red rather than
-// quietly checking a fixture instead.
-
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';

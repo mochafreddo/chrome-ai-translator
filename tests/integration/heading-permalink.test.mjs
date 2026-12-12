@@ -1,7 +1,3 @@
-// Unbilled regression and reported-page check. Collection, serialization, DOM
-// apply, focus/click behavior, and exact restoration use deterministic output.
-// No key is read and no translation request is made. The live heading count is
-// observed, not pinned; markup drift or a missing page fails this check.
 import { readFileSync } from 'node:fs';
 import viewportHarness from '../viewport-harness.js';
 import domTree from '../dom-tree.js';
@@ -26,7 +22,6 @@ async function inject(evaluate) {
   await evaluate(`globalThis.captureDomTree = ${domTree.captureDomTree.toString()}`);
 }
 
-// Runs in the page, so references never leave the DOM being checked.
 async function exerciseHeadings(fixture) {
   const headings = document.querySelectorAll('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]');
   const results = [];
@@ -70,8 +65,6 @@ async function exerciseHeadings(fixture) {
       action.removeEventListener('click', onClick);
       continue;
     }
-    // The reported headings wrap their prose in a span. Preserve every Placeholder Token
-    // literally while substituting deterministic text between placeholder boundaries.
     const output = record.template.split(/(⟦[^⟧]+⟧)/g)
       .map((part) => part.startsWith('⟦') || !part.trim() ? part : '번역된 제목')
       .join('');

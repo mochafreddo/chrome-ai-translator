@@ -22,8 +22,6 @@ exports.tests = [
   {
     name: 'names the ordinary web pages the all-pages choice needs',
     fn() {
-      // The options page asks for these and the worker matches its content script against
-      // them; the extension can never be granted anything else.
       assert.deepEqual(ALL_SITES_ORIGINS, ['http://*/*', 'https://*/*']);
     },
   },
@@ -71,8 +69,6 @@ exports.tests = [
   {
     name: 'prefers the three-state choice over the old checkbox',
     fn() {
-      // A migrated install keeps the boolean in storage until the next save, and the
-      // choice the reader has since made must win over it.
       assert.equal(
         readButtonVisibility({
           buttonVisibility: BUTTON_VISIBILITY.NEVER,

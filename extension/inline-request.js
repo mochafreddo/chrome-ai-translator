@@ -27,8 +27,6 @@
       ...record,
       repair: { attempt: 1, previousErrorCode: 'x'.repeat(80) },
     };
-    // Counting each record as its own request intentionally over-reserves the
-    // shared wrapper, guaranteeing the real batched JSON is no larger.
     const baseCost = serializeModelRequest([record]).length + serializeModelRequest([repairRecord]).length;
     const remainingRequestCapacity = Math.max(0, 12000 - baseCost);
     const previousTemplateCost = JSON.stringify({ previousTemplate: record?.template }).length;
@@ -127,13 +125,10 @@
       if (!record.contract || typeof record.contract !== 'object') {
         throw new Error(`Missing inline block token contract for id: ${id}`);
       }
-      const atoms = Array.isArray(record.atoms)
-        ? record.atoms.map((atom, atomIndex) =>
-            normalizeBlockAtom(atom, id, atomIndex)
-          )
-        : (() => {
-            throw new Error(`Invalid inline block atoms for id: ${id}`);
-          })();
+      if (!Array.isArray(record.atoms)) {
+        throw new Error(`Invalid inline block atoms for id: ${id}`);
+      }
+      const atoms = record.atoms.map((atom, atomIndex) => normalizeBlockAtom(atom, id, atomIndex));
       const normalizedRecord = {
         id,
         template: record.template,

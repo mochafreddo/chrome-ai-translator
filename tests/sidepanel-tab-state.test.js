@@ -387,7 +387,6 @@ exports.tests.push(...['failure', 'rejection'].flatMap((outcome) =>
       panel.setSend((msg) => msg.type === 'RUN_INLINE_TRANSLATION_CONTROL'
         ? waiting === 'success' ? { ok: true } : next.promise
         : response(msg.type, 'latest'));
-      // Repeated Start must have distinct ownership just like Start then Stop.
       const latest = panel.controller.runInlineControl(waiting === 'success' ? 'START' : 'STOP');
       await settle();
       if (waiting === 'success') await latest;

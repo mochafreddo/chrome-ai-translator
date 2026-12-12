@@ -240,8 +240,6 @@ exports.tests = [
   {
     name: 'ships a close control on the Floating Translate Button',
     fn() {
-      // Closing is unit-tested on the state helpers, but nothing there would notice if the
-      // control the reader reaches for stopped being rendered.
       const contentJs = fs.readFileSync(
         path.join(__dirname, '..', 'extension', 'content.js'),
         'utf8'
@@ -253,10 +251,6 @@ exports.tests = [
   {
     name: 'ships an Inline translation section of its own in the side panel',
     fn() {
-      // The view model decides what the section says, but nothing there would notice if
-      // the controls the reader reaches for stopped being rendered — or if the section
-      // were folded into the Side Panel Translation row, which translates something else,
-      // puts it somewhere else, and needs different permissions.
       const html = fs.readFileSync(
         path.join(__dirname, '..', 'extension', 'sidepanel.html'),
         'utf8'
@@ -278,9 +272,6 @@ exports.tests = [
   {
     name: 'loads the shared Inline Translation control rules into both of their homes',
     fn() {
-      // The rules are only shared if both homes actually load them. The content script
-      // reads them through the injected file list; the side panel through its own tag,
-      // ahead of the script that calls them.
       const backgroundJs = fs.readFileSync(
         path.join(__dirname, '..', 'extension', 'background.js'),
         'utf8'
@@ -320,9 +311,6 @@ exports.tests = [
   {
     name: 'loads the one home of the default model into all four contexts that fall back to it',
     fn() {
-      // A shared value is only shared where it is actually loaded: the worker imports it,
-      // the content script gets it from the injected file list ahead of content.js, and
-      // both extension pages take their own tag ahead of the script that reads it.
       const backgroundJs = fs.readFileSync(
         path.join(__dirname, '..', 'extension', 'background.js'),
         'utf8'
@@ -364,9 +352,6 @@ exports.tests = [
   {
     name: 'loads the shared missing-access wording into both places that say it',
     fn() {
-      // The panel and the background worker only agree on what to tell the reader about a
-      // tab out of reach if both actually load the words. The worker imports them; the side
-      // panel takes its own tag, ahead of the script that reads them.
       const backgroundJs = fs.readFileSync(
         path.join(__dirname, '..', 'extension', 'background.js'),
         'utf8'
@@ -392,7 +377,6 @@ exports.tests = [
   {
     name: 'keeps Inline Translation progress and errors out of the Floating Translate Button',
     fn() {
-      // Single-sourced in the panel: the button carries the controls and nothing else.
       const contentJs = fs.readFileSync(
         path.join(__dirname, '..', 'extension', 'content.js'),
         'utf8'
@@ -404,8 +388,6 @@ exports.tests = [
   {
     name: 'ships the three exclusive Button Visibility choices on the options page',
     fn() {
-      // The choice is unit-tested on the options helpers, but nothing there would notice if
-      // one of the three controls the reader picks from stopped being rendered.
       const optionsHtml = fs.readFileSync(
         path.join(__dirname, '..', 'extension', 'options.html'),
         'utf8'
@@ -482,18 +464,6 @@ exports.tests = [
   {
     name: 'loads every shared module ahead of the modules that read it as they load',
     fn() {
-      // A module resolved at load time and listed after its dependency leaves the reader
-      // holding null and failing on the first page it is asked about — in the worker or in the
-      // page, whichever list is the one that was missed. Neither list is derived from the
-      // directory, and a module both runtimes reach appears in both of them.
-      //
-      // Two shared modules are guarded here. The Placeholder Token contract is read by the
-      // inline codec, which runs in both, and by Side Panel Translation's rehydration half,
-      // which runs only in the worker. The Markdown entry module is read by the two halves of
-      // Side Panel Translation's codec that render a span, which sit one on each side. The
-      // page-only chain from the inline codec through the Inline Translation Session to the
-      // content script is guarded the same way, and so is the diagnostics protocol the session
-      // reads as it loads.
       const backgroundJs = fs.readFileSync(
         path.join(__dirname, '..', 'extension', 'background.js'),
         'utf8'
@@ -543,11 +513,6 @@ exports.tests = [
   {
     name: 'declares the Inline Translation Shortcut the worker listens for',
     fn() {
-      // The manifest's command key and the name the worker compares against are one
-      // vocabulary with nothing linking them: a rename on either side alone leaves the
-      // reader a shortcut Chrome offers and the worker ignores, and nothing reports it.
-      // The key and its description also have to name the feature the shortcut starts —
-      // the old name described the other one (ADR-0004).
       const manifest = JSON.parse(
         fs.readFileSync(
           path.join(__dirname, '..', 'extension', 'manifest.json'),
@@ -558,7 +523,7 @@ exports.tests = [
         path.join(__dirname, '..', 'extension', 'background.js'),
         'utf8'
       );
-      const { INLINE_TRANSLATION_SHORTCUT_COMMAND } = require('../extension/background.js');
+      const { createBackgroundWorker, INLINE_TRANSLATION_SHORTCUT_COMMAND } = require('../extension/background.js');
 
       assert.equal(INLINE_TRANSLATION_SHORTCUT_COMMAND, 'translate-inline');
       assert.deepEqual(Object.keys(manifest.commands), [
@@ -568,10 +533,13 @@ exports.tests = [
         manifest.commands[INLINE_TRANSLATION_SHORTCUT_COMMAND].description,
         /inline/i
       );
-      // The constant carries nothing unless the command listener is what reads it.
       assert.match(
         backgroundJs,
-        /onCommand\.addListener[\s\S]{0,200}INLINE_TRANSLATION_SHORTCUT_COMMAND/
+        /^\s*chrome\.commands\.onCommand\.addListener\(backgroundWorker\.handlers\.onCommand\);/m
+      );
+      assert.match(
+        createBackgroundWorker().handlers.onCommand.toString(),
+        /if \(command !== INLINE_TRANSLATION_SHORTCUT_COMMAND\) return;/
       );
     },
   },

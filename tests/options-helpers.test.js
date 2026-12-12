@@ -484,7 +484,6 @@ exports.tests = [
   {
     name: 'shows a migrated install its all-pages choice',
     fn() {
-      // A migrated choice must stay visible so the next save preserves the reader's access.
       const inputs = createChoiceInputs();
       helpers.checkChoice(inputs, readButtonVisibility({ inlineAutoShow: true }));
 

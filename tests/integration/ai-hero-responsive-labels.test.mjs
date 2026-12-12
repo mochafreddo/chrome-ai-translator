@@ -1,6 +1,3 @@
-// Read-only regression check for the reported AI Hero responsive skill labels.
-// It uses the shipped collector and deterministic output at desktop and mobile
-// widths. No key is read and no translation request is made.
 import { readFileSync } from 'node:fs';
 import viewportHarness from '../viewport-harness.js';
 import domTree from '../dom-tree.js';

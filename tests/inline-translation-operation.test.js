@@ -12,8 +12,6 @@ function translatedTemplate(record) {
   return `${atom.token}와 같은 ${wrapper.openToken}추론 모델${wrapper.closeToken}은 내부 추론 토큰을 사용합니다.`;
 }
 
-// Only page DOM, messages, time and viewport events cross this adapter. Session and
-// scanner state stay behind the same controls used by the production content adapter.
 function createOperationFixture(options = {}) {
   const { createInlineTranslationOperation } = require('../extension/inline-translation-operation');
   const fixture = createReasoningFixture();
@@ -1030,7 +1028,6 @@ exports.tests.push(
         const originalChildren = [...block.childNodes];
         const request = pending[0];
         const record = request.message.records[0];
-        // Keep the old block offscreen so restarting cannot submit it a second time.
         block.rect = { top: 2000, bottom: 2024, left: 10, right: 300, width: 290, height: 24 };
         strong.rect = link.rect = block.rect;
         for (const control of controls) await instruct(control);
@@ -1075,7 +1072,6 @@ exports.tests.push(
           assert.match(operation.getStatus().error, /reached this page visit's limit/);
         } else {
           assert.equal(pending.length, 2, 'only reported attempts consume the remaining room');
-          // Its initial charge must consume the remaining room, even before a response.
           document.body.appendChild(paragraph(recordCost));
           rescan(operation);
           await flushMicrotasks();
@@ -1131,9 +1127,6 @@ exports.tests.push(
       }, { headroom: 2 });
     },
   })),
-  // What the page files after a batch, per outcome. The worker has already recorded its own
-  // verdicts and the results it could not produce, so those only release their tokens; the
-  // page files an application failure and a change that no retry supersedes.
   ...[
     {
       name: 'an application failure',

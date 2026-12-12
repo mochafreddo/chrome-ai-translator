@@ -1,6 +1,3 @@
-// background.js (MV3 service worker)
-// Personal use only: API key is stored locally by the user.
-
 if (
   typeof importScripts === 'function' &&
   !globalThis.ChromeAiTranslatorPlaceholderTokens
@@ -113,8 +110,6 @@ const PUBLIC_TAB_STATE_KEYS = Object.freeze([
   'documentId',
 ]);
 
-// There is deliberately no session cap here: the Semantic Block session is the content
-// script's, and only it knows when one starts, resets, or resumes. See ADR-0003.
 const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
 const MIN_MAX_OUTPUT_TOKENS = 256;
 const MAX_MAX_OUTPUT_TOKENS = 128000;
@@ -199,10 +194,6 @@ function getInlineContentScriptFiles() {
   ];
 }
 
-// The only pages this extension can ever be granted are the ones its optional host
-// permissions name. Recognising that one shape is what keeps the classification honest:
-// enumerating refused schemes instead would quietly mis-sort every scheme left off the
-// list, and Chrome has many (chrome-error:, data:, blob:, and more).
 const ORDINARY_WEB_PAGE_URL_PATTERN = /^https?:\/\//i;
 const WEB_STORE_URL_PATTERN =
   /^https?:\/\/(?:chromewebstore\.google\.com|chrome\.google\.com\/webstore)(?:[/?#]|$)/i;
@@ -235,10 +226,6 @@ function getRefusedUrl(message) {
   return /url "([^"]+)"/i.exec(message)?.[1] || '';
 }
 
-// Why the content scripts could not be injected, in the reader's terms. One message used
-// to blame chrome:// pages for every failure, which cost the parent spec's diagnosis two
-// symptoms and an afternoon. Guessing would repeat that, so a failure Chrome has not told
-// us is a refusal is reported as itself rather than assigned to a reason.
 function classifyContentScriptFailure(failure, url = '') {
   const message = getFailureMessage(failure);
   const refusesAccess =
@@ -283,15 +270,8 @@ function classifyContentScriptFailure(failure, url = '') {
   };
 }
 
-// The command key in `manifest.json`, which the worker recognizes by name. Chrome offers
-// the reader whatever shortcut the manifest declares, so a key that drifts from this name
-// leaves them one the worker quietly ignores.
 const INLINE_TRANSLATION_SHORTCUT_COMMAND = 'translate-inline';
 
-// Every control in the Inline Translation Section grants Inline Translation Authorization
-// before it runs. The section is extension-owned UI a page cannot forge, and the
-// authorization exists to stop a page from triggering translation, not to stop the reader
-// — so a panel left open past the expiry keeps answering its own controls.
 function planInlineTranslationControl(control) {
   const step = getInlineTranslationControlStep(control);
   const steps = step
@@ -303,8 +283,6 @@ function planInlineTranslationControl(control) {
 const UNREACHABLE_CONTENT_SCRIPT_PATTERN =
   /receiving end does not exist|could not establish connection|message port closed/i;
 
-// Chrome's answer when nothing in the tab is listening names no action the reader can
-// take, and the action they need is the one the missing-access failure already asks for.
 function describeInlineTranslationControlFailure(failure) {
   const message = getFailureMessage(failure);
   if (UNREACHABLE_CONTENT_SCRIPT_PATTERN.test(message)) {
@@ -313,30 +291,13 @@ function describeInlineTranslationControlFailure(failure) {
   return message || 'Inline translation could not be reached on this tab.';
 }
 
-// The worker the extension runs, with the platform it runs on handed to it.
-//
-// `platform` names the three things the worker cannot reach on its own: Chrome's extension
-// namespaces, the network, and the crypto that names a diagnostics run, signs the
-// fingerprints in it, and mints the tokens a batch reports under. What an instance was
-// handed is all it can reach — there is no global scope behind this. A path that reaches for
-// a namespace its platform does not carry fails saying so, which is the whole point of
-// building the worker rather than letting it find the browser by name: the service worker
-// hands over the platform Chrome gave it at the foot of this file, and a check hands over the
-// namespaces the one path it drives touches and can be certain nothing else was in play.
-//
-// The state below is this instance's rather than the module's — the three long-lived maps,
-// the promise chains that serialize mutations, and the diagnostics module it
-// signs and writes runs through — so a second construction is a second worker carrying
-// nothing over. That is what a restarting service worker is, and what a caller wanting a
-// clean one used to have to delete the require cache to get.
+// Each worker has its own handlers and in-memory state. Without platform.crypto,
+// the worker falls back to global crypto for its epoch only, not for diagnostics.
 function createBackgroundWorker(platform = {}) {
   const givenChrome = platform.chrome ?? null;
   const givenFetch = platform.fetch ?? null;
   const givenCrypto = platform.crypto ?? null;
 
-  // Reached through an accessor rather than used directly, so that a path reaching for a
-  // namespace its platform does not carry says which piece it was built without, rather than
-  // failing on an undefined property several frames further in.
   function missingPlatform(what) {
     return new Error(`This worker was built without ${what}`);
   }
@@ -465,7 +426,6 @@ function createBackgroundWorker(platform = {}) {
       .catch(() => {});
   }
 
-  // ADR-0001. Applied on install and on startup, and never re-enabled from a translation path.
   async function releaseActionClickToExtension() {
     const chrome = getChrome();
     try {
@@ -527,9 +487,6 @@ function createBackgroundWorker(platform = {}) {
   const sendInlineInstruction = invocation.sendInstruction;
   const clearInlineTranslationError = invocation.clearError;
 
-  // Unlike an invocation, whose steps are independent, a control is a single gesture: a
-  // refused step stops the rest, because carrying on would run the control unauthorized and
-  // leave the reader with a click that silently did nothing.
   async function runInlineTranslationControl(
     tabId,
     control,
@@ -689,7 +646,6 @@ function createBackgroundWorker(platform = {}) {
     await releaseActionClickToExtension();
   }
 
-  // chrome.runtime.onStartup.
   async function onStartup() {
     await releaseActionClickToExtension();
     await settingsLifecycle.reconcile();
@@ -718,20 +674,12 @@ function createBackgroundWorker(platform = {}) {
     invokeForTab('action', tab.id);
   }
 
-  // The Inline Translation Shortcut, registered on chrome.commands.onCommand.addListener.
-  // Chrome offers that listener every command the manifest declares, so
-  // INLINE_TRANSLATION_SHORTCUT_COMMAND is what decides which of them reaches the worker.
   async function onCommand(command, tab) {
     if (command !== INLINE_TRANSLATION_SHORTCUT_COMMAND) return;
     if (!Number.isInteger(tab?.id) || tab.id < 0) return;
     await invokeForTab('command', tab.id);
   }
 
-  // chrome.runtime.onMessage.
-  //
-  // The platform is reached inside the branch that needs it rather than here: most messages
-  // are answered out of this instance's own state, and a message this worker does not serve
-  // has to be turned away before anything is reached at all.
   function onMessage(msg, sender, sendResponse) {
     (async () => {
       try {
@@ -817,9 +765,6 @@ function createBackgroundWorker(platform = {}) {
           return;
         }
         if (msg?.type === 'GET_INLINE_TRANSLATION_STATE') {
-          // A tab with no content script has no Inline Translation state to report. That
-          // is not a failure worth showing: the panel polls, and only a control the reader
-          // pressed has an outcome they are waiting on.
           try {
             const resp = await getChrome().tabs.sendMessage(msg.tabId, {
               type: 'GET_INLINE_TRANSLATION_STATE',
@@ -896,9 +841,6 @@ function createBackgroundWorker(platform = {}) {
           return;
         }
         if (msg?.type === 'GET_INLINE_STARTUP_INSTRUCTIONS') {
-          // A content script that loaded on its own asks what it should do. The answer is
-          // decided here so the content script never reads settings to decide whether its
-          // own UI belongs on the page.
           sendResponse({
             ok: true,
             instructions: await invocation.startupInstructions(),
@@ -937,7 +879,6 @@ function createBackgroundWorker(platform = {}) {
   }
 
   return {
-    // What the browser calls, and what a caller holding only this instance drives it by.
     handlers: {
       onInstalled,
       onStartup,
@@ -947,8 +888,6 @@ function createBackgroundWorker(platform = {}) {
       onCommand,
       onMessage,
     },
-    // Everything below is what this file already exported, backed by this instance so that an
-    // export and the worker the browser is running are the same thing.
     requestTranslation,
     runInlineTranslationControl,
     sendInlineInstruction,
@@ -956,13 +895,6 @@ function createBackgroundWorker(platform = {}) {
   };
 }
 
-// The entry point: the one worker the browser runs, and the platform the service worker has
-// to hand it. Building it here rather than at module scope is what lets the platform be
-// explicit — there is nowhere else in this file where Chrome, the network and crypto are
-// known to exist, and a worker built where they are not would have nothing to be given.
-//
-// `fetch` is wrapped rather than passed by reference because a detached `fetch` loses the
-// receiver the browser's own binding requires.
 if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
   const backgroundWorker = createBackgroundWorker({
     chrome,
@@ -978,10 +910,6 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
   chrome.runtime.onMessage.addListener(backgroundWorker.handlers.onMessage);
 }
 
-// What a CommonJS loader gets: the factory, and the functions that only reason and so belong
-// to the module rather than to any one worker. A worker's own surface — every function that
-// touches the browser, the network, or an instance's state — is reached by building one,
-// because there is no instance here to hand out.
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     createBackgroundWorker,

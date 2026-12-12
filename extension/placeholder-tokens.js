@@ -1,27 +1,3 @@
-// The Placeholder Token contract, once, for both translations.
-//
-// A Placeholder Token stands in for a link, emphasis, or code span while a translation is in
-// flight, so the model may reorder the words around it without rewriting what it stands for.
-// The contract is the same on both sides: every token the request sent must come back
-// byte-for-byte, exactly once, with nothing else from the token namespace alongside it, and
-// with the pairs still nested the way they were sent. Four failures fall out of that — a
-// token lost, repeated, invented, or crossed — and this module is where all four are decided.
-// Inline Translation's adapter may leave a wholly dropped emphasis pair out of what it asks
-// this module to expect (ADR-0010); nothing here knows about that exception.
-//
-// Side Panel Translation and Inline Translation used to decide them twice, in code that
-// differed only in what the entry kinds were called and which field carried the token, so a
-// fix to one was invisible to the other. What is shared here is the part that is genuinely the
-// same: the enumeration of what was sent, the counting, the namespace-residue test, and the
-// walk that checks nesting. What each translation keeps is its own: which entry kinds map onto
-// `pair` and `atom`, whether an entry's original parent is enforced, the order the checks run
-// in, and how a failure is reported. Those four differ for reasons, and forcing them together
-// here would move the divergence rather than remove it.
-//
-// The failure strings this module returns are bare: `token_missing` and its three siblings.
-// Inline Translation reports them as they are and Side Panel Translation prefixes them with
-// `markdown.`, and neither spelling changed when the two were brought together — the four
-// sentences the reader is shown key on those codes.
 (function exposePlaceholderTokens(root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) {
@@ -72,8 +48,7 @@
     return String(value).split(needle).length - 1;
   }
 
-  // A token lost or repeated, whichever the answer shows first. Null when every token came
-  // back exactly once.
+  // Return the first missing or duplicate token failure in expected order, or null.
   function findCountFailure(answer, tokens) {
     const value = String(answer);
     for (const token of tokens) {
@@ -97,8 +72,7 @@
     return residue.includes(`⟦${namespace}:`);
   }
 
-  // Where each token sits in the answer, earliest first. Both callers count before they walk,
-  // so every token here occurs exactly once and this order is the answer's own.
+  // Each expected token must occur exactly once. Results follow answer order.
   function locateExpectedTokens(answer, tokens) {
     const value = String(answer);
     return tokens
@@ -106,14 +80,8 @@
       .sort((left, right) => left.index - right.index);
   }
 
-  // The walk. It reads the answer once and returns the tree the tokens describe: text between
-  // tokens, an `atom` node per atom, and a `wrapper` node holding whatever its pair encloses.
-  //
-  // Balance and nesting are checked for both translations. `trackParents` adds the stricter
-  // question Inline Translation has to ask and Side Panel Translation cannot: its entries know
-  // which entry they sat inside, so a token that comes back under a different parent has been
-  // moved rather than merely reordered, and that is a different failure. Side Panel
-  // Translation's entries carry no parent, so it leaves the option off.
+  // Build a tree from balanced, nested tokens. With trackParents enabled, each
+  // entry must also retain its original parent.
   function walkExpectedTokens(answer, tokens, options = {}) {
     const value = String(answer);
     const trackParents = options.trackParents === true;

@@ -3,8 +3,6 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { getInlineContentScriptFiles } = require('../extension/background');
 
-// A page adapter loads the shipped classic scripts and reaches only DOM controls and
-// runtime messages. It shares the operation tests' controlled browser services.
 function createContentPage(fixture, selectors = null) {
   const { document } = fixture;
   const runtimeListeners = [];

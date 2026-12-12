@@ -1,9 +1,5 @@
 'use strict';
 
-// Regression: ISSUE-003 — token-valid semantic block output remained untranslated
-// Found by /qa on 2026-07-10
-// Report: .gstack/qa-reports/qa-report-developers-openai-com-2026-07-10.md
-
 const assert = require('node:assert/strict');
 const background = require('../extension/background.js');
 const inlineTranslationSession = require('../extension/inline-translation-session.js');
@@ -56,8 +52,6 @@ function createPlainRecord(template, id) {
   };
 }
 
-// A deterministic adapter returns the same answer on both real attempts. This preserves
-// the reported case where a repair comes back no better than the original.
 async function judgeTemplate(record, template, targetLanguage = 'Korean') {
   let calls = 0;
   const [result] = await execute([record], {
@@ -81,14 +75,11 @@ async function judgeTemplate(record, template, targetLanguage = 'Korean') {
   };
 }
 
-// The current quality rules deliberately preserve these known gaps and false positives.
 const SECOND_ATTEMPT_BY_QUALITY_CODE = Object.freeze({
   'quality.target_language_missing': 'reject',
   'quality.english_residue': 'apply_with_warning',
 });
 
-// A refused answer: judged partial, with the first attempt buying a repair and the
-// second reaching whatever the code above earns.
 async function assertRefused(record, template, qualityCode, targetLanguage = 'Korean') {
   assert.ok(
     Object.hasOwn(SECOND_ATTEMPT_BY_QUALITY_CODE, qualityCode),
@@ -202,7 +193,6 @@ exports.tests = [
     async fn() {
       await assertApplied(createPlainRecord('API SDK', 'api-sdk'), 'API SDK');
 
-      // These names stay refused here only because judgeTemplate never declares namesOnly; the declared path is pinned in inline-model-execution.test.js.
       for (const [id, technicalName] of [
         ['product', 'OpenAI Platform'],
         ['long-sdk', 'Model Context Protocol SDK'],
@@ -217,9 +207,6 @@ exports.tests = [
         );
       }
 
-      // Gap: a correct Korean translation that keeps a product name verbatim reads as
-      // English residue, because the name is a shared three-word sequence and nothing
-      // exempts it. That costs a repair round trip and then applies with a warning.
       const technicalSentence = createPlainRecord(
         'Model Context Protocol (SDK) Improves Performance',
         'technical-sentence'
@@ -304,10 +291,6 @@ exports.tests = [
     name: 'uses merged settings when production completeness validation is enabled',
     async fn() {
       const record = createReasoningRecord();
-      // The batch is handed a worker rather than left to find one: `storage.local` for the
-      // settings the snapshot is merged into and the diagnostics run it writes, and the
-      // network for the two requests a repair makes. Correlations stay in this worker's own
-      // state, which is what leaves the token below on every result.
       let requestCount = 0;
       const worker = background.createBackgroundWorker({
         chrome: {
@@ -328,8 +311,6 @@ exports.tests = [
             },
           },
         },
-        // The correlation token asserted below is minted from this, and so is the
-        // fingerprint on the run behind it.
         crypto: globalThis.crypto,
         fetch: async () => {
           requestCount += 1;

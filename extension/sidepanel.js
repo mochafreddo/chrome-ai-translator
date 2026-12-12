@@ -26,10 +26,6 @@ const elInlineError = hasDocument
   ? document.getElementById('inlineError')
   : null;
 
-// Inline Translation runs in the tab, and the tab keeps its own state; this decides what
-// the Inline Translation Section makes of it. Everything it needs is an argument, so the
-// section's behaviour is settled without a browser or a DOM. Which controls are on offer
-// is the rule both homes share; only the labels below are this one's own.
 function getInlineTranslationPanelViewModel({
   snapshot = null,
   controlError = '',
@@ -41,16 +37,8 @@ function getInlineTranslationPanelViewModel({
   const preparing = snapshot?.preparing === true;
   const { isActive, canStop, canRestore } =
     getInlineTranslationControlAvailability(status, snapshot?.endUnconfirmed, snapshot?.pendingRestoreCount, preparing);
-  // Start is not among the rules — it stays pressable in every status — so what the tab's
-  // status decides here is only which of the two things the label promises.
   const startText = isActive ? 'Scan visible text' : 'Translate visible text';
 
-  // Page access is granted per tab, and the panel stays open across tab switches, so the
-  // reader can arrive here on a tab the extension has never been invoked on. None of the
-  // three controls can reach it, and Inline Translation Authorization would not help — it
-  // is a separate axis, and holding it on one tab grants nothing on another. So the
-  // section dims all three and asks for the one thing that does help, rather than taking a
-  // click and reporting the failure afterwards.
   if (['content_script_not_ready', 'content_script_injection_failed', 'document.unavailable'].includes(invocationErrorCode) ||
       (!hasPageAccess && invocationErrorCode === 'settings.unavailable')) {
     return {
@@ -80,17 +68,10 @@ function getInlineTranslationPanelViewModel({
       startDisabled: true,
       stopDisabled: true,
       restoreDisabled: true,
-      // One account of one problem, in the register the reader's own gesture puts it in.
-      // A gesture this tab refused — a control pressed here, the shortcut pressed on the
-      // page — is this same missing grant met from another direction, so it changes what
-      // the guidance asks for, there now being something to try again, rather than
-      // arriving beside it as a second problem.
       statusText:
         controlError || invocationError
           ? MISSING_PAGE_ACCESS_MESSAGES.afterFailedAttempt
           : MISSING_PAGE_ACCESS_MESSAGES.beforeAnyAttempt,
-      // A tab out of reach reports nothing of its own, and the guidance above has already
-      // said everything either account would repeat.
       errorText: '',
     };
   }
@@ -101,15 +82,10 @@ function getInlineTranslationPanelViewModel({
     : '';
   return {
     startText,
-    // A tab out of reach is the one thing that dims Start, and it returned above; on a tab
-    // the section can reach, Start is pressable whatever the run is doing.
     startDisabled: false,
     stopDisabled: !canStop,
     restoreDisabled: !canRestore,
     statusText: [preparing ? 'Preparing translation…' : snapshot?.progress, restoreProgress].filter(Boolean).join('\n'),
-    // Newest first. The panel's own account of the click it just made comes ahead of a
-    // shortcut press the worker recorded before it, and a control the tab never received
-    // leaves no page state behind to report either of them.
     errorText: controlError || invocationError || snapshot?.error || '',
   };
 }
@@ -201,8 +177,6 @@ function createTabStateController({ queryActiveTab, readDocumentId, sendMessage:
     if (version === queryVersion && tabId !== tab.id) select(tab.id);
     if (tab.id !== tabId) return false;
     const currentDocument = await readDocumentId(tab.id);
-    // A newer selection wins, but a poll confirming the same tab must not swallow
-    // a button action that was waiting for its own query.
     if (version !== queryVersion) return tab.id === tabId && currentDocument === documentId;
     select(tab.id, currentDocument);
     return true;
@@ -375,7 +349,6 @@ if (hasDocument) {
   (async function init() {
     const ownWindow = await chrome.windows.getCurrent();
     ownWindowId = ownWindow.id;
-    // Subscribe before querying: activation invalidates a query already in flight.
     chrome.tabs.onActivated.addListener((info) =>
       tabState.activate(info).catch(() => {})
     );

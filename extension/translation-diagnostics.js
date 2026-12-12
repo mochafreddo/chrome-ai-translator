@@ -150,9 +150,6 @@
     return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
   }
 
-  // Reading the record back is the one thing here that neither signs nor writes: it takes
-  // the Chrome it reads through per call, keeps nothing between calls, and so stays on the
-  // module rather than moving behind a construction. The options page calls only this.
   async function loadDiagnostics(chromeApi) {
     const stored = await chromeApi.storage.local.get(null);
     const v3Ids = Array.isArray(stored[INDEX_KEY]) ? stored[INDEX_KEY] : [];
@@ -172,18 +169,6 @@
     return exportDiagnostics(runs);
   }
 
-  // Everything that signs or writes, with the crypto it signs with handed over.
-  //
-  // A construction owns the three pieces of long-lived state this half of the module runs
-  // on: the installation secret every fingerprint is keyed with, the cache of imported HMAC
-  // keys, and the promise chain that serializes writes so two runs never read the same
-  // index and write over each other. They were the module's before, which left no caller
-  // able to ask for a fresh secret and an empty cache — the position the worker was in
-  // before #42 handed it a platform. A second construction is now a second such module,
-  // carrying nothing over from the first.
-  //
-  // Chrome stays a per-call argument. Only the crypto is constructed with, because only the
-  // crypto is what a caller has to be able to substitute to see a signing failure.
   function createTranslationDiagnostics(cryptoApi = null) {
     let installSecretPromise = null;
     let storageMutation = Promise.resolve();

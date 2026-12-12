@@ -1,4 +1,3 @@
-// Sends the Session's local-diagnostic outbox, retaining one retry and final Stop flushing.
 (function exposeInlineLocalDiagnosticTransport(globalScope) {
   const inlineDiagnosticsProtocol = globalScope.ChromeAiTranslatorInlineDiagnosticsProtocol ||
     (typeof module !== 'undefined' && module.exports ? require('./inline-diagnostics-protocol') : null);

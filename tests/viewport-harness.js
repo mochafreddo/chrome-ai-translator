@@ -1,5 +1,3 @@
-// Runs the shipped viewport against a real Session without draining or charging batches.
-// Self-contained so the unbilled browser checks can evaluate the same helper in the page.
 function createViewportProbe(session, platform = globalThis,
   createViewport = globalThis.ChromeAiTranslatorInlineViewport.createInlineViewport) {
   const records = [];

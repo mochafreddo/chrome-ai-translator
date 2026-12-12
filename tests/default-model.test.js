@@ -7,8 +7,6 @@ const inlineTranslationSession = require('../extension/inline-translation-sessio
 
 const EXTENSION_DIR = path.join(__dirname, '..', 'extension');
 
-// Matches the model name only where it stands alone, so a default of `gpt-5` is not
-// reported as living inside a longer name like `gpt-5.4-mini` that merely starts with it.
 function countStandaloneMentions(source, value) {
   const pattern = new RegExp(
     `(?<![\\w.-])${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`,
@@ -22,8 +20,6 @@ exports.tests = [
   {
     name: 'agrees with the settings the worker stores when the reader has chosen none',
     async fn() {
-      // The point of the shared value: changing it there has to change what the extension
-      // actually defaults to, not merely what one more copy of the string says.
       const worker = background.createBackgroundWorker({
         chrome: { storage: { local: { async get() { return {}; } } } },
       });
@@ -49,9 +45,6 @@ exports.tests = [
   {
     name: 'is written down in exactly one place',
     fn() {
-      // Each fallback is only reached when a setting is absent, so a copy left behind after
-      // a change disagrees with the rest without anything on the screen reporting it.
-      // Nothing but a count of the homes catches that.
       const homes = fs
         .readdirSync(EXTENSION_DIR)
         .filter((file) => /\.(js|html|json)$/.test(file))

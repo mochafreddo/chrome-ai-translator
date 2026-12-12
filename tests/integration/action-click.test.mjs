@@ -1,9 +1,3 @@
-// Integration check: clicking the extension's toolbar action must reach the extension.
-//
-// Not part of `npm test`. That suite is pure Node with no browser, and folding a
-// browser-dependent check into it would make every future `npm test` depend on a
-// Chrome binary. Run this one explicitly: `npm run test:integration`.
-//
 // It guards ADR-0001. `setPanelBehavior({ openPanelOnActionClick: true })` and a
 // `chrome.action.onClicked` listener are mutually exclusive: with the former set,
 // Chrome consumes the click and the listener never runs, so no content script is
@@ -14,15 +8,6 @@
 // and Button Visibility defaults to never, so the check chooses on-invocation from the real
 // options page first. Note that the panel opening proves nothing on its own: under the
 // broken configuration Chrome opens it without the extension being involved at all.
-//
-// Requires: `agent-browser` on PATH, and network access (it drives a real page).
-//
-// The CDP gotchas this check ran into are written up in and handled by `harness.mjs`.
-// Read that header before concluding the driver is broken.
-//
-// Assertions stay at mounting and target-opening on purpose. Asserting on translation
-// output would need an API key and turn a structural check into a billed one; that is
-// `inline-translation.live.test.mjs`, which is a separate command for that reason.
 
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -85,9 +70,6 @@ async function main() {
     const value = await evaluate("Boolean(document.getElementById('chrome-ai-translator-inline'))", 500);
     return typeof value === 'boolean' ? value : null;
   };
-  // Unfiltered, for the target-type reason in the harness header. Asserted before the click
-  // as well as after: the session is reused by name, so a run interrupted with the panel
-  // open would otherwise satisfy the after-check without the click having done anything.
   const sidePanelOpen = async () => {
     const response = await ctx.cdp.send('Target.getTargets', {}, undefined, 500);
     if (response.__error || response.__timeout || !Array.isArray(response.targetInfos)) return null;
@@ -114,8 +96,6 @@ async function main() {
 
   check('side panel opens after the click', panelOpened);
 
-  // Choosing on-invocation through the real options page, rather than writing the setting
-  // directly, is also the only check that the control saves what the worker reads.
   await navigate(`chrome-extension://${ctx.extension.id}/options.html`);
   const chosen = await evaluate(`(async () => {
     const choice = document.querySelector('input[name="buttonVisibility"][value="onInvocation"]');

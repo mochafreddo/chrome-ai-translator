@@ -1,16 +1,3 @@
-// Unbilled Chrome check: a valid disclosure summary and the renderer-wrapped
-// leading-summary form are collected, applied, and restored without replacing
-// the existing summary element or breaking disclosure behaviour.
-//
-// Not part of `npm test`. That suite is pure Node with no browser. Not part of
-// `test:integration` either: that command guards ADR-0001's action click, and folding
-// a disclosure DOM check into it would mix two reasons to launch Chrome. Run this one
-// explicitly: `npm run test:integration:disclosure-summary`.
-//
-// Assertions stay at collection ownership, apply, toggle, and restore. A model request
-// would not test the decision being changed — the defect is local and pre-request —
-// which is why this check never reads an API key.
-
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';

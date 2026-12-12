@@ -1,6 +1,3 @@
-// Unbilled preflight regression on a local table fixture and public GitHub skill pages.
-// No API key is read and no model request is sent. Run explicitly with
-// `npm run test:integration:github-skill-page`.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';

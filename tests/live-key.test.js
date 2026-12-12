@@ -1,19 +1,3 @@
-// The live check's key handling, checked without a browser and without a real key.
-//
-// live-key.mjs is the one module whose job is that a real secret passing through it goes to
-// the right provider and does not stay behind. Both of those are properties of plain
-// functions, so they are checkable here rather than only inside a billed run -- which is the
-// only place they were checkable before.
-//
-// Nothing here asks the module for a key value: the only thing it exports about selection is
-// the name, and what the module typed into the options page is read back out of the page it
-// was handed. A check that could print the key would be the leak it is checking for.
-//
-// The module is ESM and this suite is CommonJS, so it comes in through a dynamic import.
-// Importing it pulls in harness.mjs, which does nothing at import time: no browser is
-// launched, nothing is spawned, and `npm test` stays browser-free. That is the condition on
-// this check living in this tier -- see tests/README.md.
-
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -22,8 +6,6 @@ const path = require('node:path');
 
 const liveKey = () => import('./integration/live-key.mjs');
 
-// Values that are obviously not keys, but are shaped like them. `sk-ant-` is the point of the
-// foreign-key checks: it satisfies any test on the value that `sk-` would.
 const OPENAI_SHAPED = 'sk-notarealkey000';
 const ANTHROPIC_SHAPED = 'sk-ant-notarealkey000';
 const OPENROUTER_SHAPED = 'sk-or-notarealkey000';
@@ -39,10 +21,6 @@ function withEnvFile(contents, fn) {
   }
 }
 
-// Stands in for the CDP page. Keeps every expression it was asked to evaluate, so what the
-// module typed into the options page is checkable from the page's side rather than from the
-// module's; and lets the save fail on demand, so the clearing can be checked on the path
-// where nothing after the save ran.
 function fakePage({ failSave = false, service = 'openai', remaining = {} } = {}) {
   const driven = [];
   const evaluated = [];
@@ -51,7 +29,6 @@ function fakePage({ failSave = false, service = 'openai', remaining = {} } = {})
   return {
     driven,
     cleanupResults,
-    // Every key-shaped run of characters the module ever typed into the page.
     typed: () => evaluated.join('\n').match(/sk-[A-Za-z0-9-]+/g) || [],
     stored: () => stored,
     async navigate(url) {
@@ -59,9 +36,6 @@ function fakePage({ failSave = false, service = 'openai', remaining = {} } = {})
     },
     async evaluate(source) {
       evaluated.push(source);
-      // Order matters: the save expression reads storage too, so the buttons are matched
-      // first. An expression matching none of them is a driving surface this fake does not
-      // know about, and silently answering undefined would hide it.
       if (source.includes('.disabled === false')) {
         driven.push('settings ready');
         return true;
@@ -166,10 +140,8 @@ exports.tests = [
       const { apiKeyName } = await liveKey();
       withEnvFile(`ANTHROPIC_API_KEY=${ANTHROPIC_SHAPED}\n`, (envPath) => {
         assert.throws(() => apiKeyName(envPath), (error) => {
-          // The names it saw, so the fix is one line rather than a hunt.
           assert.match(error.message, /ANTHROPIC_API_KEY/);
           assert.match(error.message, /OPENAI_API_KEY/);
-          // And never the value, whatever else the message says.
           assert.equal(error.message.includes('notarealkey'), false);
           return true;
         });
@@ -180,8 +152,6 @@ exports.tests = [
     name: 'refuses a key whose name says nothing about whose it is',
     async fn() {
       const { apiKeyName } = await liveKey();
-      // API_KEY was accepted once. It cannot tell an OpenAI key from any other vendor's, which
-      // is the whole bug, so it names no provider and is not accepted.
       withEnvFile(`API_KEY=${ANTHROPIC_SHAPED}\n`, (envPath) => {
         assert.throws(() => apiKeyName(envPath), (error) => {
           assert.match(error.message, /API_KEY/);
@@ -203,8 +173,6 @@ exports.tests = [
     name: 'types only the provider key into the options page',
     async fn() {
       const { withApiKey } = await liveKey();
-      // Both present, and only one of them may reach the page: this is the run that used to
-      // send an Anthropic key to api.openai.com.
       await withEnvFile(`ANTHROPIC_API_KEY=${ANTHROPIC_SHAPED}\nOPENAI_API_KEY=${OPENAI_SHAPED}\n`, async (envPath) => {
         const page = fakePage();
         await withApiKey(withApiKeyArgs(page, envPath), async () => {});
@@ -237,9 +205,6 @@ exports.tests = [
     async fn() {
       const { withApiKey } = await liveKey();
       await withEnvFile(`OPENAI_API_KEY=${OPENAI_SHAPED}\n`, async (envPath) => {
-        // The failure the header promises the `finally` protects against: a throw between the
-        // key reaching the profile and the run starting. With the save outside the `try` this
-        // left a real key behind and reported nothing.
         const page = fakePage({ failSave: true });
         const cleared = [];
         let ran = false;
@@ -269,9 +234,6 @@ exports.tests = [
           seen.push(JSON.stringify(saved));
           return saved;
         });
-        // What the callback gets says whether a key is there, never which one -- and the key
-        // was typed into the page, so a value leaking out here would have to come from the
-        // module rather than from this file's own fixture.
         assert.equal(JSON.stringify(result).includes(OPENAI_SHAPED), false);
         assert.equal(seen.join('').includes(OPENAI_SHAPED), false);
         assert.ok(page.driven.includes('clear'));

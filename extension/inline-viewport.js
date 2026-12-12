@@ -1,5 +1,3 @@
-// One Inline Translation Operation's viewport: discovery, scan continuation and watchers.
-// Session owns the admitted Semantic Blocks; the caller owns requests and diagnostics.
 (function exposeInlineViewport(globalScope) {
   'use strict';
 
@@ -230,7 +228,6 @@
         const range = platform.document.createRange();
         range.selectNodeContents(textNode);
         const fragments = range.getClientRects();
-        // TODO: #164 - Split large clipped ranges if prose beyond the structure limit needs deferred inspection.
         for (let index = 0; index < fragments.length && index < inlineBlockCodec.MAX_STRUCTURE_NODES; index += 1) {
           const rect = fragments[index];
           const left = Math.max(clip.left, rect.left);

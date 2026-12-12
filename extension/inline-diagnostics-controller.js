@@ -122,7 +122,7 @@
       for (const key of ['recordCost', 'sessionCost', 'limit']) {
         if (Number.isFinite(entry.evidence?.[key])) evidence[key] = Math.max(0, Number(entry.evidence[key]));
       }
-      const localRejection = protocol.serializeLocalRejection?.(entry.localRejection);
+      const localRejection = protocol.serializeLocalRejection(entry.localRejection);
       diagnostics.push({
         code: entry.code,
         ...(template && contract ? { template, contract } : {}),
@@ -147,10 +147,6 @@
 
     async function mutateInlineRuntimeCorrelations(mutator) {
       const operation = inlineRuntimeCorrelationMutation.catch(() => {}).then(async () => {
-        // The namespace is asked for rather than required: a worker whose platform carries no
-        // session storage keeps its correlations in the map below and still honours a token for
-        // as long as it lives. Only surviving its own restart needs the storage. `chrome`
-        // itself is required, because every caller that gets this far already has one.
         const session = getChrome().storage?.session;
         const storedValue = session
           ? (await session.get([INLINE_RUNTIME_CORRELATION_STORAGE_KEY]))[INLINE_RUNTIME_CORRELATION_STORAGE_KEY] || {}
@@ -225,7 +221,6 @@
         });
       }
 
-      // Keep this synchronous and at the caller's existing request-counting position.
       function modelAttempt() {
         modelRequestAttempts += 1;
       }
@@ -281,7 +276,7 @@
               result.diagnostic?.structure?.codes?.length > 0
           );
           const diagnosticBlocks = problemResults.map((result) => {
-            const correlation = correlationsById.get(result.id) || {};
+            const correlation = correlationsById.get(result.id);
             return {
               diagnosticId: correlation.diagnosticId,
               sourceFingerprint: correlation.sourceFingerprint,
@@ -305,11 +300,9 @@
             summary: finalSummary,
             blocks: diagnosticBlocks,
           });
-          // A compact write cannot restore detailed diagnostics or authorize a token.
           diagnosticsPersisted = persistence.persisted;
           if (!persistence.persisted) await persistCompactFinal(finalOutcome, finalSummary);
         } catch {
-          // Diagnostics must never change an otherwise valid translation result.
           await persistCompactFinal(finalOutcome, finalSummary);
           diagnosticsPersisted = false;
         }
@@ -317,9 +310,7 @@
         if (diagnosticsPersisted) {
           try {
             issuedTokens = await issueInlineRuntimeCorrelations(
-              results
-                .filter((result) => correlationsById.has(result.id))
-                .map((result) => ({ id: result.id, metadata: correlationsById.get(result.id) })),
+              results.map((result) => ({ id: result.id, metadata: correlationsById.get(result.id) })),
               correlationContext
             );
           } catch {
@@ -405,7 +396,7 @@
             terminalCode: entry.code,
             terminalDisposition: 'reject',
             attemptCount: 1,
-            quality: { status: 'uncertain', codes: [], evidence: entry.evidence || {} },
+            quality: { status: 'uncertain', codes: [], evidence: entry.evidence },
             ...(entry.localRejection ? { localRejection: entry.localRejection } : {}),
             timeline: [{
               stage: 'local_preflight',
@@ -476,7 +467,6 @@
       });
     }
 
-    // Runtime record identity tolerates missing crypto; signing and token issuance do not.
     function createRuntimeDiagnosticId(startedAt) {
       const suffix = typeof crypto?.randomUUID === 'function'
         ? crypto.randomUUID()

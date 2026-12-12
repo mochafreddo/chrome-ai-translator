@@ -1122,7 +1122,6 @@ exports.tests = [
       assert.equal(afterChild.originalSignature, parent.originalSignature);
       assert.equal(afterChild.cacheKey, parent.cacheKey);
       assert.deepEqual(afterChild.contract, parent.contract);
-      // A token-like literal in excluded text cannot rename the parent's tokens.
       child.textContent = `⟦${parent.contract.namespace}:ATOM:A1⟧`;
       assert.deepEqual(codec.serializeBlock(block).contract, parent.contract);
       child.textContent = 'Excluded nested prose. '.repeat(10000);
@@ -1949,9 +1948,6 @@ exports.tests = [
     },
   },
   {
-    // aihero.dev's "doesn't restrict <em>what</em> commands Claude can run" has no Korean
-    // word for "what" to emphasise, and gpt-6-luna dropped the pair in 8 of 10 answers, so
-    // the block was refused and left in English. The answer below is one of those.
     name: 'applies an answer that dropped a whole emphasis pair and restores it',
     fn() {
       const { document, element, text } = createTestDocument();
@@ -2718,7 +2714,6 @@ exports.tests = [
       document.defaultView.scrollX = 0;
       document.defaultView.scrollY = 0;
       const block = element('p', text('Run '), element('code', text('npm i')), text(' now.'));
-      // Below the fold: still in the document, just not scrolled to yet.
       block.rect = {
         top: 613,
         bottom: 637,
@@ -2731,8 +2726,6 @@ exports.tests = [
 
       assert.equal(codec.serializeBlock(block).ok, true);
 
-      // Same block after scrolling past it: negative viewport top, but the
-      // page position is unchanged, so the verdict must not change either.
       document.defaultView.scrollY = 2000;
       block.rect = {
         top: -1387,

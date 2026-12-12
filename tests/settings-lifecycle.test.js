@@ -507,9 +507,6 @@ exports.tests = [
   {
     name: 'registers the content script across pages for the all-pages choice alone',
     async fn() {
-      // Registering it is what lets the button appear without the reader invoking the
-      // extension. The other two choices must leave no registration behind, or a reader who
-      // moved away from all pages would keep getting the button on every page.
       for (const [visibility, expected] of [
         ['allPages', ['inline-translator-auto-show']],
         ['onInvocation', []],
@@ -552,8 +549,6 @@ exports.tests = [
   {
     name: 'gives back access to all sites for the two choices that do not need it',
     async fn() {
-      // An install migrating off the old checkbox reaches never without the reader opening
-      // the options page, so the access the checkbox asked for has to be given back here.
       const removed = [];
 
       const chrome = {
@@ -687,7 +682,7 @@ exports.tests = [
       });
       const first = lifecycle.save({ buttonVisibility: 'never' });
       await ready;
-      granted = true; // The later Options gesture grants access before sending its save.
+      granted = true;
       const second = lifecycle.save({ buttonVisibility: 'allPages' });
       release();
       const outcomes = await Promise.all([first, second]);

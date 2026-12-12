@@ -1,8 +1,3 @@
-// Read-only regression check for the reported AI Hero skill page. It runs the
-// shipped collector and validators against the live DOM without an API key or
-// model request. Run explicitly:
-// `npm run test:integration:ai-hero-grill-with-docs`.
-
 import { readFileSync } from 'node:fs';
 import viewportHarness from '../viewport-harness.js';
 import background from '../../extension/background.js';

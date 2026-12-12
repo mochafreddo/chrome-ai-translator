@@ -58,7 +58,6 @@ function setError(text) {
 async function load() {
   const s = await getPublicSettings();
 
-  // We never show the existing key in plain text.
   elApiKey.value = '';
   elTargetLanguage.value = loadedTargetLanguage = s.targetLanguage ?? 'Korean';
   elTone.value = s.tone || 'technical';
@@ -297,8 +296,6 @@ async function runSettingsAction(action, failureMessage) {
 }
 
 if (hasDocument) {
-  // The markup names no model of its own: a placeholder still naming the model the
-  // extension defaulted to yesterday is the same quiet lie as a stale fallback.
   elModel.placeholder = DEFAULT_MODEL;
   elApiKey.addEventListener('input', () => { keyEditRevision += 1; });
   elModel.addEventListener('input', () => { openaiEdits.model = Symbol(); });

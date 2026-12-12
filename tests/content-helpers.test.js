@@ -54,9 +54,6 @@ exports.tests = [
   {
     name: 'detects code-like text conservatively',
     fn() {
-      // The predicate has one home, in the codec that already owns what a protected atom is.
-      // Asserting the identity — not just matching behaviour — is what makes every assertion
-      // below cover the codec's link-label call site as well as the content script's scan.
       assert.equal(
         helpers.isCodeLikeInlineText,
         inlineBlockCodec.isCodeLikeInlineText
@@ -161,8 +158,6 @@ exports.tests = [
   {
     name: 'carries out the panel Inline Translation controls as instructions',
     fn() {
-      // The side panel drives Inline Translation through the same channel the worker uses,
-      // so a control has one implementation whatever pressed it.
       const handlers = helpers.getDefaultInlineInstructionHandlers();
 
       for (const control of [
@@ -177,9 +172,6 @@ exports.tests = [
   {
     name: 'brings the Floating Translate Button back with its menu down, not open',
     fn() {
-      // The re-mount half of the cycle: mounting renders whatever the state says, so a
-      // button closed with its menu open would come back mid-menu if closing left it that
-      // way. This is the whole of what closing has to remember.
       const state = makeState({ menuOpen: true });
       helpers.closeFloatingTranslateButton(state);
       const remounted = helpers.getInlineTranslatorUiModel(state);

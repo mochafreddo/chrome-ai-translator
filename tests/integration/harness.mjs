@@ -1,14 +1,7 @@
-// The CDP wiring every integration check needs, in one place.
-//
-// Driving this extension from outside a browser means knowing a handful of things that
-// each look like a different failure than they are, and they used to live only as prose in
-// the header of the one check that had learned them. Prose gets read once and retyped; a
-// module gets imported. Each gotcha below is now a line of code rather than a paragraph:
-//
+// Chrome and CDP constraints for launchExtensionBrowser() and its callers.
 //   The Extensions CDP domain is gated behind a launch flag. Without
 //   --enable-unsafe-extension-debugging every Extensions.* command hangs, and the domain
-//   still appears in /json/protocol, so the hang is the only signal. launch() always
-//   passes it, and fails launch when the domain cannot answer.
+//   still appears in /json/protocol. launchExtensionBrowser() checks that it responds.
 //
 //   --extension is a global agent-browser flag and is ignored after the subcommand, so it
 //   goes before `open`.
@@ -16,27 +9,13 @@
 //   `page` and `tab` are different CDP target types and are needed for different things: a
 //   tab target has no execution context, so Runtime.evaluate against it returns undefined
 //   for everything -- including `1 + 1` -- while Extensions.triggerAction rejects anything
-//   that is not a tab. launch() returns both, and evaluating is only wired to the page.
+//   that is not a tab. launchExtensionBrowser() returns both tab and pageTarget.
 //
 //   A side panel is hosted as a `page` target, so a tab-filtered listing never contains it.
 //   findTarget() lists unfiltered for that reason.
 //
-//   Extensions.loadUnpacked, Extensions.getStorageItems and Target.createTarget all fail
-//   with "No associated browser context" under a driver-launched Chrome. So the extension
-//   is loaded at launch, a tab the driver already opened is reused, and everything is
-//   observed from the page and the target list rather than from extension storage.
-//
 //   MV3 service workers idle out in roughly 30 seconds, so probes installed in the worker
 //   are unreliable. Observe from the page side.
-//
-// Serving a check's own fixture page is here for the same reason: every check that wants a
-// page it can hold still needs the same loopback server, and the second copy of it was
-// written before this one existed.
-//
-// What does NOT belong here: assertions about translation behaviour, anything about
-// translation, and anything about API keys. This module knows how to drive a browser and
-// nothing about what is being checked -- that is what keeps one check's needs from
-// reshaping another's.
 
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -87,7 +66,6 @@ export const closeSessionBrowser = async (session) => {
   try {
     await browser(['--session', session, 'close'], 30000);
   } catch {
-    // Closing is best-effort cleanup; a driver that is already gone is not a failure.
   }
 };
 

@@ -1,13 +1,3 @@
-// The Inline Translation Session: one page visit, and what outlives each Inline Translation
-// Operation within it. The Session Budget, the translation cache buckets, the Semantic Blocks
-// the visit translated, the Inline Translation status and the operation id all live here, so
-// no operation hands any of them to the next. So does every Semantic Block state change:
-// admitting a block, taking a batch, settling it, page-change retries, stop and restore.
-//
-// The session is kept on the page's persistent inline state, so injecting the content scripts
-// again continues it. It never messages the worker: what has to be sent is in what `settle`
-// returns or in the operation's local-diagnostic outbox, and sending it is the content
-// script's job.
 (function initInlineTranslationSession(globalScope) {
   const inlineBlockCodec =
     globalScope.ChromeAiTranslatorInlineBlock ||
@@ -27,10 +17,6 @@
 
   const INLINE_MAX_RECORDS = 500;
   const INLINE_BLOCK_BATCH_MAX_CHARS = 12000;
-  // The only copy of the session cap. The worker enforces the batch and record caps and
-  // has no session of its own to measure against. See ADR-0003. Its unit is record cost, not
-  // characters, and it is charged in actual cost rather than the reserved cost the request-size
-  // caps use — see ADR-0007 for why the two costs stay apart.
   const INLINE_BLOCK_SESSION_MAX_RECORD_COST = 150000;
   const INLINE_VIEWPORT_MAX_IN_FLIGHT = 2;
 
@@ -64,9 +50,6 @@
     globalScope.ChromeAiTranslatorInlineRequest ||
     (typeof module !== 'undefined' && module.exports ? require('./inline-request.js') : {});
 
-  // One Inline Translation Operation's Semantic Blocks: its queue, its records, and the outbox
-  // of local diagnostics the content script's send-and-retry loop reads. `session` is the page
-  // visit whose Session Budget its batches are charged to, never the operation's own.
   function createOperation(
     operationId,
     translationCache = null,
@@ -95,13 +78,10 @@
     };
   }
 
-  function queueLocalDiagnostic(operation, record, code, evidence = {}, localRejection = null) {
-    if (!operation?.localDiagnostics) return;
+  function queueLocalDiagnostic(operation, code, evidence = {}, localRejection = null) {
     const sanitizedRejection = inlineDiagnosticsProtocol.serializeLocalRejection(localRejection);
     operation.localDiagnostics.push({
       code,
-      ...(typeof record?.template === 'string' ? { template: record.template } : {}),
-      ...(record?.contract ? { contract: record.contract } : {}),
       evidence,
       ...(sanitizedRejection ? { localRejection: sanitizedRejection } : {}),
     });
@@ -121,15 +101,7 @@
     return record;
   }
 
-  // The id carries the operation that minted it, so a record minted here cannot collide with
-  // one carried over from a stopped operation — those keep the ids of an earlier operation,
-  // and every operation is built for an id that was incremented first. `findRecordById`
-  // resolves `retryOf` by scanning `operation.records` for the first match, so a duplicate id
-  // there silently resolves a retry to the wrong record. Nothing else reads this format: the
-  // request preparation's `normalizeSourceBatch` asks only for a non-empty string unique within
-  // the batch, and the one place an id outlives the page is the `runId/<id>` diagnosticId,
-  // which storage checks by its `runId/` prefix alone and never parses back into a block id.
-  function createRecord(operation, blockElement, values = {}) {
+  function createRecord(operation, blockElement) {
     const record = {
       id: `b${Number(operation.operationId) || 0}-${operation.nextBlockId + 1}`,
       blockElement,
@@ -137,7 +109,6 @@
       operationId: operation.operationId,
       pageChangeRetryCount: 0,
       repair: null,
-      ...values,
     };
     operation.nextBlockId += 1;
     stampRecordSettings(operation, record);
@@ -231,10 +202,6 @@
       (!inlineBlockCodec.matchesAppliedGraph(snapshot) || inlineBlockCodec.hasResponsiveVisibilityChange(snapshot, readStyle)));
   }
 
-  // Admitting a block element: applied from the cache, queued for a request, refused locally
-  // when it cannot be serialized, or passed over when the operation already has it. Returns the
-  // record a scan counts as newly admitted, queued or refused, and null otherwise.
-
   function admitBlock(operation, blockElement, revisitInitialRejections, readStyle) {
     if (!operation?.byBlock || !blockElement?.isConnected || !inlineBlockCodec) {
       return null;
@@ -289,7 +256,7 @@
       const failedRecord = reusable ? existing : createRecord(operation, blockElement);
       failedRecord.state = 'failed';
       failedRecord.code = 'runtime.unsupported_block';
-      queueLocalDiagnostic(operation, null, failedRecord.code, {}, serialized.localRejection);
+      queueLocalDiagnostic(operation, failedRecord.code, {}, serialized.localRejection);
       return failedRecord;
     }
     const record = createQueuedRecordFromSerialized(operation, blockElement, serialized, {
@@ -321,13 +288,11 @@
     return false;
   }
 
-  // Takes the next batch under the request-size caps and the Session Budget, refusing locally
-  // any block either would never let through.
-  function takeBatch(operation, maxChars = INLINE_BLOCK_BATCH_MAX_CHARS) {
+  function takeBatch(operation) {
     if (!operation || operation.stopped || !canSubmit(operation) || operation.inFlight >= INLINE_VIEWPORT_MAX_IN_FLIGHT) {
       return [];
     }
-    const limit = Number(maxChars) || INLINE_BLOCK_BATCH_MAX_CHARS;
+    const limit = INLINE_BLOCK_BATCH_MAX_CHARS;
     const batch = [];
     let batchCost = 0;
 
@@ -346,29 +311,21 @@
         continue;
       }
       const { actualCost: cost, reservedCost } = measureRecord(record);
-      if (cost > limit) {
+      if (cost > limit || reservedCost > limit) {
         operation.queue.shift();
         record.state = 'failed';
         record.code = 'runtime.block_too_large';
-        queueLocalDiagnostic(operation, null, record.code, { recordCost: cost, limit });
+        queueLocalDiagnostic(operation, record.code, {
+          recordCost: cost > limit ? cost : reservedCost,
+          limit,
+        });
         continue;
       }
-      if (reservedCost > limit) {
-        operation.queue.shift();
-        record.state = 'failed';
-        record.code = 'runtime.block_too_large';
-        queueLocalDiagnostic(operation, null, record.code, { recordCost: reservedCost, limit });
-        continue;
-      }
-      // The session budget is charged in actual cost while the caps above stay on reserved
-      // cost. Two units for the same record in adjacent lines is deliberate: reserved cost
-      // over-counts so one request can never exceed the cap it was checked against, and a
-      // cumulative budget needs no such guarantee. See ADR-0007.
       if (operation.session.spent + cost > INLINE_BLOCK_SESSION_MAX_RECORD_COST) {
         operation.queue.shift();
         record.state = 'failed';
         record.code = 'runtime.session_too_large';
-        queueLocalDiagnostic(operation, null, record.code, {
+        queueLocalDiagnostic(operation, record.code, {
           recordCost: cost,
           sessionCost: operation.session.spent,
           limit: INLINE_BLOCK_SESSION_MAX_RECORD_COST,
@@ -380,7 +337,7 @@
         operation.queue.shift();
         record.state = 'failed';
         record.code = 'runtime.unsupported_block';
-        queueLocalDiagnostic(operation, null, record.code);
+        queueLocalDiagnostic(operation, record.code);
         continue;
       }
 
@@ -422,9 +379,6 @@
     return retryRecord;
   }
 
-  // `runtimeOutcomes` are the failures the page files itself, decided where each one happens:
-  // an application failure, and a changed block no retry supersedes. A worker verdict and a
-  // missing result are the worker's to record, so those records only release their tokens.
   function applyResults(records, results, operationId, operation = null) {
     const byId = new Map((results || []).map((result) => [result.id, result]));
     const runtimeOutcomes = [];
@@ -500,7 +454,6 @@
     return runtimeOutcomes;
   }
 
-  // A batch whose request failed outright has no results to say what became of each record.
   function failBatch(records, operation) {
     for (const record of records || []) {
       if (record.operationId === operation.operationId && record.state === 'translating' &&
@@ -511,15 +464,6 @@
     }
   }
 
-  // A repair with prior-answer context reports its actual record cost; other repairs retain
-  // the source-record approximation in ADR-0007. The worker reports `attemptCount`, and
-  // this may only be read where a request actually came back: `attemptCount` is written into
-  // the translation cache and replayed out of it, so a cached block presents a 2 for a repair
-  // that happened in an earlier session with nothing sent for it now. See ADR-0007.
-  //
-  // The 2 is exact rather than `>= 2` because the worker sends at most two requests per record
-  // and reports nothing else. If a third attempt is ever added, this charge has to be revisited
-  // rather than silently counting it as the second.
   function chargeRepairs(session, records, response) {
     if (!response?.ok || !Array.isArray(response.results)) return;
     const byId = new Map(response.results.map((result) => [result?.id, result]));
@@ -571,38 +515,27 @@
     positions.forEach((position, index) => { operation.queue[position] = firstAttempts[index]; });
   }
 
-  function resetQueue(operation) {
+  function resetQueuedFirstAttempts(operation) {
     if (!operation?.queue?.length) return;
 
     const retained = [];
     for (const record of operation.queue) {
-      if (record?.state === 'queued') {
-        // `retryOf` is what makes a queued record a page-change retry, and a retry is kept
-        // rather than reset: the block it superseded is still waiting on it.
-        if (record.retryOf) {
-          retained.push(record);
-          continue;
-        }
+      if (record?.state === 'queued' && !record.retryOf) {
         record.state = 'original';
-        continue;
+      } else {
+        retained.push(record);
       }
-      retained.push(record);
     }
     operation.queue = retained;
   }
 
-  // Ends an operation's work: nothing queued will be sent and no retry will run.
   function stopOperation(operation) {
-    // Emptying the queue below discards every queued retry, so a queued retry cancels here
-    // just as an in-flight one does and has to release the record it superseded. This must
-    // run before `resetQueue`, which retains a queued Semantic Block retry rather than
-    // clearing its supersession.
     for (const record of operation.records) {
       if (record?.retryOf && (record.state === 'queued' || record.state === 'translating')) {
         clearRetrySupersession(operation, record);
       }
     }
-    resetQueue(operation);
+    resetQueuedFirstAttempts(operation);
     operation.stopped = true;
     operation.queue = [];
   }
@@ -629,8 +562,6 @@
     return counts;
   }
 
-  // The exact `runtime.*` codes that have a category of their own. Any other runtime code,
-  // an application failure's codec code among them, reads as a failed request.
   const RUNTIME_CODE_CATEGORIES = Object.freeze({
     'runtime.page_changed': 'page_changed',
     'runtime.apply_failed': 'application_failed',
@@ -707,7 +638,6 @@
     return RUNTIME_CODE_CATEGORIES[code] || 'request_failed';
   }
 
-  // The reason summary: why part of an operation will not finish, one line per cause.
   function getTerminalReason(records) {
     const counts = new Map();
     for (const record of records || []) {
@@ -743,8 +673,6 @@
     let session;
     let operation = null;
 
-    // The translated records of the operation that is ending join what the visit has
-    // translated.
     function keepTranslated() {
       const seen = new Set(translatedRecords);
       for (const record of operation.records) {
@@ -821,7 +749,6 @@
       return operationId;
     }
 
-    // A second Stop, with the operation already ended, has nothing to end.
     function stop() {
       stopOperation(operation);
       keepTranslated();
@@ -837,9 +764,6 @@
       const restoredBlocks = new Set();
       pendingRestores.clear();
       for (const record of [...new Set([...translatedRecords, ...operation.records])]) {
-        // A record with no snapshot never reached the page — a block that could not be
-        // serialized is one — so there is nothing to put back, but it still goes back to
-        // `original` along with the rest.
         const blockElement = record.snapshot?.blockElement;
         if (
           blockElement &&
@@ -896,8 +820,6 @@
       try {
         runtimeOutcomes = applyResults(records, response.results, batchOperationId, operation);
       } catch {
-        // An answer the page could not settle reads as a failed request, as one that never
-        // came back does, rather than leaving its blocks pending for good.
         failBatch(records, operation);
         return { runtimeOutcomes: [], releaseTokens: [], diagnosticsUnavailable: false };
       }
@@ -931,7 +853,7 @@
       pauseRoot() { operation.rootDetached = true; },
       selectRoot(root, isEligibleElement) {
         if (operation.articleRoot === root && !operation.rootDetached) return false;
-        resetQueue(operation);
+        resetQueuedFirstAttempts(operation);
         operation.articleRoot = root;
         operation.isEligibleElement = isEligibleElement;
         operation.rootDetached = false;
@@ -989,7 +911,7 @@
       },
       settle,
       orderPending: () => orderPending(operation),
-      resetQueue: () => resetQueue(operation),
+      resetQueue: () => resetQueuedFirstAttempts(operation),
       progress: () => ({
         counts: getStatusCounts(operation.records),
         reason: getTerminalReason(operation.records),

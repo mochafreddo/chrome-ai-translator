@@ -1,5 +1,3 @@
-// Unbilled collection, deterministic apply, and exact restore on a local fixture
-// and the reported page. No key is read and no model request is sent.
 import { readFileSync } from 'node:fs';
 import viewportHarness from '../viewport-harness.js';
 import domTree from '../dom-tree.js';

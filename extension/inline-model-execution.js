@@ -353,7 +353,7 @@
         'Translation response is missing translations'
       );
     }
-    const expected = new Map((records || []).map((record) => [record.id, record]));
+    const expected = new Set(records.map((record) => record.id));
     const returned = new Map();
     for (const item of parsed.translations) {
       if (!expected.has(item?.id)) {
@@ -367,14 +367,14 @@
       }
       returned.set(item.id, item);
     }
-    for (const record of records || []) {
+    for (const record of records) {
       if (!returned.has(record.id)) {
         throw validationError(PROTOCOL_CODES.MISSING_ID, 'Missing translation id');
       }
     }
     return {
       protocol: { status: 'valid', codes: [] },
-      records: (records || []).map((record) => {
+      records: records.map((record) => {
         const { template, preservedExpressions, namesOnly } = returned.get(record.id);
         const structureValidation = inlineTemplate.validateTranslatedTemplate(
           template,

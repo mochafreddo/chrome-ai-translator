@@ -1,6 +1,3 @@
-// The Placeholder Token contract, checked once because it is decided once.
-//
-
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -76,8 +73,6 @@ exports.tests = [
         placeholderTokens.findCountFailure(`${answer}${tokens[2].value}`, tokens),
         'token_duplicate'
       );
-      // An answer with both wrong is named by whichever token the enumeration reaches first,
-      // which is the order the entries were minted in.
       assert.equal(
         placeholderTokens.findCountFailure(
           `${answer.replace(tokens[2].value, '')}${tokens[0].value}`,
@@ -97,13 +92,8 @@ exports.tests = [
 
       assert.equal(residue(answer), false);
       assert.equal(residue(`${answer}⟦${NS}:ATOM:A999⟧`), true);
-      // The unterminated shape, which is the one a token-shaped pattern misses and the reason
-      // this question is asked of the residue rather than of the answer.
       assert.equal(residue(`${answer}⟦${NS}:ATOM:A999`), true);
-      // Another request's namespace is somebody else's business, and a token-shaped literal
-      // the page itself contained is not an invention at all.
       assert.equal(residue(`${answer}⟦FORGED:ATOM:X1⟧`), false);
-      // A request with no namespace has no namespace to invent in.
       assert.equal(residue(`${answer}⟦:ATOM:A999⟧`, ''), false);
     },
   },
@@ -151,8 +141,6 @@ exports.tests = [
         refusal(`${close.value}읽기${open.value}${atom.value}`),
         'token_nesting_invalid'
       );
-      // Two pairs interleaved rather than nested: the inner close reaches a parent that is not
-      // its own entry.
       const second = {
         id: 'W2',
         kind: 'wrapper',
@@ -187,8 +175,6 @@ exports.tests = [
         closeToken: `⟦${NS}:CLOSE:W2⟧`,
       };
       const tokens = enumerate([outer, inner], classifyInlineEntry);
-      // Both pairs are balanced and properly nested. What is wrong is that the inner one came
-      // back beside its old parent instead of inside it.
       const moved = `${outer.openToken}문서${outer.closeToken}${inner.openToken}가이드${inner.closeToken}`;
 
       assert.equal(

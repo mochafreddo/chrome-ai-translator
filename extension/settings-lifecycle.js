@@ -30,9 +30,6 @@
     }
     merged.service = getEffectiveModelSettings(merged).service;
     merged.model = normalizeOpenAIModel(merged.model) || DEFAULT_MODEL;
-    // Reading settings is the one place the older `inlineAutoShow` boolean can still arrive
-    // from storage, so it is the place it stops being visible: nothing downstream, and
-    // nothing written back, knows about it.
     merged.buttonVisibility = readButtonVisibility(partial);
     return merged;
   }
@@ -74,8 +71,6 @@
       if (requestsAllPages) {
         allPagesAccessGeneration = generation;
       }
-      // Read inside the ordered mutation: queued saves and install normalization must see
-      // completed writes, and a failed storage operation must leave later requests usable.
       const nextMutation = settingsMutation.catch(() => {}).then(async () => {
         const current = await read();
         const next = mergeSettingsWithExisting(current, settings);
@@ -136,8 +131,6 @@
     }
 
     async function syncButtonVisibilityRegistration(settings = null, generation = settingsChangeGeneration) {
-      // Startup reads after accepted writes, before joining the registration queue. Waiting
-      // inside that queue would deadlock a settings write awaiting its own registration.
       if (!settings) await settingsMutation.catch(() => {});
       const previousSync = buttonVisibilityRegistrationSync.catch(() => {});
       const nextSync = previousSync.then(() =>
@@ -164,8 +157,6 @@
       } catch {}
     }
 
-    // Brings both things the all-pages choice needs — access to every site and a content script
-    // registered across pages — into line with the choice the reader has made.
     async function syncButtonVisibilityRegistrationNow(settings = null, generation = settingsChangeGeneration) {
       const chrome = getChrome();
       const effective = settings || (await read());
@@ -173,7 +164,6 @@
 
       if (visibility !== BUTTON_VISIBILITY.ALL_PAGES) {
         await unregisterAllPagesContentScript();
-        // A newer Options gesture may have granted access while this older write waited.
         if (generation < allPagesAccessGeneration) return false;
         try { await chrome.permissions?.remove?.({ origins: ALL_SITES_ORIGINS }); } catch {}
         if (!chrome.scripting.getRegisteredContentScripts || !chrome.permissions?.contains) return false;

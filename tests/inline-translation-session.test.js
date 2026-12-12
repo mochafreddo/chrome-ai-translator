@@ -17,15 +17,12 @@ const ORIGINAL_TEXT = 'Reasoning models like GPT-5.5 use internal reasoning toke
 const TRANSLATED_TEXT = 'GPT-5.5와 같은 추론 모델은 내부 추론 토큰을 사용합니다.';
 const NOTHING = { translated: 0, partial: 0, pending: 0, changed: 0, failed: 0 };
 
-// A translation of the reasoning fixture that keeps every token its batch record was sent
-// with, the way a well-behaved model answers.
 function translate(record) {
   const wrapper = record.contract.entries.find((entry) => entry.kind === 'wrapper');
   const atom = record.contract.entries.find((entry) => entry.kind === 'atom');
   return `${atom.token}와 같은 ${wrapper.openToken}추론 모델${wrapper.closeToken}은 내부 추론 토큰을 사용합니다.`;
 }
 
-// The worker's answer to a batch: one applied result per record, each overridable.
 function answer(batch, result = {}) {
   return {
     ok: true,
@@ -39,15 +36,12 @@ function answer(batch, result = {}) {
   };
 }
 
-// A reasoning fixture whose text differs from the default one, so a cache that answers for
-// one does not answer for the other.
 function otherReasoningFixture(label) {
   const fixture = createReasoningFixture();
   fixture.strong.childNodes[0].nodeValue = label;
   return { ...fixture, originalText: fixture.block.textContent };
 }
 
-// A block admitted and sent, with its answer still outstanding.
 function sendBlock(visit, fixture = createReasoningFixture()) {
   visit.admit(fixture.block);
   const batch = visit.takeBatch();
@@ -55,7 +49,6 @@ function sendBlock(visit, fixture = createReasoningFixture()) {
   return { ...fixture, batch };
 }
 
-// A block admitted, sent and translated through the session's own operations.
 function translateBlock(visit, fixture = createReasoningFixture(), result = {}) {
   const { batch } = sendBlock(visit, fixture);
   visit.settle(batch, answer(batch, result));
@@ -63,7 +56,6 @@ function translateBlock(visit, fixture = createReasoningFixture(), result = {}) 
   return fixture;
 }
 
-// Restated deliberately: importing the cap would hide an accidental limit change.
 const SESSION_BUDGET = 150000;
 
 function paragraph(length) {
@@ -73,12 +65,10 @@ function paragraph(length) {
   return block;
 }
 
-// Spend through the same serialized paragraphs as the page, settling each request so the
-// next can run. A failed request still costs its initial submission and populates no cache.
 function spend(visit, cost) {
   while (cost > 0) {
     const next = Math.min(4000, cost);
-    visit.admit(paragraph(next - 6)); // empty atoms and null repair contribute six bytes
+    visit.admit(paragraph(next - 6));
     const batch = visit.takeBatch();
     assert.equal(batch.length, 1, 'a paragraph within the remaining budget is admitted');
     visit.settle(batch, null);
@@ -87,7 +77,6 @@ function spend(visit, cost) {
 }
 
 function assertRemainingBudget(visit, cost) {
-  // End the operation to isolate the probe from pending records and cached results.
   visit.stop();
   visit.begin(JAPANESE);
   if (cost > 0) spend(visit, cost);
@@ -421,7 +410,6 @@ exports.tests = [
     fn() {
       const visit = session.createInlineTranslationSession();
       visit.begin(KOREAN);
-      // Synthetic reconstruction of the measured page's approximate shape, using real paragraphs.
       const lengths = [...Array(213).fill(36), ...Array(29).fill(30), ...Array(23).fill(55), ...Array(91).fill(303)];
       const blocks = lengths.map(paragraph);
       for (const block of blocks) visit.admit(block);
@@ -429,8 +417,6 @@ exports.tests = [
       assert.equal(taken.length, 356);
       assert.equal(taken.reduce((sum, record) => sum + record.template.length, 0), 37376);
       assert.equal(taken.reduce((sum, record) => sum + requestPreparation.measureRecord(record).actualCost, 0), 39512);
-      // Each ASCII template contributes its 23-character JSON property wrapper;
-      // the reconstruction's 303-character maximum stays below both context caps.
       assert.equal(taken.reduce((sum, record) => sum + requestPreparation.measureRecord(record).reservedCost, 0), 208388);
       assert.deepEqual(visit.progress(), { counts: { ...NOTHING, translated: 356 }, reason: '' });
       assert.equal(blocks.every(block => block.textContent === '번역한 문장입니다.'), true);
@@ -575,7 +561,6 @@ exports.tests = [
       visit.admit(failed.block);
       visit.admit(sibling.block);
       const batch = visit.takeBatch();
-      // Fault at the DOM boundary: the page refuses the codec's replacement.
       failed.block.replaceChildren = () => { throw new Error('page refused update'); };
       const settled = visit.settle(batch, answer(batch, { correlationToken: 'apply-token' }));
       assert.deepEqual(settled.runtimeOutcomes, [{ code: 'runtime.apply_failed', correlationToken: 'apply-token' }]);
@@ -610,7 +595,6 @@ exports.tests = [
       spend(visit, SESSION_BUDGET - 6000);
       visit.restore();
       visit.begin(KOREAN);
-      // Produce the categories out of display order, including two partial translations.
       for (const terminalCode of ['protocol.invalid_json', 'structure.token_missing', 'quality.target_language_missing', 'quality.english_residue', 'quality.english_residue']) {
         const fixture = sendBlock(visit, otherReasoningFixture(`${terminalCode} ${visit.progress().counts.partial}`));
         visit.settle(fixture.batch, answer(fixture.batch, {
@@ -629,7 +613,7 @@ exports.tests = [
       document.body.appendChild(unsupported);
       visit.admit(unsupported);
       visit.admit(paragraph(7000));
-      visit.admit(paragraph(5000)); // exceeds the remaining Session Budget
+      visit.admit(paragraph(5000));
       visit.takeBatch();
       visit.settle(sendBlock(visit, otherReasoningFixture('Failed request')).batch, null);
       assert.equal(visit.progress().reason, [
@@ -681,7 +665,6 @@ exports.tests = [
       assert.equal(stopped > first, true);
       assert.equal(visit.operationId, stopped);
       assert.equal(visit.status, 'stopped');
-      // A second Stop has no operation left to end.
       assert.equal(visit.stop(), stopped);
 
       const second = visit.begin(KOREAN);
@@ -701,12 +684,10 @@ exports.tests = [
       const { block } = translateBlock(visit);
       visit.stop();
 
-      // The API key is not a translation setting, so it does not change what carries over.
       visit.begin({ ...KOREAN, apiKey: 'other' });
 
       assert.deepEqual(visit.progress().counts, { ...NOTHING, translated: 1 });
       assert.equal(block.textContent, TRANSLATED_TEXT);
-      // Already translated, so a rescan that reaches it again sends nothing.
       assert.equal(visit.admit(block), null);
       assert.deepEqual(visit.takeBatch(), []);
     },
@@ -725,7 +706,6 @@ exports.tests = [
       assert.equal(block.textContent, ORIGINAL_TEXT);
       assert.equal(block.childNodes[0], strong);
       assert.equal(block.childNodes[2], link);
-      // The Korean translation is not the answer under Japanese, so the block is sent again.
       visit.admit(block);
       assert.equal(visit.takeBatch().length, 1);
     },
@@ -749,7 +729,6 @@ exports.tests = [
       assert.equal(current.block.textContent, current.originalText);
       assert.equal(queued.block.textContent, queued.originalText);
       assert.deepEqual(visit.progress().counts, NOTHING);
-      // Nothing restored is carried into the next operation.
       visit.begin(KOREAN);
       assert.deepEqual(visit.progress().counts, NOTHING);
     },
@@ -762,7 +741,6 @@ exports.tests = [
       const { block } = translateBlock(visit);
       visit.restore();
 
-      // Only the settings the translation was made under answer for it from the cache.
       for (const settings of [
         { ...KOREAN, targetLanguage: 'Japanese' },
         { ...KOREAN, tone: 'natural' },
@@ -785,7 +763,6 @@ exports.tests = [
     fn() {
       const visit = session.createInlineTranslationSession();
       visit.begin(KOREAN);
-      // A repaired answer: the cache replays its attempt count, but nothing is sent for it now.
       const { block, batch } = sendBlock(visit);
       const initialCost = requestPreparation.measureRecord(batch[0]).actualCost;
       const repairCost = initialCost + 31;
@@ -808,7 +785,6 @@ exports.tests = [
     name: 'refuses a block too large for one request without sending it',
     fn() {
       const { document, element, text } = createTestDocument();
-      // Under the request cap in actual cost, over it once the repair is reserved.
       const block = element('p', text('An article sentence with ordinary prose. '.repeat(175)));
       document.body.appendChild(block);
       const visit = session.createInlineTranslationSession();
@@ -848,7 +824,6 @@ exports.tests = [
         evidence: {},
         localRejection: { reason: 'nested_semantic_block', tag: 'P' },
       }]);
-      // A rescan that reaches the block again does not refuse it a second time.
       assert.equal(visit.admit(block), null);
       assert.equal(visit.outbox.length, 1);
     },
@@ -860,7 +835,6 @@ exports.tests = [
         const visit = session.createInlineTranslationSession();
         visit.begin(KOREAN);
         const { batch } = sendBlock(visit);
-        // A fresh visit has been charged for exactly this one record so far.
         const recordCost = requestPreparation.measureRecord(batch[0]).actualCost;
         assert.equal(recordCost > 0, true);
 
@@ -922,7 +896,6 @@ exports.tests = [
         answer(batch, { attemptCount: 2, correlationToken: 'late-token' })
       );
 
-      // The repair was sent whatever the reader did since, so the page visit pays for it.
       assert.deepEqual(settled, {
         runtimeOutcomes: [],
         releaseTokens: ['late-token'],
@@ -980,7 +953,6 @@ exports.tests = [
         codec.applyTranslatedTemplate = previousApplyTranslatedTemplate;
       }
       assert.deepEqual(visit.progress().counts, { ...NOTHING, failed: 1 });
-      // The request it ended no longer holds one of the two places in flight.
       sendBlock(visit, otherReasoningFixture('Next reasoning models'));
       sendBlock(visit, otherReasoningFixture('Last reasoning models'));
     },
@@ -996,7 +968,6 @@ exports.tests = [
 
       assert.deepEqual(visit.takeBatch(), []);
 
-      // A malformed entry among the results settles like any other answer.
       visit.settle(first.batch, { ok: true, results: [null] });
       assert.equal(visit.takeBatch().length, 1);
       assert.deepEqual(visit.progress().counts, { ...NOTHING, pending: 2, failed: 1 });
@@ -1012,7 +983,6 @@ exports.tests = [
 
       const first = visit.settle(batch, answer(batch, { correlationToken: 'first' }));
 
-      // The retry answers for the change, so the page files nothing for it.
       assert.deepEqual(first, { runtimeOutcomes: [], releaseTokens: ['first'], diagnosticsUnavailable: false });
       assert.deepEqual(visit.progress(), { counts: { ...NOTHING, pending: 1 }, reason: '' });
       const retry = visit.takeBatch();
@@ -1067,9 +1037,6 @@ exports.tests = [
       });
     },
   })),
-  // What settling returns for the page to file, per outcome. The worker has already recorded
-  // its own verdicts and the results it could not produce, so those only release their
-  // tokens; the page files an application failure and a change no retry supersedes.
   ...[
     {
       name: 'an application failure',

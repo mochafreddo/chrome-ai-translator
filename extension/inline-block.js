@@ -89,11 +89,6 @@
   const MAX_STRUCTURE_DEPTH = 256;
   const MAX_FINGERPRINT_CHARS = 120000;
 
-  // Code-like inline text — a URL, a filename, a flag, a shell command, a dotted identifier
-  // — is text a translator would corrupt rather than translate. Two callers ask: this codec,
-  // deciding whether a link label is a protected atom, and the content script, deciding
-  // whether a candidate text node is worth scanning at all. It lives here because the codec
-  // already owns what a protected atom is, and one home is what keeps the two answers equal.
   function isCodeLikeInlineText(text, allowUppercaseProse = false) {
     const value = String(text || '').trim();
     if (!value) return true;
@@ -303,7 +298,6 @@
       isInertPageNode(children[0], HEADING_ICON_TAGS);
   }
 
-  // TODO: #59 - Interior controls need a stable prose anchor before they can be supported.
   function isHeadingControl(node, block) {
     if (!/^H[1-6]$/.test(getTagName(block))) return false;
     const id = getAttribute(block, 'id');
@@ -716,10 +710,6 @@
     }
   }
 
-  // Responsive title controls commonly render their compact and full labels as
-  // sibling spans and let a media query display exactly one. This deliberately
-  // recognizes only that label-group shape: arbitrary hidden prose elsewhere
-  // remains unsupported, as do labels with accessibility or action semantics.
   function getResponsiveVisibleLabel(node) {
     if (
       getTagName(node) !== 'SPAN' ||
@@ -875,7 +865,6 @@
         continue;
       }
       if (item.depth > MAX_STRUCTURE_DEPTH) return null;
-      // Attribute-driven paragraph boundaries can change without replacing a node.
       if (isSemanticBlockElement(current) && !append('BLOCK:')) return null;
       if (!append(`${getTagName(current)}[`)) return null;
       const children = current.childNodes || [];
@@ -1139,8 +1128,6 @@
         .map((child) => visit(child, id))
         .join('');
       if ((tagName === 'A' || anchoredWrapper) && proseTextNodes > textCount) entry.requiresText = true;
-      // Droppable only when it wraps visible text and nothing else: an empty <i> is an icon,
-      // and a wrapper holding tokens would take them with it.
       if (
         DROPPABLE_WRAPPER_TAGS.has(tagName) &&
         !anchoredWrapper &&

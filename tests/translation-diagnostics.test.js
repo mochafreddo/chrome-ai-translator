@@ -1,10 +1,6 @@
 const assert = require('node:assert/strict');
 const diagnostics = require('../extension/translation-diagnostics.js');
 
-// A signing, writing diagnostics module built with the platform's own crypto. Built per
-// check rather than once for the file, because the installation secret, the imported-key
-// cache and the write chain belong to a construction: a check that wants a fresh secret and
-// an empty cache asks for one here instead of reaching into the module for them.
 function createDiagnostics(cryptoApi = globalThis.crypto) {
   return diagnostics.createTranslationDiagnostics(cryptoApi);
 }
@@ -309,10 +305,6 @@ exports.tests = [
     },
   },
   {
-    // A failed import must not poison the key cache: the second call has to try again rather
-    // than await the rejection the first one left behind. The crypto that fails once is
-    // handed over rather than patched onto the global one, so nothing outside this check
-    // sees it and nothing has to be put back afterwards.
     name: 'retries a transient HMAC key import failure',
     async fn() {
       let calls = 0;
@@ -334,10 +326,6 @@ exports.tests = [
     },
   },
   {
-    // Two constructions share nothing. The first imports a key for the secret Chrome kept
-    // and caches it; the second is built with a crypto that cannot import one at all and
-    // has to fail on its own account, which it only does if the cache and the secret went
-    // with the construction rather than staying on the module.
     name: 'gives each construction its own installation secret and key cache',
     async fn() {
       const stored = {};
@@ -363,9 +351,6 @@ exports.tests = [
     },
   },
   {
-    // The contract, stated the way the worker's platform states it: a construction handed no
-    // crypto says which piece it was built without rather than failing on an undefined
-    // property several frames further in.
     name: 'says what a construction with no crypto was built without',
     async fn() {
       const chromeApi = { storage: { local: {
@@ -534,8 +519,6 @@ exports.tests = [
   {
     name: 'stamps the schema version on an export with no runs',
     fn() {
-      // The options page hands the export straight to the clipboard and to a file, so an
-      // empty export still has to say which schema a reader is looking at.
       assert.equal(diagnostics.exportDiagnostics([]).schemaVersion, 3);
     },
   },

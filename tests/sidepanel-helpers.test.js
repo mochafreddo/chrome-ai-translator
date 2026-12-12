@@ -3,8 +3,6 @@ const helpers = require('../extension/sidepanel.js');
 const background = require('../extension/background.js');
 const { createTestDocument } = require('./inline-block.test');
 
-// The one thing the reader has to do to put a tab within reach, in the words both the panel
-// and a failed injection are expected to use.
 const MISSING_ACCESS_VOCABULARY =
   'The extension does not have access to this tab. Click the extension icon on this tab';
 
@@ -13,8 +11,6 @@ exports.tests = [
   {
     name: 'offers Inline Translation from a state the panel has not heard about yet',
     fn() {
-      // The panel opens before it has asked the tab anything, and the reader may press a
-      // control in that gap. Nothing is under way, so starting is the only thing on offer.
       const model = helpers.getInlineTranslationPanelViewModel();
 
       assert.equal(model.startText, 'Translate visible text');
@@ -53,16 +49,8 @@ exports.tests = [
   {
     name: 'offers no Inline Translation control on a tab it cannot reach',
     fn() {
-      // Page access is granted per tab and the panel outlives the tab it opened on. None of
-      // the three controls can reach a tab the extension has not been invoked on, so the
-      // section dims all three and says what to do instead of taking a click that cannot
-      // succeed.
       const model = helpers.getInlineTranslationPanelViewModel({
         hasPageAccess: false,
-        // Whatever the panel last heard was about a tab it can still reach; this one has
-        // told it nothing, and the guidance is the whole account of why. A shortcut press
-        // this tab refused is the same missing grant read from a third direction, and
-        // three accounts of one problem read no better than two.
         controlError: 'Inline translation did not answer on this tab.',
         invocationError: 'Click the extension icon on this tab, then try again.',
       });
@@ -77,10 +65,6 @@ exports.tests = [
   {
     name: 'tells a tab that refused a gesture apart from one nothing has been asked of',
     fn() {
-      // The Inline Translation Shortcut is pressed on the page, so on a tab out of reach
-      // the section is the whole of what the reader sees of it. Guidance that reads the
-      // same either way would leave a refused shortcut indistinguishable from never having
-      // pressed one — which is the silence this section exists to end.
       const untouched = helpers.getInlineTranslationPanelViewModel({
         hasPageAccess: false,
       });
@@ -95,11 +79,9 @@ exports.tests = [
 
       for (const model of [untouched, refusedTheShortcut, refusedAControl]) {
         assert.equal(model.statusText.startsWith(MISSING_ACCESS_VOCABULARY), true);
-        // One account of one problem, wherever the reader arrived from.
         assert.equal(model.errorText, '');
       }
 
-      // Nothing has been pressed, so there is nothing to try again.
       assert.match(untouched.statusText, /to use these controls\.$/);
       assert.match(refusedTheShortcut.statusText, /then try again\.$/);
       assert.match(refusedAControl.statusText, /then try again\.$/);
@@ -108,9 +90,6 @@ exports.tests = [
   {
     name: 'asks for access in the words a failed injection already uses',
     fn() {
-      // The reader meets one missing grant from two directions — dimmed controls before any
-      // gesture, an injection failure after one. Two accounts of it would read as two
-      // problems.
       const guidance = helpers.getInlineTranslationPanelViewModel({
         hasPageAccess: false,
       }).statusText;
@@ -137,8 +116,6 @@ exports.tests = [
         'Open Options and paste your OpenAI API key.'
       );
 
-      // A control the tab never received has no page state to report it, so the panel's
-      // own account of the click it just made takes precedence.
       assert.equal(
         helpers.getInlineTranslationPanelViewModel({
           snapshot: { status: 'original', error: 'Stale page error.' },
@@ -151,9 +128,6 @@ exports.tests = [
   {
     name: 'shows a start the Inline Translation Shortcut could not make',
     fn() {
-      // The shortcut is not pressed in the panel, so the worker's per-tab state is the
-      // only way its outcome reaches the section — and the section is the only place
-      // Inline Translation reports.
       assert.equal(
         helpers.getInlineTranslationPanelViewModel({
           invocationError: 'Click the extension icon on this tab, then try again.',
@@ -161,8 +135,6 @@ exports.tests = [
         'Click the extension icon on this tab, then try again.'
       );
 
-      // A click the reader made in the panel is more recent than any shortcut press the
-      // panel can still be holding, and the tab's own state is older than both.
       assert.equal(
         helpers.getInlineTranslationPanelViewModel({
           snapshot: { status: 'original', error: 'Stale page error.' },
@@ -183,9 +155,6 @@ exports.tests = [
   {
     name: 'drives Inline Translation from the panel without the Floating Translate Button',
     async fn() {
-      // The whole section, exercised the way a reader would: the three controls, the
-      // progress and errors the tab reports back, and a switch to a tab that has never
-      // heard of the extension. Nothing here touches the button.
       const previousChrome = global.chrome;
       const previousDocument = global.document;
       const previousSetInterval = global.setInterval;
@@ -258,8 +227,6 @@ exports.tests = [
               return { ok: true, state: { workerEpoch: 'worker-fixture', stateSequence: 1 } };
             }
             if (message.type === 'GET_INLINE_TRANSLATION_STATE') {
-              // Nothing answers in a tab the extension has never been invoked on, which is
-              // how the worker reports one.
               if (!tabIsReachable) return { ok: false, snapshot: null };
               return { ok: true, snapshot };
             }
@@ -315,8 +282,6 @@ exports.tests = [
         assert.equal(getElement('inlineStatus').textContent, '');
         assert.equal(getElement('btnInlineRestore').disabled, true);
 
-        // An error the page reports for itself reaches the panel on the next poll, which
-        // is the only place either side shows it.
         snapshot = {
           status: 'original',
           progress: '',
@@ -330,7 +295,6 @@ exports.tests = [
           'Open Options and paste your OpenAI API key.'
         );
 
-        // A control the tab never received leaves no page state behind to report it.
         controlResponse = {
           ok: false,
           error: {
@@ -358,7 +322,6 @@ exports.tests = [
         assert.match(getElement('inlineStatus').textContent, /Click the extension icon on this tab/);
         assert.equal(getElement('inlineError').hidden, true);
 
-        // Which is what clicking the extension icon on that tab puts right.
         tabIsReachable = true;
         snapshot = { status: 'original', progress: '', error: '' };
         refreshInterval();
@@ -368,8 +331,6 @@ exports.tests = [
         assert.equal(getElement('inlineStatus').textContent, '');
         assert.equal(controls.length, 4);
 
-        // Losing and regaining access on one tab: the reader is told about the tab as it is
-        // now, not reminded of what was wrong with it before they fixed it.
         controlResponse = {
           ok: false,
           error: {

@@ -40,10 +40,6 @@ function createIncompleteResponse() {
   };
 }
 
-// Drives one request and hands back the body it carried. The two checks that use it are about
-// what goes out rather than what comes back, so the answer is fixed and the request is what is
-// kept. The network is the whole platform, because building a request reaches no Chrome
-// namespace.
 async function runTranslationRequest(request) {
   let requestBody = null;
   const worker = helpers.createBackgroundWorker({
@@ -89,28 +85,12 @@ function createTestPlainBlockRecord(id = 'b1') {
   };
 }
 
-// The settings a Semantic Block batch translates under. Every check that drives one wants the
-// same three fields — a key to send, a model to name in the run it writes, and a target
-// language its answers are judged against — so those are the default, and a check spells the
-// settings out only where the difference is its subject.
 const BLOCK_BATCH_SETTINGS = Object.freeze({
   apiKey: 'sk-test',
   model: 'gpt-5.4-mini',
   targetLanguage: 'Korean',
 });
 
-// The platform a Semantic Block batch reaches, and nothing else: `storage.local` for the
-// settings it translates under, the key its fingerprints are signed with, and the diagnostics
-// run it leaves behind, plus `runtime.getManifest` for the version that run is stamped with.
-// A batch is handed its records and hands its results straight back, so there is no tab to
-// broadcast to and no panel to open — the network is the only other thing it touches, and the
-// worker takes that as `fetch`.
-//
-// `stored` is the caller's own object, which is how a check reads back the run that was
-// written; one that only cares about the results it got lets this keep a throwaway. `session`
-// is absent unless a check is about session storage, because a worker without one holds its
-// correlations in instance state instead — see the restart below, where the difference is the
-// whole point.
 function createBlockBatchChrome({
   stored = {},
   settings = BLOCK_BATCH_SETTINGS,
@@ -144,20 +124,6 @@ function createBlockBatchChrome({
   };
 }
 
-// Hands messages to a worker the way Chrome does and collects the answers. The handler
-// returns before the work it started finishes — it returns `true` to keep the channel open
-// and calls `sendResponse` later — so a caller waits on the callback rather than on the
-// call. Every message is delivered before the wait begins, because a duplicate arriving
-// while the first is still running is itself something checked below.
-//
-// The tick bound is a deadlock guard rather than a timeout worth tuning: everything the
-// worker does under these fake platforms resolves in microtasks and immediate timers, so a
-// message unanswered after this many turns of the loop is not going to be answered. Coming
-// back short is asserted rather than returned, because a check reading only the broadcasts
-// would otherwise pass on a message that never got that far.
-//
-// The sender is where the worker reads the tab out of, so a message whose answer depends on
-// which tab sent it passes one. The panel's own messages carry no tab, which is the default.
 async function collectWorkerResponses(worker, messages, sender = {}) {
   const responses = [];
   for (const message of messages) {
@@ -1179,16 +1145,6 @@ exports.tests = [
     },
   },
   {
-    // The platform contract, and the reason every check below can name the namespaces its
-    // path touches and be believed: what a worker was handed is all it can reach. There is
-    // no global scope behind it, so a namespace left out of a platform is not quietly
-    // supplied by the one this suite happens to run in — the call fails saying which piece
-    // it was built without. Before that, a worker built with no network made this suite's
-    // one real request to api.openai.com, and a worker built with no `chrome` read whatever
-    // `global.chrome` a check in another file had left behind.
-    //
-    // This is the whole reason the platform is an argument, so it is asserted rather than
-    // assumed. Restoring either fallback fails here and nowhere else.
     name: 'reaches no platform beyond the one it was constructed with',
     async fn() {
       const worker = helpers.createBackgroundWorker();
@@ -1208,12 +1164,6 @@ exports.tests = [
         /built without chrome/
       );
 
-      // Nor is there a worker to reach without building one. Eleven of the functions this
-      // module exported were an instance's, backed by one built at import against whatever
-      // global scope it found — the same fallback, in the one place no check could hand a
-      // platform to instead. So the export surface is stated whole rather than by the names
-      // that left it: everything below either builds a worker or only reasons, and an export
-      // arriving here that needs a platform is an ambient worker come back.
       assert.deepEqual(Object.keys(helpers).sort(), [
         'INLINE_TRANSLATION_SHORTCUT_COMMAND',
         'classifyContentScriptFailure',
@@ -1312,21 +1262,6 @@ exports.tests = [
     },
   },
   {
-    // Ranked hypotheses, each changed one boundary at a time:
-    // 1. Request assembly dropped an id — falsified: the body still lists all eight.
-    // 2. Response text collection truncated JSON — falsified at parseCompletedResponse.
-    // 3. The validator mis-codes another protocol failure as missing_id — falsified
-    //    by the protocol-shape table in inline-model-execution.test.js.
-    // 4. Duplicate request ids shrink the expected set — never reaches validation;
-    //    normalizeSourceBatch refuses them first.
-    // 5. The structured-output schema does not name the batch length, so a
-    //    completed response may legally omit ids — confirmed: minItems and
-    //    maxItems now equal the batch size. A mock fetch still bypasses that
-    //    constraint, which is why this check can still go red on the original
-    //    missing-id symptom.
-    // Smallest load-bearing shape is one requested record whose translations
-    // array lacks that id (see inline-model-execution.test.js); eight is the
-    // reported size.
     name: 'fails an eight-block batch when one completed translation id is omitted',
     async fn() {
       const records = Array.from({ length: 8 }, (_, index) =>
@@ -1512,29 +1447,10 @@ exports.tests = [
     },
   },
   {
-    // The worker used to carry an `assertInlineBlockSessionBudget` and a 60,000-character
-    // `INLINE_BLOCK_MAX_SESSION_COST` that nothing called, and this suite's green check on
-    // them was the only thing making them look live. ADR-0003 gave the session cap to the
-    // content script, where `tests/content-helpers.test.js` checks it holds. What kept the
-    // pair out until now was a read of `background.js`'s own source text for their two
-    // names, because a worker that found its platform by name offered nothing else to ask:
-    // an assert kept out of `module.exports` was invisible to any assertion about the
-    // module. A worker is built now, so the guarantee is stated as behaviour instead — one
-    // worker translates six batches that cost more together than the retired cap, and every
-    // one of them is translated. A session cap re-added anywhere on this path fails here,
-    // whether it is a module constant, this instance's own accounting, or exported at all.
-    //
-    // Six batches rather than one over-long one, because the per-batch and per-record caps
-    // of 12,000 are real and stay. It is the session across batches that the worker does not
-    // account for, and one worker is what makes these six batches one session.
     name: 'leaves the Semantic Block session cap to the content script',
     async fn() {
       const RETIRED_SESSION_COST_CAP = 60000;
-      // Just under the 12,000-character record cap, so six batches cost past the retired one
-      // together and no single batch is refused for a reason this check is not about.
       const template = `Hello world. ${'word '.repeat(2377)}`.trim();
-      // One block per batch, under the same id every time: ids are unique within a batch, and
-      // six batches that differ in nothing but being six is exactly the subject here.
       const record = {
         id: 'b1',
         template,
@@ -1543,8 +1459,6 @@ exports.tests = [
           codecVersion: 1,
           namespace: 'CAT_SESSION',
           entries: [],
-          // What the codec would have written for a template this long, so the answer below
-          // is not refused for overrunning a contract the page never would have sent.
           maxOutputChars: Math.min(48000, Math.max(2000, template.length * 4)),
           requiresText: true,
         },
@@ -1552,13 +1466,7 @@ exports.tests = [
       };
       const worker = helpers.createBackgroundWorker({
         chrome: createBlockBatchChrome(),
-        // Every batch below signs a fingerprint per block and mints a correlation token, so
-        // a worker driving this path needs the crypto for both. Node's own is handed over
-        // rather than a stand-in: what these checks care about is that the run is written
-        // and correlated, not what the signature comes out as.
         crypto: globalThis.crypto,
-        // In the target language the settings name, so every batch below is applied on its
-        // merits rather than repaired for saying nothing Korean.
         fetch: async () => ({ ok: true, async json() { return createCompletedResponse(JSON.stringify({
           translations: [{ id: record.id, template: `한국어 문장입니다. ${'단어 '.repeat(200)}`.trim() }],
         })); } }),
@@ -1577,7 +1485,6 @@ exports.tests = [
         );
       }
 
-      // The batches only say something about the retired cap if they cost more than it did.
       assert.ok(
         spent > RETIRED_SESSION_COST_CAP,
         `six batches cost ${spent} characters, under the retired ${RETIRED_SESSION_COST_CAP}`
@@ -1590,11 +1497,6 @@ exports.tests = [
       const record = createBlockApiRecord();
       const requestBodies = [];
       const worker = helpers.createBackgroundWorker({
-        // Session storage that refuses the write is what leaves this batch with no
-        // correlation token to hand back: the tokens are minted into it, and a batch that
-        // cannot record where a block came from does not offer the page one to report under.
-        // Everything else about the platform is whole, so that refusal is the only thing the
-        // absent token can be blamed on - the diagnostics run itself is written and readable.
         chrome: createBlockBatchChrome({
           settings: {
             apiKey: 'sk-test',
@@ -1667,9 +1569,6 @@ exports.tests = [
     async fn() {
       const record = createBlockApiRecord();
       const stored = {};
-      // Already in session storage before either worker starts, and never referenced again.
-      // Every field a run is stamped with has to come from what the worker itself wrote about
-      // the block it translated, so a planted entry claiming otherwise has to go unread.
       const sessionStored = {
         'inlineRuntimeCorrelations:v1': {
           '00000000-0000-4000-8000-000000000000': {
@@ -1687,8 +1586,6 @@ exports.tests = [
         },
       };
 
-      // Session storage is what makes the restart below mean anything: a worker that has one
-      // keeps its correlations there rather than in the map it loses on the way down.
       const chrome = createBlockBatchChrome({
         stored,
         settings: {
@@ -1721,8 +1618,6 @@ exports.tests = [
           },
         }),
       };
-      // Every message here comes from the page, so every one of them carries the tab the
-      // correlation is scoped to. A token answered under any other tab is refused.
       const sender = { tab: { id: 7 } };
 
       const worker = helpers.createBackgroundWorker(platform);
@@ -1737,9 +1632,6 @@ exports.tests = [
       assert.equal(translated.id, record.id);
       assert.equal(typeof translated.correlationToken, 'string');
 
-      // The MV3 service-worker restart between the translation and the DOM outcome: a second
-      // construction on the same platform. It has its own empty correlation map and its own
-      // per-tab state, so anything it answers below it read back out of session storage.
       const restarted = helpers.createBackgroundWorker(platform);
 
       const [runtimeResponse] = await collectWorkerResponses(restarted, [{
@@ -1842,9 +1734,6 @@ exports.tests = [
       assert.equal(localRun.summary.attemptedBlocks, 1);
       assert.equal(localRun.blocks[0].quality.evidence.recordCost, 13000);
       assert.equal(localRun.blocks[0].quality.evidence.limit, 12000);
-      // A diagnostics module of this check's own, built with the same crypto and reading
-      // through the same Chrome, arrives at the same fingerprints: the installation secret
-      // is what Chrome kept rather than what either construction happened to hold.
       const expectedFingerprints = await require('../extension/translation-diagnostics.js')
         .createTranslationDiagnostics(globalThis.crypto)
         .fingerprintBlock(chrome, record.template, record.contract);
@@ -1938,13 +1827,6 @@ exports.tests = [
     },
   },
   {
-    // The text-node path outlived its only caller for 62 commits because nothing asserted
-    // that a retired name stays retired. Every message the text-node path used is listed
-    // here, so reviving one half of it fails loudly instead of sitting in the tree.
-    //
-    // A worker with nothing but a network is the point rather than an economy: each of these
-    // messages has to be turned away before anything is reached, so an answer that took any
-    // other path would fail on the namespace it went looking for instead of quietly passing.
     name: 'does not answer any retired text-node translation message',
     async fn() {
       let fetchCount = 0;
@@ -1979,8 +1861,6 @@ exports.tests = [
         },
       ];
 
-      // One message at a time, because the assertion names the message it failed on and three
-      // identical answers collected together could only be matched back to it by position.
       for (const message of retiredMessages) {
         const [response] = await collectWorkerResponses(worker, [message]);
 
@@ -2027,10 +1907,6 @@ exports.tests = [
     },
   },
   {
-    // The content script charges the Session Budget a second time for a block whose
-    // `attemptCount` comes back as 2, so this field is what a repair request costs the
-    // reader. It is produced here, and until now it was only ever asserted where it is
-    // consumed — the shape of failure ADR-0003 was written about.
     name: 'reports the second real request a repair makes as attemptCount 2',
     async fn() {
       const repaired = createTestPlainBlockRecord('needs-repair');
@@ -2065,9 +1941,6 @@ exports.tests = [
       assert.equal(repairedRun.summary.repairAttemptedBlocks, 1);
       assert.equal(repairedRun.summary.modelRequestAttempts, 2);
 
-      // The control: one request, and nothing for the content script to charge twice. What
-      // separates it from the case above is the answers, and the network a worker translates
-      // against is fixed when the worker is built, so the control gets a worker of its own.
       let cleanCalls = 0;
       const cleanWorker = helpers.createBackgroundWorker({
         chrome: createBlockBatchChrome(),
@@ -2185,12 +2058,6 @@ exports.tests = [
       let record = createTestPlainBlockRecord('repair-success');
       record.template = 'Hello world.';
       let call = 0;
-      // Fingerprinting fails here by handing the worker a crypto that stops signing, which
-      // is the whole reason the diagnostics module is built with one: the same batch runs
-      // twice against the same worker, once with a crypto that signs and once without, and
-      // nothing outside this platform is touched to arrange it. Signing rather than key
-      // import is what gives way, because a key already imported for this installation's
-      // secret is cached and would never be asked for a second time.
       let signing = true;
       const worker = helpers.createBackgroundWorker({
         chrome: createBlockBatchChrome({ stored }),
@@ -2235,10 +2102,6 @@ exports.tests = [
     },
   },
   {
-    // The borrow #46 left standing, stated as behaviour: a worker built with no crypto has
-    // no fingerprints and no correlation token, and says so. Until the diagnostics module
-    // was built with a crypto it would have found the global one instead and this batch
-    // would have come back claiming diagnostics it never signed.
     name: 'reports diagnostics as unavailable to a worker built with no crypto',
     async fn() {
       const stored = {};
@@ -2253,7 +2116,6 @@ exports.tests = [
 
       const results = await worker.translateVisibleBlockBatch([record]);
 
-      // The translation itself is untouched: diagnostics never change a valid result.
       assert.equal(results[0].disposition, 'apply');
       assert.equal(results[0].diagnosticsUnavailable, true);
       assert.equal(results[0].correlationToken, undefined);
@@ -2416,9 +2278,6 @@ exports.tests = [
   {
     name: 'authorizes Inline Translation ahead of every control in the section',
     fn() {
-      // A control in the Inline Translation Section is a deliberate reader gesture through
-      // extension-owned UI a page cannot forge, so it grants the authorization rather than
-      // requiring one. That is also what keeps a panel left open past the expiry working.
       assert.deepEqual(helpers.planInlineTranslationControl('start').steps, [
         'grantInlineTranslationAuthorization',
         'startInlineTranslation',
@@ -2454,9 +2313,6 @@ exports.tests = [
   {
     name: 'stops a section control at the first step the tab refuses',
     async fn() {
-      // Unlike an invocation, whose steps are independent, a control is one gesture: if
-      // the authorization did not land, carrying on would run it unauthorized, and the
-      // reader has to be told their click did nothing.
       const sent = [];
       const worker = helpers.createBackgroundWorker({ chrome: createPageChrome({ settings: {} }) });
       await assert.rejects(
@@ -2477,9 +2333,6 @@ exports.tests = [
   {
     name: 'treats an instruction the page refused as a failure, not a success',
     async fn() {
-      // The content script answers whether it carried the instruction out, and it catches
-      // its own throw to do so. A sender that read only the transport would report a
-      // gesture the page declined as done, and the panel would render success.
       const refusingPage = helpers.createBackgroundWorker({
         chrome: {
           tabs: {
@@ -2529,8 +2382,6 @@ exports.tests = [
   {
     name: 'tells the reader what to do when no content script answers a control',
     fn() {
-      // Chrome's own answer names no action the reader can take, and the action they need
-      // is the one the missing-access failure already asks for.
       const missingAccess = helpers.classifyContentScriptFailure(
         new Error('Cannot access contents of the page at url "https://example.com/"'),
         'https://example.com/'
@@ -2731,8 +2582,6 @@ exports.tests = [
   {
     name: 'never blames the page when access is the actual problem',
     fn() {
-      // The message this replaces blamed chrome:// pages for every failure, which is what
-      // sent the diagnosis behind the parent spec down the wrong path for two symptoms.
       const missingAccess = helpers.classifyContentScriptFailure(
         new Error(
           'Cannot access contents of url "https://example.com/". Extension manifest must request permission to access this host.'
@@ -2751,8 +2600,6 @@ exports.tests = [
   {
     name: 'reports a failure it cannot classify as itself',
     fn() {
-      // Guessing between the two known reasons is how the old message misled. An
-      // unrecognised failure says what happened instead of picking one.
       const classified = helpers.classifyContentScriptFailure(
         new Error('Frame with ID 0 is showing error page'),
         'https://example.com/'

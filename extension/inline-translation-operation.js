@@ -1,5 +1,3 @@
-// One page visit's controls own preparation and the lifecycle around the Session and
-// viewport. Only the Session admits, settles, applies and accounts for Semantic Blocks.
 (function exposeInlineTranslationOperation(globalScope) {
   const sessions = globalScope.ChromeAiTranslatorInlineTranslationSession ||
     (typeof module !== 'undefined' && module.exports ? require('./inline-translation-session') : null);
@@ -110,7 +108,7 @@
               }
             }
             fileOutcomes(store, settled);
-          }).catch(() => {}) // Filing failures cannot undo already settled Semantic Blocks.
+          }).catch(() => {})
             .finally(() => {
               if (!isCurrent(store)) return;
               update();
@@ -169,14 +167,12 @@
       if (!root) throw new Error('No article content found.');
       const store = begin(settings);
       session.selectRoot(root, store.scanner.isEligibleElement);
-      // Display settings have their own lifetime; content receives a separate snapshot.
       onSettings({ ...settings });
       store.scanner.start(root);
     }
 
     function start(confirmStart) {
       error = '';
-      // An existing operation keeps its authorization even when the initial grant expires.
       if (session.status === 'active') {
         const root = pickArticleRoot();
         if (!root?.isConnected) {
@@ -256,8 +252,6 @@
         preparation = null;
         current?.scanner.stop();
         session.restore();
-        // Original text leaves the preceding transport to finish its own outbox/retry.
-        // Its feedback ownership ends here; only Stop requests the final flush.
         current = null;
         progress = '';
         error = '';

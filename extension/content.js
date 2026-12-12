@@ -1,5 +1,3 @@
-// content.js
-
 var inlineBlockCodec =
   globalThis.ChromeAiTranslatorInlineBlock ||
   (typeof module !== 'undefined' && module.exports
@@ -26,11 +24,6 @@ var INLINE_TRANSLATOR_ID = 'chrome-ai-translator-inline';
 var INLINE_TRANSLATION_SETTINGS_DEFAULTS = inlineTranslationSession.SETTINGS_DEFAULTS;
 var createInlineTranslationSettingsSnapshot = inlineTranslationSession.createSettingsSnapshot;
 
-// The background worker decides what should happen on this page; this script carries the
-// decision out. It deliberately does not read settings to work out whether the Floating
-// Translate Button belongs here — that judgment lives in the worker's planning function so
-// that injecting this script and granting Inline Translation Authorization can happen
-// without the button being mounted.
 function getDefaultInlineInstructionHandlers(state = inlineState, confirmStart) {
   return {
     grantInlineTranslationAuthorization: () => state.operation.authorize(),
@@ -51,8 +44,6 @@ function runInlineInstruction(
   return result instanceof Promise ? result.then(() => true) : true;
 }
 
-// Instructions are independent of one another, as the worker's own plan steps are: one
-// that cannot be carried out must not cost the page the rest of them.
 function runInlineInstructions(instructions = [], handlers) {
   for (const instruction of instructions) {
     try {
@@ -61,15 +52,6 @@ function runInlineInstructions(instructions = [], handlers) {
   }
 }
 
-// Closing the Floating Translate Button is a "move this out of my way now" gesture, not a
-// preference. Nothing records it, and nothing needs to: the button is gone exactly while
-// its UI is detached, which is the same state the page is in before the reader ever
-// invokes the extension, and the same instruction ends both. Every render path runs
-// through updateInlineTranslatorUi, which does nothing without a UI, so page activity
-// cannot bring it back — only a mount instruction can.
-//
-// What does survive the gesture is the menu: leaving it open would re-mount the button
-// with its menu already down, which is not what the reader asked for.
 function closeFloatingTranslateButton(state = inlineState) {
   state.menuOpen = false;
   return state;
@@ -138,9 +120,6 @@ function getInlineHostStyleText() {
   ].join('; ');
 }
 
-// What the Floating Translate Button shows. Progress and errors are deliberately absent:
-// they are single-sourced in the Inline Translation Section, so the button carries the
-// controls alone and there is no two-way synchronisation to maintain.
 function getInlineTranslatorUiModel(
   state = inlineState,
   settings = state?.translationSettings || INLINE_TRANSLATION_SETTINGS_DEFAULTS
@@ -292,7 +271,6 @@ function pickArticleRoot() {
     document.body,
   ].filter(isEligibleRoot);
 
-  // Choose the candidate with the most text, but prefer article/main
   let best = candidates[0];
   let bestLen = (best?.innerText || '').trim().length;
   for (const el of candidates) {
@@ -428,8 +406,6 @@ function ensureInlineTranslatorUi(state = inlineState) {
     .querySelector('[data-action="close"]')
     .addEventListener('click', (event) => {
       if (!isTrustedInlineUiEvent(event)) return;
-      // Only the UI goes. A translation already under way keeps running and keeps its
-      // records, so the reader can bring the button back and pick it up where it is.
       closeFloatingTranslateButton(state);
       detachInlineTranslatorUi();
     });
@@ -467,15 +443,12 @@ async function initInlineTranslator(state = inlineState) {
   } catch {}
 }
 
-// Every message this script answers, in one place and against the state it is answering
-// for. Returning `true` holds the response channel open until `sendResponse` has run;
-// returning nothing says this script has no answer, which is how a message meant for
-// another listener passes through untouched.
 function runFloatingInlineEnd(state, control) {
   state.localEnd = {};
   return state.operation[control](true);
 }
 
+// Returning true keeps Chrome's message channel open for an asynchronous sendResponse.
 function handleInlineContentMessage(msg, sendResponse, state = inlineState) {
   if (msg?.type === 'RUN_INLINE_INSTRUCTION') {
     (async () => {

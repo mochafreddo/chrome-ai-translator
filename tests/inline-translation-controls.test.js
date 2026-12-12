@@ -8,12 +8,9 @@ exports.tests = [
     fn() {
       const idle = controls.getInlineTranslationControlAvailability('original');
 
-      // Starting is not one of these rules — it is always on offer — so a state nothing has
-      // run in is one where neither of the two rules holds.
       assert.equal(idle.canStop, false);
       assert.equal(idle.canRestore, false);
 
-      // A home that has not heard anything yet asks the same question of nothing.
       assert.deepEqual(
         controls.getInlineTranslationControlAvailability(),
         idle
@@ -39,8 +36,6 @@ exports.tests = [
   {
     name: 'offers restoring while translated text is still on the page',
     fn() {
-      // Restoring outlasts the run that put the text there: stopping and finishing both
-      // leave something to put back.
       for (const status of ['active', 'translated', 'stopped']) {
         assert.equal(
           controls.getInlineTranslationControlAvailability(status).canRestore,

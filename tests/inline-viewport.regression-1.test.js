@@ -98,9 +98,6 @@ exports.tests = [{
     }
   },
 }, {
-  // Regression: ISSUE-001 - preserve positioned prose escaping an overflow clip.
-  // Found by /qa on 2026-10-08
-  // Report: .gstack/qa-reports/run-20261008T021900Z/qa-report-github.com-2026-10-08.md
   name: 'collects escaped positioned prose while keeping clipped siblings excluded',
   fn() {
     for (const position of ['fixed', 'absolute']) {
