@@ -270,6 +270,21 @@ function createHeadingControlFixture(trailing = false) {
   return { document, element, text, block, control, link, icon };
 }
 
+function createHeadingButtonFixture(trailing = true) {
+  const { document, element, text } = createTestDocument();
+  const icon = element('svg', element('path'));
+  const button = element('button', icon);
+  button.setAttribute('type', 'button');
+  button.setAttribute('data-anchor-id', 'heading');
+  button.setAttribute('aria-label', 'Copy link to visible heading');
+  button.computedStyle = { opacity: '0' };
+  const prose = text('Visible heading');
+  const block = element('h3', ...(trailing ? [prose, button] : [button, prose]));
+  block.setAttribute('id', 'heading');
+  document.body.appendChild(block);
+  return { element, text, block, button, icon };
+}
+
 function createMiseRecipeFixture() {
   const { document, element, text } = createTestDocument();
   document.location = new URL('https://mise.jdx.dev/');
@@ -1177,6 +1192,62 @@ exports.tests = [
           assert.deepEqual(block.childNodes, children);
           assert.equal(block.textContent, content);
         }
+      }
+    },
+  },
+  {
+    name: 'keeps heading copy buttons at either edge outside the translation request',
+    fn() {
+      for (const trailing of [false, true]) {
+        const { block, button, icon } = createHeadingButtonFixture(trailing);
+        const original = [...block.childNodes];
+        const serialized = codec.serializeBlock(block);
+        assert.equal(serialized.ok, true);
+        assert.equal(serialized.template, 'Visible heading');
+        assert.deepEqual(serialized.atoms, []);
+        assert.deepEqual(serialized.contract.entries, []);
+        assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, '번역된 제목').ok, true);
+        assert.equal(block.childNodes[trailing ? 1 : 0], button);
+        assert.equal(button.childNodes[0], icon);
+        assert.equal(codec.restoreBlock(serialized.snapshot).ok, true);
+        assert.deepEqual(block.childNodes, original);
+      }
+    },
+  },
+  {
+    name: 'rejects unrelated, interior, editable or interactive heading icons',
+    fn() {
+      for (const mutate of [
+        ({ block }) => { block.tagName = 'P'; },
+        ({ block, text }) => block.appendChild(text(' more prose')),
+        ({ button }) => button.setAttribute('type', 'submit'),
+        ({ button }) => button.setAttribute('type', ''),
+        ({ button }) => button.setAttribute('data-anchor-id', 'other'),
+        ({ button }) => button.setAttribute('aria-label', ' '),
+        ({ button }) => button.setAttribute('contenteditable', 'true'),
+        ({ button, text }) => button.appendChild(text('Hidden prose')),
+        ({ icon, element }) => icon.appendChild(element('a')),
+        ({ icon }) => icon.setAttribute('tabindex', '0'),
+        ({ icon }) => icon.setAttribute('aria-label', 'Other content'),
+      ]) {
+        const fixture = createHeadingButtonFixture();
+        mutate(fixture);
+        assertReaderFacingUnsupported(codec.serializeBlock(fixture.block));
+      }
+    },
+  },
+  {
+    name: 'leaves changed heading buttons untouched during apply and restore',
+    fn() {
+      for (const afterApply of [false, true]) {
+        const { block, button } = createHeadingButtonFixture();
+        const { snapshot } = codec.serializeBlock(block);
+        if (afterApply) assert.equal(codec.applyTranslatedTemplate(snapshot, '번역된 제목').ok, true);
+        button.setAttribute('data-anchor-id', 'other');
+        const result = afterApply ? codec.restoreBlock(snapshot) : codec.applyTranslatedTemplate(snapshot, '번역된 제목');
+        assert.equal(result.ok, false);
+        assert.equal(block.textContent, afterApply ? '번역된 제목' : 'Visible heading');
+        assert.equal(button.getAttribute('data-anchor-id'), 'other');
       }
     },
   },

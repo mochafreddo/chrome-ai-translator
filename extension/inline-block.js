@@ -53,6 +53,7 @@
   // the Placeholder Token contract (ADR-0010).
   const DROPPABLE_WRAPPER_TAGS = new Set(['EM', 'I', 'STRONG', 'B']);
   const ATOM_TAGS = new Set(['CODE', 'KBD', 'SAMP', 'BR', 'WBR']);
+  const HEADING_ICON_TAGS = new Set(['SVG', 'G', 'PATH', 'CIRCLE', 'RECT', 'LINE', 'POLYLINE', 'POLYGON', 'ELLIPSE']);
   const INERT_PAGE_NODE_TAGS = new Set(['IMG', 'SVG']);
   const OPAQUE_DESCENDANT_TAGS = new Set([
     'A',
@@ -291,17 +292,23 @@
     return hasSkill && !isUnsupportedElement(block);
   }
 
-  // A heading's edge control is local UI, never a translatable atom. Requiring
-  // one labelled self-fragment link and no prose prevents a hidden-subtree bypass.
+  function isHeadingCopyButton(node, block) {
+    if (node.parentNode !== block || getAttribute(node, 'type').toLowerCase() !== 'button' ||
+      getAttribute(node, 'data-anchor-id') !== getAttribute(block, 'id') ||
+      !getAttribute(node, 'aria-label').trim() || !['', 'button'].includes(getAttribute(node, 'role').toLowerCase()) ||
+      isEffectivelyEditable(node) || hasInlineActionSemantics(node)) return false;
+    const children = getChildNodes(node).filter((child) => !isIgnorableWhitespace(child));
+    return children.length === 1 && getTagName(children[0]) === 'SVG' &&
+      isInertPageNode(children[0], HEADING_ICON_TAGS);
+  }
+
   // TODO: #59 - Interior controls need a stable prose anchor before they can be supported.
   function isHeadingControl(node, block) {
     if (!/^H[1-6]$/.test(getTagName(block))) return false;
     const id = getAttribute(block, 'id');
     if (!id) return false;
-    const allowed = new Set([
-      'DIV', 'SPAN', 'A', 'SVG', 'G', 'PATH', 'CIRCLE', 'RECT', 'LINE',
-      'POLYLINE', 'POLYGON', 'ELLIPSE',
-    ]);
+    if (getTagName(node) === 'BUTTON') return isHeadingCopyButton(node, block);
+    const allowed = new Set(['DIV', 'SPAN', 'A', ...HEADING_ICON_TAGS]);
     const stack = [node];
     let links = 0;
     let visited = 0;
@@ -438,7 +445,7 @@
     return false;
   }
 
-  function isInertPageNode(node) {
+  function isInertPageNode(node, allowedTags) {
     const allowsSymbols = getAttribute(node, 'aria-hidden').toLowerCase() === 'true';
     const isWrapper = WRAPPER_TAGS.has(getTagName(node));
     if (
@@ -460,6 +467,7 @@
       }
       if (current?.nodeType !== 1) return false;
       const tagName = getTagName(current);
+      if (allowedTags && !allowedTags.has(tagName)) return false;
       if (isWrapper && !WRAPPER_TAGS.has(tagName)) return false;
       if ((symbolDecoration || isWrapper) &&
         (current.hidden || hasAttribute(current, 'hidden') || hasHiddenComputedStyle(current))) return false;

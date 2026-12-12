@@ -27,27 +27,32 @@ async function inject(evaluate) {
 }
 
 // Runs in the page, so references never leave the DOM being checked.
-async function exerciseHeadings() {
-  const headings = Array.from(document.querySelectorAll('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]'))
-    .filter((heading) => Array.from(heading.querySelectorAll('a')).some((link) =>
-      link.getAttribute('href') === `#${heading.id}` && !/[\p{L}\p{N}]/u.test(link.textContent)));
+async function exerciseHeadings(fixture) {
+  const headings = document.querySelectorAll('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]');
   const results = [];
   for (const heading of headings) {
+    const button = fixture && heading.querySelector(':scope > button[data-anchor-id]');
+    const action = button || Array.from(heading.querySelectorAll('a')).find((link) =>
+      link.getAttribute('href') === `#${heading.id}` && !/[\p{L}\p{N}]/u.test(link.textContent));
+    if (!action) continue;
+    if (fixture && Boolean(button) !== (heading.id === 'copy')) {
+      results.push({ expectedControl: false });
+      continue;
+    }
     heading.scrollIntoView({ block: 'center', behavior: 'instant' });
     await new Promise((resolve) => setTimeout(resolve, 50));
     if (!heading.getBoundingClientRect().width || !heading.getBoundingClientRect().height) continue;
     const originalHtml = heading.outerHTML;
     const graph = captureDomTree(heading);
-    const link = Array.from(heading.querySelectorAll('a')).find((node) => node.getAttribute('href') === `#${heading.id}`);
-    let control = link;
+    let control = action;
     while (control.parentElement !== heading) control = control.parentElement;
     const leading = heading.firstChild === control;
     const controlHtml = control.outerHTML;
-    const href = link.getAttribute('href');
-    const label = link.getAttribute('aria-label');
+    const target = action.getAttribute(button ? 'data-anchor-id' : 'href');
+    const label = action.getAttribute('aria-label');
     let clicks = 0;
     const onClick = () => { clicks += 1; };
-    link.addEventListener('click', onClick);
+    action.addEventListener('click', onClick);
     const session = ChromeAiTranslatorInlineTranslationSession.createInlineTranslationSession();
     session.begin({});
     const viewport = createViewportProbe(session);
@@ -56,7 +61,7 @@ async function exerciseHeadings() {
     const [record] = records;
     if (records.length !== 1 || session.progress().counts.pending !== 1) {
       results.push({ collected: false, rejection: session.outbox.map((item) => item.localRejection) });
-      link.removeEventListener('click', onClick);
+      action.removeEventListener('click', onClick);
       continue;
     }
     // The reported headings wrap their prose in a span. Preserve every Placeholder Token
@@ -64,39 +69,40 @@ async function exerciseHeadings() {
     const output = record.template.split(/(⟦[^⟧]+⟧)/g)
       .map((part) => part.startsWith('⟦') || !part.trim() ? part : '번역된 제목')
       .join('');
-    link.focus();
-    const focusedBefore = document.activeElement === link;
+    action.focus();
+    const focusedBefore = document.activeElement === action;
     session.settle(session.takeBatch(), { ok: true, results: [{ id: record.id, disposition: 'apply', template: output }] });
     const applied = session.progress().counts.translated === 1 && heading.textContent.includes('번역된 제목');
     const request = JSON.stringify({ template: record.template, atoms: record.atoms, contract: record.contract });
-    const localOnly = !request.includes(href) && !request.includes(label) && !request.includes('\u200b');
-    const preserved = control.outerHTML === controlHtml && link.isConnected &&
+    const localOnly = !request.includes(target) && !request.includes(label) && !request.includes('\u200b');
+    const preserved = control.outerHTML === controlHtml && action.isConnected &&
       (leading ? heading.firstChild === control : heading.lastChild === control) &&
-      document.activeElement === link;
-    link.click();
-    const clickedAfterApply = clicks === 1 && location.hash === href;
+      document.activeElement === action;
+    action.click();
+    const clickedAfterApply = clicks === 1 && (button ? target === heading.id : location.hash === target);
     // Fragment navigation may move focus to the heading; focus the control
     // again so restoration is tested independently from that native behavior.
-    link.focus();
-    const focusedBeforeRestore = document.activeElement === link;
+    action.focus();
+    const focusedBeforeRestore = document.activeElement === action;
     session.restore();
     const restored = session.status === 'original';
     const exactGraph = graph.matches();
-    const focusedAfterRestore = document.activeElement === link;
-    link.click();
+    const focusedAfterRestore = document.activeElement === action;
+    action.click();
     results.push({ collected: true, applied, translated: output !== record.template,
       localOnly, preserved, focusedBefore, clickedAfterApply, restored,
       exactGraph, exactHtml: heading.outerHTML === originalHtml, focusedBeforeRestore, focusedAfterRestore,
-      clickedAfterRestore: clicks === 2 && location.hash === href });
-    link.removeEventListener('click', onClick);
+      clickedAfterRestore: clicks === 2 && (button ? target === heading.id : location.hash === target) });
+    action.removeEventListener('click', onClick);
   }
   return results;
 }
 
 async function verifyPage(page, label) {
   await inject(page.evaluate);
-  const results = await page.evaluate(`(${exerciseHeadings.toString()})().catch(error => ({ error: error.message, stack: error.stack }))`, 20000);
+  const results = await page.evaluate(`(${exerciseHeadings.toString()})(${label === 'fixture'}).catch(error => ({ error: error.message, stack: error.stack }))`, 20000);
   check(`${label}: observed heading count`, Array.isArray(results) && results.length > 0, JSON.stringify(results));
+  if (label === 'fixture') check('fixture exercises both links and the copy button', results?.length === 3);
   console.log(`INFO ${label}: ${results?.length ?? 0} affected visible headings observed`);
   if (!Array.isArray(results)) return;
   for (const [index, result] of results.entries()) {
