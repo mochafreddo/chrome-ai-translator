@@ -23,12 +23,13 @@ if (process.env.HARNESS_SCENARIO === 'open-error' && args.includes('open')) proc
       const scenario = process.env.HARNESS_SCENARIO;
       const effects = process.env.HARNESS_EFFECTS;
       const url = 'https://private.invalid/secret-page';
-      const page = { id: 'page-1', type: 'page', url };
+      const targetUrl = scenario === 'redirect' ? 'https://private.invalid/ko-KR/secret-page' : url;
+      const page = { id: 'page-1', type: 'page', url: targetUrl };
       globalThis.fetch = async (endpoint) => {
         if (scenario === 'discovery-error') throw new Error(url);
         return { json: async () => endpoint.endsWith('/json/version')
           ? { Browser: 'Chrome/140.0.0.0', webSocketDebuggerUrl: 'ws://fixture.invalid/socket' }
-          : scenario === 'missing-page' ? [] : [page] };
+          : scenario === 'missing-page' ? [] : scenario === 'worker-only' ? [{ type: 'service_worker', url }] : [page] };
       };
       globalThis.WebSocket = class {
         constructor() {
@@ -46,7 +47,7 @@ if (process.env.HARNESS_SCENARIO === 'open-error' && args.includes('open')) proc
           if (method === 'Extensions.getExtensions') result = { extensions:
             scenario === 'missing-extension' ? [] : [{ id: 'extension-1', name: 'Fixture Extension' }] };
           if (method === 'Target.getTargets') result = { targetInfos:
-            scenario === 'missing-tab' ? [] : [{ targetId: 'tab-1', type: 'tab', url }] };
+            scenario === 'missing-tab' ? [] : [{ targetId: 'tab-1', type: 'tab', url: targetUrl }] };
           if (method === 'Target.attachToTarget') result = { sessionId:
             params.targetId === 'worker-1' ? 'worker-session' : 'session-1' };
           if (method === 'Runtime.evaluate') {
@@ -66,6 +67,7 @@ if (process.env.HARNESS_SCENARIO === 'open-error' && args.includes('open')) proc
             }
           }
           const error = (scenario === 'listing-error' && method === 'Extensions.getExtensions') ||
+            (scenario === 'targets-error' && method === 'Target.getTargets') ||
             (scenario === 'attachment-error' && method === 'Target.attachToTarget') ||
             ((scenario === 'page-enable-error' || sessionId === 'worker-session') && method === 'Page.enable') ||
             (['evaluate-protocol', 'evaluate-empty-protocol', 'evaluate-missing-protocol'].includes(scenario) &&
@@ -232,7 +234,9 @@ exports.tests = [
     name: 'fails missing launch prerequisites and cleans up before returning a context',
     fn() {
       const stages = {
-        'missing-tab': 'initial targets', 'missing-page': 'initial targets',
+        'targets-error': 'initial targets',
+        'missing-tab': 'initial tab missing', 'missing-page': 'initial page missing',
+        'worker-only': 'initial page missing', redirect: 'initial target URL mismatch',
         'missing-extension': 'extension presence', 'connection-error': 'CDP connection',
         'listing-error': 'extension listing', 'attachment-error': 'initial page attachment',
         'page-enable-error': 'initial page attachment', 'discovery-error': 'CDP discovery',
@@ -245,7 +249,7 @@ exports.tests = [
           !['discovery-error', 'open-error'].includes(scenario), scenario);
         assert.ok(result.effects.some(args => args.includes('close') &&
           args.includes('--session') && args.includes('fixture-session') && !args.includes('--all')), scenario);
-        assert.equal(result.stderr.includes('private.invalid'), false, scenario);
+        assert.doesNotMatch(result.stdout + result.stderr, /private\.invalid|secret-page|ko-KR/, scenario);
         const diagnostic = result.stderr.split('\n').find(line => line.startsWith('DIAGNOSTIC browser launch - '));
         assert.ok(diagnostic, scenario);
         assert.equal(JSON.parse(diagnostic.slice('DIAGNOSTIC browser launch - '.length)).stage, stage, scenario);

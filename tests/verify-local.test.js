@@ -325,7 +325,9 @@ exports.tests = [
         const summary = path.join(output, 'summary.json');
         assert.equal(run('--check-reuse', summary).status, 0);
         write('node_modules/eslint/bin/eslint.js', 'console.log("changed lint fixture");');
-        assert.equal(run('--check-reuse', summary).status, 1);
+        const dependency = run('--check-reuse', summary);
+        assert.equal(dependency.status, 1);
+        assert.match(dependency.stderr, /installed dependencies changed/);
       });
     },
   },
@@ -359,7 +361,9 @@ exports.tests = [
         git('commit', '--quiet', '-m', 'test(verification): retain unchanged inputs');
         assert.equal(run('--check-reuse', summary).status, 0);
         write('scripts/check-syntax.js', 'console.log("changed syntax fixture");');
-        assert.equal(run('--check-reuse', summary).status, 1);
+        const source = run('--check-reuse', summary);
+        assert.equal(source.status, 1);
+        assert.match(source.stderr, /source changed/);
         write('scripts/check-syntax.js', 'console.log("syntax fixture");');
         assert.equal(run('--check-reuse', summary).status, 0);
         write('new-input.js', 'const changed = true;');
@@ -367,7 +371,9 @@ exports.tests = [
         fs.unlinkSync(path.join(directory, 'repository/new-input.js'));
         assert.equal(run('--check-reuse', summary).status, 0);
         fs.appendFileSync(path.join(output, 'unit.log'), 'tampered');
-        assert.equal(run('--check-reuse', summary).status, 1);
+        const log = run('--check-reuse', summary);
+        assert.equal(log.status, 1);
+        assert.match(log.stderr, /unit log integrity/);
       });
     },
   },
@@ -425,6 +431,8 @@ exports.tests = [
         const reuse = spawnSync(process.execPath, [SCRIPT, '--check-reuse', path.join(stable, 'summary.json')],
           { cwd: root, encoding: 'utf8', env: { ...process.env, LANG: 'fixture_changed_locale' } });
         assert.equal(reuse.status, 1);
+        assert.match(reuse.stderr, /execution environment/);
+        assert.doesNotMatch(reuse.stderr + reuse.stdout, /fixture_changed_locale/);
       });
     },
   },

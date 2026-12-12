@@ -151,6 +151,10 @@ function inputs(root) {
         .map((name) => [name, process.env[name] || '']) })) } };
 }
 
+function rejectReuse(reason) {
+  throw new Error(`Local verification cannot be reused: ${reason}.`);
+}
+
 function checkReuse(root, requested) {
   const target = path.resolve(requested);
   if (path.basename(target) !== 'summary.json') throw new Error('Reuse requires a summary.json record.');
@@ -162,21 +166,30 @@ function checkReuse(root, requested) {
   try { summary = JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch { throw new Error('Invalid verification record.'); }
   const current = inputs(root).context;
-  if (summary.schemaVersion !== 1 || summary.success !== true || summary.inputsUnchanged !== true ||
-    !current.managedDependencies || !current.plainNode || current.hasUntrackedInputs || current.hasIgnoredInputs ||
-    JSON.stringify(summary.inputs) !== JSON.stringify(current) ||
-    !Array.isArray(summary.checks) || summary.checks.length !== CHECKS.length) {
-    throw new Error('Local verification cannot be reused: inputs, conditions or successful completion differ.');
+  const previous = summary?.inputs;
+  if (summary?.schemaVersion !== 1 || !previous || !Array.isArray(summary.checks) ||
+    summary.checks.length !== CHECKS.length) rejectReuse('invalid verification record');
+  if (summary.inputsUnchanged !== true) rejectReuse('inputs changed during verification');
+  if (summary.success !== true) rejectReuse('verification did not succeed');
+  if (!current.managedDependencies) rejectReuse('unmanaged dependencies');
+  if (!current.plainNode) rejectReuse('nonstandard Node execution environment');
+  if (current.hasUntrackedInputs || current.hasIgnoredInputs) rejectReuse('untracked or ignored inputs');
+  if (JSON.stringify(previous) !== JSON.stringify(current)) {
+    if (previous.root !== current.root ||
+      JSON.stringify(previous.checkoutIdentity) !== JSON.stringify(current.checkoutIdentity)) rejectReuse('checkout changed');
+    if (previous.sourceHash !== current.sourceHash) rejectReuse('source changed');
+    if (previous.dependencyHash !== current.dependencyHash) rejectReuse('installed dependencies changed');
+    if (previous.conditionsHash !== current.conditionsHash) rejectReuse('execution environment changed');
+    rejectReuse('runtime or other verification inputs changed');
   }
   for (const [index, { name, script, args = [] }] of CHECKS.entries()) {
     const result = summary.checks[index];
     const log = path.join(directory, `${name}.log`);
     requirePrivate(log);
-    if (result.name !== name || result.exitCode !== 0 || result.signal !== null || result.errorCode !== null ||
+    if (result?.name !== name || result.exitCode !== 0 || result.signal !== null || result.errorCode !== null ||
       JSON.stringify(result.command) !== JSON.stringify([process.execPath, script, ...args]) ||
-      result.log !== `${name}.log` || result.logHash !== hash(fs.readFileSync(log))) {
-      throw new Error('Local verification cannot be reused: check completion or log integrity differs.');
-    }
+      result.log !== `${name}.log`) rejectReuse(`${name} check record is invalid or incomplete`);
+    if (result.logHash !== hash(fs.readFileSync(log))) rejectReuse(`${name} log integrity check failed`);
   }
   console.log(`PASS unchanged local verification: ${file}`);
 }
