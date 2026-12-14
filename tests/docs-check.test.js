@@ -2,30 +2,62 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { withGitFixture } = require('./git-fixture');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { checkDocs, checkHistory, headings } = require('../scripts/check-docs.js');
 
 function repository(fn) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'translator-docs-'));
-  const git = (...args) => execFileSync('git', [
-    '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
-    '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args,
-  ], { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
-  const write = (name, value) => {
-    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-    fs.writeFileSync(path.join(root, name), value);
-  };
-  const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, '../scripts/check-docs.js'), ...args], {
-    cwd: root, encoding: 'utf8', timeout: 30000,
-  });
-  try {
+  return withGitFixture('translator-docs-', (root) => {
+    const git = (...args) => execFileSync('git', [
+      '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
+      '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args,
+    ], { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
+    const write = (name, value) => {
+      fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      fs.writeFileSync(path.join(root, name), value);
+    };
+    const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, '../scripts/check-docs.js'), ...args], {
+      cwd: root, encoding: 'utf8', timeout: 30000,
+    });
     git('init', '--quiet', '--initial-branch=main');
     fn({ root, git, write, run });
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
 }
 
 exports.name = 'documentation checks';
 exports.tests = [
+  {
+    name: 'temporary repositories preserve the caller index and restore Git selectors even on failure',
+    fn() {
+      repository(({ root, git, write }) => {
+        write('caller.md', '# Caller\n');
+        git('add', '.');
+        const index = path.join(root, '.git', 'index');
+        const before = fs.readFileSync(index);
+        const original = process.env;
+        process.env = { ...original, GIT_INDEX_FILE: index, GIT_PREFIX: '' };
+        try {
+          const stage = ({ git, write }) => {
+            write('fixture.md', '# Fixture\n');
+            git('add', '.');
+            assert.deepEqual(fs.readFileSync(index), before);
+            assert.equal(git('ls-files'), 'fixture.md');
+            assert.equal(process.env.GIT_PREFIX, undefined);
+          };
+          repository(stage);
+          assert.equal(process.env.GIT_INDEX_FILE, index);
+          assert.throws(() => repository((repo) => {
+            stage(repo);
+            throw new Error('fixture failure');
+          }), /fixture failure/);
+          assert.equal(process.env.GIT_INDEX_FILE, index);
+          assert.equal(process.env.GIT_PREFIX, '');
+        } finally {
+          process.env = original;
+        }
+      });
+    },
+  },
   {
     name: 'checks explicitly selected Markdown without changing the index',
     fn() {

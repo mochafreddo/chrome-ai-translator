@@ -12,8 +12,8 @@ function createViewportProbe(session, platform = globalThis,
       hasInitialRejections: session.hasInitialRejections,
       isUnsupportedBlock: session.isUnsupportedBlock,
       clearUnsupportedBlock: session.clearUnsupportedBlock,
-      admit(block, revisit) {
-        const record = session.admit(block, revisit);
+      admit(...args) {
+        const record = session.admit(...args);
         if (record) records.push(record);
         return record;
       },
@@ -36,6 +36,7 @@ function createViewportProbe(session, platform = globalThis,
   }
   return {
     records,
+    isEligibleElement: viewport.isEligibleElement,
     start(root) { viewport.start(root); flush(); },
     rescan() {
       const before = records.length;

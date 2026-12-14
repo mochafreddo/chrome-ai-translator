@@ -155,7 +155,7 @@ For `inline-button`, `heading-permalink`, and `github-release-accounts`, pass `-
 | `ai-hero-grill-with-docs` | Reported skill page: visible-block preflight and repository-coordinate Source Syntax |
 | `github-skill-page` | Local table-cell fixture and both reported GitHub skill articles: viewport collection through nested scroll areas, metadata-cell admission, deterministic apply and exact restoration, and zero model requests |
 | `github-release-accounts` | Local contributor fixture and reported v1.3.2 release paragraph: account-link atoms, deterministic complete translation, real English-residue detection, link/node preservation and exact restoration; model execution uses an in-process fixed response, with no credential or model HTTP call |
-| `inline-inspection` | Run the inspection CLI on a local nested LI/P fixture: preserve rejection reasons, report known source metrics including code-only and oversized blocks, continue after a long block, and exclude source text and URLs from output |
+| `inline-inspection` | Check serialization metrics and rejection reasons, distinguish viewport admission from serialization for nested prose, controls and offscreen content, and exclude page text and URLs from output |
 | `mise-recipe` | Fixed recipe fixture fulfilled at the mise home URL through intercepted page navigation; reject the same loopback markup, discover the parent LI, translate and restore parent/children independently, preserve updated terminal output and refuse a replaced code container; no real model calls |
 | `ai-hero-responsive-labels` | Desktop/mobile skill navigation: hidden alternatives as text-free Inert Page Nodes, deterministic apply, exact DOM restore, zero model requests. Pass `-- --fixture` to resize one active Operation locally and check request contents, cache reuse, page edits, and restoration. An optional extension directory after `--fixture` selects a comparison revision. |
 | `heading-permalink` | Local and reported advisor headings: edge controls, node identity, focus/click behavior, deterministic apply, exact restore |
@@ -175,7 +175,15 @@ npm run --silent inspect:inline-blocks -- --url https://github.com/mattpocock/sk
 
 The command opens its own disposable Chrome session and scrolls each candidate into view. JSON output lists the index, tag, serialization success or rejection code/reason, and the current model-execution module's numeric `sourceChars` and `sourceProseWordCount` evidence for accepted candidates. A parent LI can be rejected while its own P child is accepted; inspect each result before using its template. The root selector defaults to `main`. Only HTTP(S) URLs without embedded credentials are accepted.
 
-Source, translations, templates, selectors and URLs are excluded from output. The command loads only serialization and model-validation modules and calls their shared quality assessor with fixed probe text to obtain source metrics, including for code-only or oversized blocks. It does not create a translation request or apply a result to the DOM. `syntheticProbe` identifies this local measurement; it does not measure translation quality or recover a past model response. Metrics belong to the current codec and page, so a later protection-rule change can alter them relative to a historical diagnostic. No API key or saved browser profile is used.
+Add `--viewport` to run one Inline Translation Session scan of the selected root without scrolling:
+
+```sh
+npm run --silent inspect:inline-blocks -- --url https://github.com/cloudflare/security-audit-skill/issues/187 --viewport
+```
+
+Each candidate gains a `viewportState`. A `queued` block entered the queue before batching. An `unsupported` block produced a local structure failure in the Session. For `not_observed`, the scan recorded neither outcome. This can happen for offscreen content, hidden text, controls or a parent with no prose of its own. The scan cannot establish the reason for absence. The `ok` and `localRejection` fields describe separate serialization of each candidate, so a rejection there alone does not establish an Unsupported Semantic Block.
+
+Source, translations, templates, selectors and URLs are excluded from output. Both modes call the shared quality assessor with fixed probe text to obtain source metrics, including for code-only or oversized blocks. Neither creates a translation request or applies a result to the DOM. `syntheticProbe` identifies this local measurement; it does not measure translation quality or recover a past model response. Metrics belong to the current codec and page, so a later protection-rule change can alter them relative to a historical diagnostic. No API key or saved browser profile is used.
 
 ### Native keyboard input
 

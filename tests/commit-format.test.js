@@ -1,23 +1,22 @@
 const assert = require('node:assert/strict');
 const { spawnSync, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { withGitFixture } = require('./git-fixture');
 
 function checkMessage(message, args = ['HEAD^', 'HEAD']) {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'translator-commits-'));
-  const git = (...command) => execFileSync('git', [
-    '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
-    '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...command,
-  ], { cwd, encoding: 'utf8', stdio: 'pipe' });
-  try {
+  return withGitFixture('translator-commits-', (cwd) => {
+    const git = (...command) => execFileSync('git', [
+      '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
+      '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...command,
+    ], { cwd, encoding: 'utf8', stdio: 'pipe' });
     git('init', '--quiet', '--initial-branch=main');
     git('commit', '--quiet', '--allow-empty', '-m', 'test(ci): establish baseline\n\nCreate a range for commit checks.');
     git('commit', '--quiet', '--allow-empty', '-m', message);
     return spawnSync(process.execPath, [path.join(__dirname, '../scripts/check-commits.js'), ...args], {
       cwd, encoding: 'utf8',
     });
-  } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+  });
 }
 
 exports.name = 'commit format';
@@ -56,12 +55,11 @@ exports.tests = [
   {
     name: 'CI checks rewritten tips and new branches using its actual range script',
     fn() {
-      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'translator-ci-range-'));
-      const git = (directory, ...command) => execFileSync('git', [
-        '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
-        '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...command,
-      ], { cwd: directory, encoding: 'utf8', stdio: 'pipe' }).trim();
-      try {
+      return withGitFixture('translator-ci-range-', (cwd) => {
+        const git = (directory, ...command) => execFileSync('git', [
+          '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
+          '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...command,
+        ], { cwd: directory, encoding: 'utf8', stdio: 'pipe' }).trim();
         git(cwd, 'init', '--bare', '--quiet', '--initial-branch=main', 'origin');
         git(cwd, 'init', '--quiet', '--initial-branch=main', 'source');
         const source = path.join(cwd, 'source');
@@ -100,7 +98,7 @@ exports.tests = [
         git(checkout, 'commit', '--quiet', '--allow-empty', '-m',
           'test(ci): exercise a new branch\n\nUse the default branch as the initial comparison.');
         run('0'.repeat(40), git(checkout, 'rev-parse', 'HEAD'));
-      } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+      });
     },
   },
 ];

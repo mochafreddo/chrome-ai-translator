@@ -1,26 +1,25 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { withGitFixture } = require('./git-fixture');
 const { execFileSync, spawnSync } = require('node:child_process');
 
 const SCRIPT = path.join(__dirname, '../scripts/verify-local.js');
 
 function fixture(fn) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'translator-verify-test-'));
-  const root = path.join(directory, 'repository');
-  fs.mkdirSync(root);
-  const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null',
-    '-c', 'core.fsmonitor=false', '-c', 'user.name=Test',
-    '-c', 'user.email=test@example.invalid', ...args], { cwd: root, stdio: 'pipe' }).toString().trim();
-  const write = (name, content) => {
-    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-    fs.writeFileSync(path.join(root, name), content);
-  };
-  const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], {
-    cwd: root, encoding: 'utf8', timeout: 30000,
-  });
-  try {
+  return withGitFixture('translator-verify-test-', (directory) => {
+    const root = path.join(directory, 'repository');
+    fs.mkdirSync(root);
+    const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null',
+      '-c', 'core.fsmonitor=false', '-c', 'user.name=Test',
+      '-c', 'user.email=test@example.invalid', ...args], { cwd: root, stdio: 'pipe' }).toString().trim();
+    const write = (name, content) => {
+      fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      fs.writeFileSync(path.join(root, name), content);
+    };
+    const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], {
+      cwd: root, encoding: 'utf8', timeout: 30000,
+    });
     git('init', '--quiet', '--initial-branch=main');
     write('package.json', '{"private":true,"devDependencies":{"eslint":"1.0.0"}}');
     write('package-lock.json', '{"lockfileVersion":3,"packages":{"":{"devDependencies":{"eslint":"1.0.0"}},"node_modules/eslint":{}}}');
@@ -32,9 +31,7 @@ function fixture(fn) {
     write('.gitignore', '.env.local\nnode_modules/\n');
     git('add', '.');
     fn({ directory, root, git, write, run });
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
+  });
 }
 
 exports.name = 'local verification';
