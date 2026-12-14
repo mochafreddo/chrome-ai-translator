@@ -1459,6 +1459,50 @@ exports.tests = [
     },
   },
   {
+    name: 'keeps translated title prose inside the original BDI',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const bdi = element('bdi', text('Read this guide'));
+      const heading = element('h1', bdi);
+      document.body.appendChild(heading);
+      const { snapshot, contract } = codec.serializeBlock(heading);
+      const [label] = contract.entries;
+      const outside = `${label.openToken}${label.closeToken}안내서 읽기`;
+      assert.equal(codec.applyTranslatedTemplate(snapshot, outside).ok, false);
+      assert.equal(bdi.textContent, 'Read this guide');
+      const inside = `${label.openToken}안내서 읽기${label.closeToken}`;
+      assert.equal(codec.applyTranslatedTemplate(snapshot, inside).ok, true);
+      assert.equal(bdi.textContent, '안내서 읽기');
+      assert.equal(codec.restoreBlock(snapshot).ok, true);
+      assert.equal(bdi.textContent, 'Read this guide');
+    },
+  },
+  {
+    name: 'refuses stale title edits when the page replaces a BDI or changes its direction',
+    fn() {
+      for (const stage of ['apply', 'restore']) {
+        for (const change of ['replace', 'direction']) {
+          const { document, element, text } = createTestDocument();
+          const bdi = element('bdi', text('Read this guide'));
+          bdi.setAttribute('dir', 'rtl');
+          const heading = element('h1', bdi);
+          document.body.appendChild(heading);
+          const { snapshot, template } = codec.serializeBlock(heading);
+          const apply = () => codec.applyTranslatedTemplate(snapshot, template.replace('Read this guide', '안내서 읽기'));
+          if (stage === 'restore') assert.equal(apply().ok, true);
+          const before = bdi.textContent;
+          const current = change === 'replace' ? element('bdi', text(before)) : bdi;
+          current.setAttribute('dir', change === 'replace' ? 'rtl' : 'ltr');
+          if (current !== bdi) heading.replaceChildren(current);
+          const result = stage === 'apply' ? apply() : codec.restoreBlock(snapshot);
+          assert.equal(result.ok, false, `${stage} after ${change}`);
+          assert.equal(heading.childNodes[0], current);
+          assert.equal(current.textContent, before);
+        }
+      }
+    },
+  },
+  {
     name: 'preserves text-free image and SVG decorations but rejects hidden prose',
     fn() {
       const { document, element, text } = createTestDocument();
@@ -1605,6 +1649,31 @@ exports.tests = [
         const serialized = codec.serializeBlock(block);
         assert.equal(serialized.ok, false);
         assert.deepEqual(serialized.localRejection, { reason: 'hidden_content', tag: 'SVG' });
+      }
+    },
+  },
+  {
+    name: 'leaves prose alone when an SVG descendant is replaced or gains an action',
+    fn() {
+      for (const stage of ['apply', 'restore']) {
+        for (const change of ['replace', 'xlink:href', 'accesskey']) {
+          const { document, element, text } = createTestDocument();
+          const path = element('path');
+          const icon = element('svg', path);
+          const block = element('p', text('Read this guide'), icon);
+          document.body.appendChild(block);
+          const { snapshot, template } = codec.serializeBlock(block);
+          const apply = () => codec.applyTranslatedTemplate(snapshot, template.replace('Read this guide', '안내서 읽기'));
+          if (stage === 'restore') assert.equal(apply().ok, true);
+          const before = block.textContent;
+          if (change === 'replace') icon.replaceChildren(element('path'));
+          else path.setAttribute(change, change === 'accesskey' ? 'a' : '#target');
+          const current = icon.childNodes[0];
+          const result = stage === 'apply' ? apply() : codec.restoreBlock(snapshot);
+          assert.equal(result.ok, false, `${stage} after ${change}`);
+          assert.equal(icon.childNodes[0], current);
+          assert.equal(block.textContent, before);
+        }
       }
     },
   },
