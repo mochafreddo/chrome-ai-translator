@@ -83,3 +83,13 @@ _Avoid_: auto-show, always-on, auto-inject
 **Inline Translation Authorization**:
 The time-limited permission to start Inline Translation on a page, granted by a deliberate reader gesture through the extension.
 _Avoid_: inline consent, activeTab grant
+
+## Runtime
+
+**worker**:
+An instance of the extension’s background logic with its own event handlers and in-memory state.
+_Avoid_: service worker (the MV3 runtime that hosts the instance)
+
+**platform**:
+The set of capabilities a caller supplies to a **worker**.
+_Avoid_: runtime environment, global environment
