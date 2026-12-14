@@ -310,7 +310,9 @@
         const style = reads.styles.get(node);
         if (style) session.observeResponsiveLabel?.(node, style.display);
         if (skipSubtree) {
-          if (withoutProse.size) withoutProse.delete(findInlineSemanticBlock(node, root));
+          if (!withoutProse.size) continue;
+          const block = findInlineSemanticBlock(node, root);
+          if (withoutProse.has(block) && hasOwnProse(node, block) !== false) withoutProse.delete(block);
           continue;
         }
         const children = node.childNodes;
@@ -518,18 +520,23 @@
       const reads = { styles: new Map(), rects: new Map() };
       if (candidate) return candidate.isConnected && findInlineSemanticBlock(candidate.parentElement, root) === block &&
         isCandidateText(candidate, block) && isVisibleCandidate(candidate, reads);
-      const stack = [{ children: block.childNodes, next: 0 }];
+      return hasOwnProse(block, block, reads) === true;
+    }
+
+    function hasOwnProse(subtree, block, reads) {
+      const stack = [{ children: subtree.childNodes, next: 0 }];
       let inspected = 0;
-      while (stack.length && inspected < inlineBlockCodec.MAX_STRUCTURE_NODES) {
+      while (stack.length) {
         const frame = stack.at(-1);
         if (frame.next >= frame.children.length) {
           stack.pop();
           continue;
         }
+        if (inspected >= inlineBlockCodec.MAX_STRUCTURE_NODES) return null;
         const node = frame.children[frame.next++];
         inspected += 1;
         if (isInlineTextNode(node)) {
-          if (isCandidateText(node, block) && isVisibleCandidate(node, reads)) return true;
+          if (isCandidateText(node, block) && (!reads || isVisibleCandidate(node, reads))) return true;
         } else if (!isInlineTranslationExcludedElement(node) && !inlineBlockCodec.isSemanticBlockElement(node) &&
           !inlineBlockCodec.isBlockChildContainerElement(node)) {
           if (node.childNodes?.length) stack.push({ children: node.childNodes, next: 0 });

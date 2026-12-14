@@ -479,9 +479,44 @@ exports.tests = [
             f.attribute(node, 'style', `display: ${display}`);
           }
           f.advance();
+          assert.deepEqual(f.session.progress(), rejected);
         }
         assert.deepEqual(f.session.outbox, []);
         assert.deepEqual(f.session.progress(), rejected);
+        assert.deepEqual(f.session.takeBatch(), []);
+      } finally { f.viewport.stop(); }
+    },
+  },
+  {
+    name: 'hidden empty markers, controls and Block Children do not keep obsolete rejections alive',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const paragraph = element('p', element('custom-layout', text('Initially unsupported.')));
+      const layout = element('li', element('custom-layout', text('Another rejected block.')));
+      const root = element('article', paragraph, layout);
+      document.body.appendChild(root);
+      const f = scannerFixture(root);
+      f.session.selectRoot(root, f.viewport.isEligibleElement);
+      const idle = f.session.progress();
+      try {
+        f.viewport.start(root);
+        assert.equal(f.session.outbox.splice(0).length, 2);
+        const marker = element('span');
+        marker.hidden = true;
+        paragraph.replaceChildren(element('button', text('Close')), marker);
+        const wide = element('span', ...Array.from({ length: 4096 }, () => text(' ')), text('Still possible prose.'));
+        wide.hidden = true;
+        layout.replaceChildren(wide);
+        f.viewport.rescan();
+        f.advance();
+        assert.equal(f.session.progress().counts.unsupported, 1);
+        layout.hidden = true;
+        layout.replaceChildren(element('div', element('p', text('Independent paragraph.')),
+          element('button', text('Cancel'))));
+        f.viewport.rescan();
+        f.advance();
+        assert.deepEqual(f.session.progress(), idle);
+        assert.deepEqual(f.session.outbox, []);
         assert.deepEqual(f.session.takeBatch(), []);
       } finally { f.viewport.stop(); }
     },
