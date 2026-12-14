@@ -1,13 +1,9 @@
-import { readFileSync } from 'node:fs';
-import viewportHarness from '../viewport-harness.js';
-import domTree from '../dom-tree.js';
-import background from '../../extension/background.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBrowserSessionId, browser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
+import { EXTENSION_DIR, injectInlineContentScriptsAndProbes } from './inline-content-injection.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const EXTENSION_DIR = join(HERE, '..', '..', 'extension');
 const SESSION = createBrowserSessionId('data-as-paragraph');
 const PAGE_URL = 'https://code.claude.com/docs/en/advisor';
 const { check, failures, finish } = createChecks('data-as paragraph');
@@ -59,11 +55,7 @@ async function exerciseParagraphs() {
 }
 
 async function verifyPage(page, label, expectedCount) {
-  for (const file of background.getInlineContentScriptFiles()) {
-    await page.evaluate(readFileSync(join(EXTENSION_DIR, file), 'utf8'));
-  }
-  await page.evaluate(`globalThis.createViewportProbe = ${viewportHarness.createViewportProbe.toString()}`);
-  await page.evaluate(`globalThis.captureDomTree = ${domTree.captureDomTree.toString()}`);
+  await injectInlineContentScriptsAndProbes(page);
   const results = await page.evaluate(`(${exerciseParagraphs.toString()})().catch(error => ({ error: error.message }))`, 20000);
   check(`${label}: visible marked paragraphs are present`, Array.isArray(results) &&
     (expectedCount === undefined ? results.length > 0 : results.length === expectedCount), JSON.stringify(results));

@@ -1,25 +1,13 @@
-import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import viewportHarness from '../viewport-harness.js';
-import domTree from '../dom-tree.js';
-import background from '../../extension/background.js';
 import { createBrowserSessionId, browser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
+import { EXTENSION_DIR, injectInlineContentScriptsAndProbes } from './inline-content-injection.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const EXTENSION_DIR = join(HERE, '..', '..', 'extension');
 const SESSION = createBrowserSessionId('github-skill-page');
 const ORIGINAL_PAGE_URL = 'https://github.com/mattpocock/skills/blob/main/skills/engineering/ask-matt/SKILL.md';
 const REPORTED_PAGE_URL = 'https://github.com/garrytan/gstack/blob/main/test-audit/SKILL.md';
 const { check, failures, finish } = createChecks('github skill page');
-
-async function inject(evaluate) {
-  for (const file of background.getInlineContentScriptFiles()) {
-    await evaluate(readFileSync(join(EXTENSION_DIR, file), 'utf8'));
-  }
-  await evaluate(`globalThis.createViewportProbe = ${viewportHarness.createViewportProbe.toString()}`);
-  await evaluate(`globalThis.captureDomTree = ${domTree.captureDomTree.toString()}`);
-}
 
 async function collectArticle() {
   const root = document.querySelector('article.markdown-body');
@@ -133,7 +121,7 @@ async function checkReportedPage(page, url, label, abbreviation = false) {
     `Boolean(document.querySelector('article.markdown-body')?.textContent.trim())`
   ), 20000, 250);
   if (!check(`${label}: rendered Markdown article became ready`, ready === true)) return;
-  await inject(page.evaluate);
+  await injectInlineContentScriptsAndProbes(page);
   const result = await page.evaluate(
     `(${collectArticle.toString()})().catch(error => ({ error: error.message }))`, 60000
   );
@@ -180,7 +168,7 @@ try {
     }
   });
 
-  await inject(context.page.evaluate);
+  await injectInlineContentScriptsAndProbes(context.page);
   const fixtureResult = await context.page.evaluate(
     `(${exerciseFixture.toString()})().catch(error => ({ error: error.message }))`, 20000
   );

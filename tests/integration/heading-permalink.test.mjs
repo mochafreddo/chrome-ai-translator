@@ -1,26 +1,14 @@
-import { readFileSync } from 'node:fs';
-import viewportHarness from '../viewport-harness.js';
-import domTree from '../dom-tree.js';
-import background from '../../extension/background.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBrowserSessionId, browser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
+import { EXTENSION_DIR, injectInlineContentScriptsAndProbes } from './inline-content-injection.mjs';
 import { parseBrowserCheckMode } from './browser-check-mode.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const EXTENSION_DIR = join(HERE, '..', '..', 'extension');
 const SESSION = createBrowserSessionId('heading-permalink');
 const PAGE_URL = 'https://code.claude.com/docs/en/advisor';
 const mode = parseBrowserCheckMode(process.argv.slice(2));
 const { check, failures, finish } = createChecks('heading permalink');
-
-async function inject(evaluate) {
-  for (const file of background.getInlineContentScriptFiles()) {
-    await evaluate(readFileSync(join(EXTENSION_DIR, file), 'utf8'));
-  }
-  await evaluate(`globalThis.createViewportProbe = ${viewportHarness.createViewportProbe.toString()}`);
-  await evaluate(`globalThis.captureDomTree = ${domTree.captureDomTree.toString()}`);
-}
 
 async function exerciseHeadings(fixture) {
   const headings = document.querySelectorAll('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]');
@@ -96,7 +84,7 @@ async function exerciseHeadings(fixture) {
 }
 
 async function verifyPage(page, label) {
-  await inject(page.evaluate);
+  await injectInlineContentScriptsAndProbes(page);
   const results = await page.evaluate(`(${exerciseHeadings.toString()})(${label === 'fixture'}).catch(error => ({ error: error.message, stack: error.stack }))`, 20000);
   check(`${label}: observed heading count`, Array.isArray(results) && results.length > 0, JSON.stringify(results));
   if (label === 'fixture') check('fixture exercises both links and the copy button', results?.length === 3);
