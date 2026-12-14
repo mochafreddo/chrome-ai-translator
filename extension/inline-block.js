@@ -211,14 +211,26 @@
   function isTransparentWrapper(wrapper) {
     if (getTagName(wrapper) !== 'DIV' || isSemanticBlockElement(wrapper) ||
         wrapper.childNodes.length >= MAX_STRUCTURE_NODES) return false;
-    if (getChildNodes(wrapper).some((child) => getTagName(child) === 'DIV')) return false;
     return wrapper.getAttributeNames().every((name) =>
       ['class', 'id', 'style'].includes(name) || name.startsWith('data-'));
   }
 
-  function findTransparentWrapper(block) {
-    const children = getChildNodes(block).filter((child) => !isIgnorableWhitespace(child));
-    return children.length === 1 && isTransparentWrapper(children[0]) ? children[0] : null;
+  function findTransparentWrappers(block) {
+    const wrappers = [];
+    let container = block;
+    let nodes = 1;
+    for (let depth = 0; depth < MAX_STRUCTURE_DEPTH; depth += 1) {
+      nodes += container.childNodes.length;
+      if (nodes > MAX_STRUCTURE_NODES) break;
+      const children = getChildNodes(container).filter((child) => !isIgnorableWhitespace(child));
+      if (children.length !== 1 || !isTransparentWrapper(children[0])) {
+        if (children.some(child => getTagName(child) === 'DIV')) return [];
+        break;
+      }
+      container = children[0];
+      wrappers.push(container);
+    }
+    return wrappers;
   }
 
   function findMiseRecipe(block) {
@@ -903,6 +915,14 @@
     return result;
   }
 
+  const wrapperNodeIds = new WeakMap();
+  let nextWrapperNodeId = 0;
+
+  function wrapperNodeId(node) {
+    if (!wrapperNodeIds.has(node)) wrapperNodeIds.set(node, ++nextWrapperNodeId);
+    return wrapperNodeIds.get(node);
+  }
+
   function serializeBlock(block) {
     if (!block || block.nodeType !== 1) {
       return createUnsupportedResult(describeLocalRejection('invalid_root', block));
@@ -914,7 +934,8 @@
     if (tooWide(block)) return createUnsupportedResult(describeLocalRejection('structure_limit_exceeded', block));
     const recipe = findMiseRecipe(block);
     const prydwenParagraph = isPrydwenGuideParagraph(block);
-    const proseContainer = recipe?.proseContainer || findTransparentWrapper(block) || block;
+    const wrappers = recipe ? [recipe.proseContainer] : findTransparentWrappers(block);
+    const proseContainer = wrappers.at(-1) || block;
     if (tooWide(proseContainer)) return createUnsupportedResult(describeLocalRejection('structure_limit_exceeded', block));
     const blockChildNodes = new Set(getChildNodes(proseContainer).filter(isBlockChild));
     if (recipe) blockChildNodes.add(recipe.codeContainer);
@@ -924,8 +945,8 @@
     }
     const unsupportedRoot = classifyUnsupportedElement(block);
     if (unsupportedRoot) return createUnsupportedResult(unsupportedRoot);
-    if (proseContainer !== block) {
-      const unsupportedWrapper = classifyUnsupportedElement(proseContainer);
+    for (const wrapper of wrappers) {
+      const unsupportedWrapper = classifyUnsupportedElement(wrapper);
       if (unsupportedWrapper) return createUnsupportedResult(unsupportedWrapper);
     }
     const namespace = createTokenNamespace(proseContainer, sourceFingerprint, blockChildNodes);
@@ -1140,9 +1161,9 @@
     }
 
     rememberContainer(block);
-    if (proseContainer !== block) {
-      rememberContainer(proseContainer);
-      retainedNodes.add(proseContainer);
+    for (const wrapper of wrappers) {
+      rememberContainer(wrapper);
+      retainedNodes.add(wrapper);
     }
     if (recipe) retainedNodes.add(recipe.codeContainer);
     const template = getChildNodes(proseContainer)
@@ -1173,6 +1194,11 @@
     const cacheKey = JSON.stringify({
       codecVersion: CODEC_VERSION,
       template,
+      ...(wrappers.length && {
+        owner: wrapperNodeId(block),
+        wrapperChildren: originalContainers.slice(0, wrappers.length + 1)
+          .map(({ children }) => children.map(wrapperNodeId)),
+      }),
       entries: contractEntries.map((entry) => ({
         id: entry.id,
         kind: entry.kind,
@@ -1190,6 +1216,7 @@
     });
     const snapshot = {
       blockElement: block,
+      wrappers,
       proseContainer,
       codeContainer: recipe?.codeContainer,
       entries: snapshotEntries,
@@ -1262,8 +1289,8 @@
   function matchesSupportedClassification(snapshot, allowResponsiveSwap = false) {
     if (isUnsupportedElement(snapshot?.blockElement)) return false;
     const recipe = findMiseRecipe(snapshot.blockElement);
-    if ((recipe?.proseContainer || findTransparentWrapper(snapshot.blockElement) || snapshot.blockElement) !== snapshot.proseContainer ||
-      recipe?.codeContainer !== snapshot.codeContainer) return false;
+    const proseContainer = recipe?.proseContainer || findTransparentWrappers(snapshot.blockElement).at(-1) || snapshot.blockElement;
+    if (proseContainer !== snapshot.proseContainer || recipe?.codeContainer !== snapshot.codeContainer) return false;
     for (const retained of snapshot?.edgeRetainedNodes || []) {
       if (getEdgeRetainedPlacement(retained.node, snapshot.blockElement, retained.classifier,
         snapshot.blockChildNodes, snapshot.proseContainer) !== retained.placement) return false;
@@ -1521,7 +1548,7 @@
           return validationError('restore_hidden');
         }
       }
-      if (snapshot.proseContainer !== block && isHiddenForRestoration(snapshot.proseContainer)) {
+      if (snapshot.wrappers.some(isHiddenForRestoration)) {
         return validationError('restore_hidden');
       }
       return validationError('block_changed');

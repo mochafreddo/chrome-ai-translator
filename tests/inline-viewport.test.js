@@ -287,6 +287,36 @@ exports.tests = [
     },
   },
   {
+    name: 'admits only own prose through nested DIVs and keeps ambiguous siblings unsupported',
+    fn() {
+      for (const layout of ['paragraph', 'introduction', 'siblings']) {
+        const { document, element, text } = createTestDocument();
+        const paragraph = element('p', text('Independent reply.'));
+        const inner = element('div', paragraph);
+        if (layout !== 'paragraph') inner.insertBefore(text('Introduction.'), paragraph);
+        const outer = element('div', text(' '), inner);
+        if (layout === 'siblings') outer.appendChild(element('div', text('Other prose.')));
+        const block = element('li', outer);
+        document.body.appendChild(block);
+        const f = scannerFixture(block);
+        try {
+          f.viewport.start(block);
+          const expected = layout === 'introduction' ? ['Introduction.', 'Independent reply.'] : ['Independent reply.'];
+          const batch = f.session.takeBatch();
+          assert.deepEqual(batch.map(record => record.template), expected, layout);
+          assert.equal(f.session.outbox.length, layout === 'siblings' ? 1 : 0);
+          if (layout === 'siblings') assert.equal(f.session.outbox[0].code, 'runtime.unsupported_block');
+          f.session.settle(batch, { ok: true, results: batch.map(record => ({
+            id: record.id, disposition: 'apply', template: record.blockElement === block ? '도입부.' : '답글.',
+          })) });
+          assert.equal(f.session.progress().counts.translated, expected.length);
+          assert.equal(block.textContent, { paragraph: ' 답글.', introduction: ' 도입부.답글.',
+            siblings: ' Introduction.답글.Other prose.' }[layout]);
+        } finally { f.viewport.stop(); }
+      }
+    },
+  },
+  {
     name: 'discovers mise recipe step prose with independent heading and paragraph admission',
     fn() {
       const { block, heading, paragraph, code } = createMiseRecipeFixture();
