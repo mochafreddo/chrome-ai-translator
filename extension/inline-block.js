@@ -55,6 +55,7 @@
   const ATOM_TAGS = new Set(['CODE', 'KBD', 'SAMP', 'BR', 'WBR']);
   const HEADING_ICON_TAGS = new Set(['SVG', 'G', 'PATH', 'CIRCLE', 'RECT', 'LINE', 'POLYLINE', 'POLYGON', 'ELLIPSE']);
   const INERT_PAGE_NODE_TAGS = new Set(['IMG', 'SVG']);
+  const ACTIVE_SVG_TAGS = new Set(['SCRIPT', 'SET', 'ANIMATE', 'ANIMATEMOTION', 'ANIMATETRANSFORM', 'ANIMATECOLOR', 'DISCARD']);
   const OPAQUE_DESCENDANT_TAGS = new Set([
     'A',
     ...WRAPPER_TAGS,
@@ -441,11 +442,13 @@
   }
 
   function isInertPageNode(node, allowedTags) {
+    const rootTag = getTagName(node);
     const allowsSymbols = getAttribute(node, 'aria-hidden').toLowerCase() === 'true';
-    const isWrapper = WRAPPER_TAGS.has(getTagName(node));
+    const nonFocusableIcon = rootTag === 'SVG' && allowsSymbols && getAttribute(node, 'focusable').toLowerCase() === 'false';
+    const isWrapper = WRAPPER_TAGS.has(rootTag);
     if (
       node?.nodeType !== 1 ||
-      (!INERT_PAGE_NODE_TAGS.has(getTagName(node)) &&
+      (!INERT_PAGE_NODE_TAGS.has(rootTag) &&
         !(allowsSymbols && isWrapper))
     ) {
       return false;
@@ -463,6 +466,10 @@
       if (current?.nodeType !== 1) return false;
       const tagName = getTagName(current);
       if (allowedTags && !allowedTags.has(tagName)) return false;
+      if (rootTag === 'SVG') {
+        if (ACTIVE_SVG_TAGS.has(tagName) || hasAttribute(current, 'xlink:href') || hasAttribute(current, 'accesskey')) return false;
+        if ((tagName === 'TITLE' || tagName === 'DESC') && normalizeVisibleLabel(current.textContent)) return false;
+      }
       if (isWrapper && !WRAPPER_TAGS.has(tagName)) return false;
       if ((symbolDecoration || isWrapper) &&
         (current.hidden || hasAttribute(current, 'hidden') || hasHiddenComputedStyle(current))) return false;
@@ -483,7 +490,7 @@
         hasAttribute(current, 'href') ||
         hasAttribute(current, 'usemap') ||
         hasAttribute(current, 'tabindex') ||
-        hasAttribute(current, 'focusable') ||
+        (hasAttribute(current, 'focusable') && !(current === node && nonFocusableIcon)) ||
         hasAttribute(current, 'role') ||
         hasAccessibleMetadata ||
         ['alt', 'title'].some((name) =>
@@ -866,7 +873,9 @@
       }
       if (item.depth > MAX_STRUCTURE_DEPTH) return null;
       if (isSemanticBlockElement(current) && !append('BLOCK:')) return null;
-      if (!append(`${getTagName(current)}[`)) return null;
+      const tagName = getTagName(current);
+      if (!append(`${tagName}[`)) return null;
+      if (tagName === 'BDI' && !append(JSON.stringify(current.getAttribute('dir')))) return null;
       const children = current.childNodes || [];
       scheduledNodes += children.length;
       if (scheduledNodes > MAX_STRUCTURE_NODES) return null;
@@ -1097,8 +1106,8 @@
       }
 
       const anchoredWrapper = node === anchoredSummary;
-      const pairedWrapper =
-        tagName === 'A' || WRAPPER_TAGS.has(tagName) || anchoredWrapper || wholeCellWrapper;
+      const labelWrapper = tagName === 'A' || tagName === 'BDI' || anchoredWrapper;
+      const pairedWrapper = labelWrapper || WRAPPER_TAGS.has(tagName) || wholeCellWrapper;
       if (!pairedWrapper) {
         failed = describeLocalRejection('unsupported_descendant', node);
         return '';
@@ -1127,7 +1136,7 @@
       const inner = getChildNodes(node)
         .map((child) => visit(child, id))
         .join('');
-      if ((tagName === 'A' || anchoredWrapper) && proseTextNodes > textCount) entry.requiresText = true;
+      if (labelWrapper && proseTextNodes > textCount) entry.requiresText = true;
       if (
         DROPPABLE_WRAPPER_TAGS.has(tagName) &&
         !anchoredWrapper &&

@@ -811,6 +811,91 @@ exports.tests = [
     },
   },
   {
+    name: 'translates a mixed-direction BDI heading with its issue number and restores the original nodes',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const title = text('Read the שלום guide');
+      const bdi = element('bdi', title);
+      bdi.setAttribute('dir', 'auto');
+      const number = element('span', text('#187'));
+      const heading = element('h1', bdi, text(' '), number);
+      const original = [...heading.childNodes];
+      document.body.appendChild(heading);
+      const state = createActiveInlineTranslationState();
+      scan(document.body, state);
+      const batch = state.session.takeBatch();
+      assert.equal(batch.length, 1);
+      const [record] = batch;
+      const [label, suffix] = record.contract.entries;
+      assert.equal(record.template, `${label.openToken}Read the שלום guide${label.closeToken} ${suffix.openToken}#187${suffix.closeToken}`);
+      const template = record.template.replace('Read the שלום guide', 'שלום 안내서 읽기');
+      state.session.settle(batch, { ok: true, results: [{ id: record.id, disposition: 'apply', template }] });
+      assert.equal(heading.childNodes[0], bdi);
+      assert.equal(bdi.getAttribute('dir'), 'auto');
+      assert.equal(bdi.textContent, 'שלום 안내서 읽기');
+      assert.equal(heading.childNodes[2], number);
+      assert.equal(number.textContent, '#187');
+      state.session.restore();
+      assert.deepEqual(heading.childNodes, original);
+      assert.equal(bdi.childNodes[0], title);
+      assert.equal(heading.textContent, 'Read the שלום guide #187');
+    },
+  },
+  {
+    name: 'queues prose beside decorative SVG and reports meaningful or active graphics before submission',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const path = element('path');
+      const icon = element('svg', path);
+      icon.setAttribute('aria-hidden', 'true');
+      icon.setAttribute('focusable', 'false');
+      const paragraph = element('p', text('Read the guide '), icon);
+      const reference = element('use');
+      reference.setAttribute('xlink:href', '#external-symbol');
+      const focused = element('path');
+      focused.setAttribute('tabindex', '0');
+      const labeled = element('g');
+      labeled.setAttribute('aria-label', 'Status');
+      const rejected = [
+        focused, labeled, element('text', text('Status')), element('title', text('⚠')),
+        element('desc', text('⚠')), element('set'), reference,
+      ].map(child => {
+        const svg = element('svg', child);
+        svg.setAttribute('aria-hidden', 'true');
+        svg.setAttribute('focusable', 'false');
+        return element('p', text('Original prose '), svg);
+      });
+      for (const value of ['true', 'auto', '', 'unknown']) {
+        const svg = element('svg', element('path'));
+        svg.setAttribute('aria-hidden', 'true');
+        svg.setAttribute('focusable', value);
+        rejected.push(element('p', text('Original prose '), svg));
+      }
+      const root = element('div', paragraph, ...rejected);
+      document.body.appendChild(root);
+      const state = createActiveInlineTranslationState();
+      scan(root, state);
+      const batch = state.session.takeBatch();
+      assert.equal(batch.length, 1);
+      assert.equal(state.session.outbox.length, rejected.length);
+      for (const item of state.session.outbox) {
+        assert.equal(item.code, 'runtime.unsupported_block');
+        assert.equal(item.localRejection.tag, 'SVG');
+      }
+      const [record] = batch;
+      const template = record.template.replace('Read the guide', '안내서 읽기');
+      state.session.settle(batch, { ok: true, results: [{ id: record.id, disposition: 'apply', template }] });
+      assert.equal(paragraph.textContent, '안내서 읽기 ');
+      assert.equal(paragraph.childNodes[1], icon);
+      assert.equal(icon.childNodes[0], path);
+      state.session.restore();
+      assert.equal(paragraph.textContent, 'Read the guide ');
+      assert.equal(paragraph.childNodes[1], icon);
+      assert.equal(icon.childNodes[0], path);
+      for (const block of rejected) assert.equal(block.childNodes[0].nodeValue, 'Original prose ');
+    },
+  },
+  {
     name: 'collects a heading with a local permalink and restores its exact graph',
     fn() {
       const { document, element, text } = createTestDocument();
