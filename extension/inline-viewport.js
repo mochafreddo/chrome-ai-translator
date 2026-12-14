@@ -54,7 +54,7 @@
     function isInlineTranslationExcludedElement(el) {
       if (!el) return false;
       if (isInlineTranslationExcludedTag(el.tagName)) return true;
-      return inlineBlockCodec.hasExcludedRole(el);
+      return inlineBlockCodec.isExcludedControlOrRegion(el);
     }
 
     function hasEditableAttribute(element) {

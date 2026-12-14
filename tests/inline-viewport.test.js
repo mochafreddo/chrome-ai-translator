@@ -140,6 +140,135 @@ function scannerFixture(root, session = createActiveInlineTranslationState().ses
 exports.name = 'inline viewport';
 exports.tests = [
   {
+    name: 'preserves an inline button and protected account link while translating adjacent prose',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const button = element('button', text('Details'));
+      button.setAttribute('type', 'button');
+      button.setAttribute('aria-expanded', 'false');
+      const account = element('a', text('@dev_1-name'));
+      account.setAttribute('href', '/profile');
+      const paragraph = element('p', text('See '), button, text(' for '), account);
+      document.body.appendChild(paragraph);
+      const state = createActiveInlineTranslationState();
+      scan(paragraph, state);
+      const batch = state.session.takeBatch();
+      assert.equal(batch.length, 1);
+      const [record] = batch;
+      const [action, author] = record.atoms;
+      assert.equal(record.template, `See ${action.token} for ${author.token}`);
+      state.session.settle(batch, { ok: true, results: [{ id: record.id, disposition: 'apply',
+        template: `${author.token}의 ${action.token} 보기` }] });
+      assert.equal(paragraph.textContent, '@dev_1-name의 Details 보기');
+      assert.equal(paragraph.childNodes[0], account);
+      assert.equal(paragraph.childNodes[2], button);
+      button.setAttribute('aria-expanded', 'true');
+      state.session.restore();
+      assert.equal(paragraph.textContent, 'See Details for @dev_1-name');
+      assert.equal(paragraph.childNodes[1], button);
+      assert.equal(button.getAttribute('aria-expanded'), 'true');
+      assert.equal(paragraph.childNodes[3], account);
+      assert.equal(account.getAttribute('href'), '/profile');
+    },
+  },
+  {
+    name: 'disclosure links alone are controls but adjacent prose and focusable text stay visible to preflight',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const toggle = element('a', text('Show details'));
+      toggle.setAttribute('aria-expanded', 'false');
+      const expanded = element('a', text('Hide details'));
+      expanded.setAttribute('aria-expanded', 'true');
+      const mixed = element('p', text('Check the following details. '), expanded);
+      const focusable = element('a', text('The full article is available here.'));
+      focusable.setAttribute('href', '/article');
+      focusable.setAttribute('tabindex', '0');
+      const root = element('div', element('p', toggle), mixed, element('p', focusable));
+      document.body.appendChild(root);
+      const state = createActiveInlineTranslationState();
+      scan(root, state);
+      scan(root, state);
+      assert.deepEqual(state.session.takeBatch().map(record => record.template), []);
+      assert.deepEqual(state.session.outbox.map(item => item.localRejection), [
+        { reason: 'interactive_content', tag: 'A' },
+        { reason: 'interactive_content', tag: 'A' },
+      ]);
+      assert.equal(mixed.textContent, 'Check the following details. Hide details');
+      assert.equal(focusable.textContent, 'The full article is available here.');
+    },
+  },
+  {
+    name: 'submission and rescans skip a link while it controls a popup and readmit its prose once',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const link = element('a', text('Read the project notes'));
+      link.setAttribute('href', '/notes');
+      const root = element('div', element('p', link));
+      document.body.appendChild(root);
+      const f = scannerFixture(root);
+      f.session.selectRoot(root, f.viewport.isEligibleElement);
+      const idle = f.session.progress();
+      try {
+        f.viewport.start(root);
+        assert.equal(f.session.progress().counts.pending, 1);
+        link.setAttribute('aria-haspopup', 'dialog');
+        assert.deepEqual(f.session.takeBatch().map(record => record.template), []);
+        f.viewport.rescan();
+        f.advance();
+        assert.deepEqual(f.session.progress(), idle);
+        assert.deepEqual(f.session.outbox, []);
+        f.attribute(link, 'aria-haspopup', 'false');
+        f.advance();
+        f.viewport.rescan();
+        f.advance();
+        assert.equal(f.session.progress().counts.pending, 1);
+        const batch = f.session.takeBatch();
+        assert.equal(batch.length, 1);
+        assert.match(batch[0].template, /Read the project notes/);
+        assert.deepEqual(f.session.takeBatch(), []);
+      } finally { f.viewport.stop(); }
+    },
+  },
+  {
+    name: 'control-only UI contributes no work while a lone article link translates and restores',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const tab = element('a', element('span', text('Recent activity')));
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('href', '#activity');
+      tab.setAttribute('tabindex', '0');
+      const menuItem = element('a', text('Edit preferences'));
+      menuItem.setAttribute('role', 'menuitem');
+      const controls = element('li', tab, text(' | '), menuItem, element('button', text('Close')));
+      const link = element('a', text('Read the installation guide'));
+      link.setAttribute('href', '/guide');
+      const paragraph = element('p', link);
+      const root = element('div', controls, paragraph);
+      document.body.appendChild(root);
+      const f = scannerFixture(root);
+      f.session.selectRoot(root, f.viewport.isEligibleElement);
+      try {
+        f.viewport.start(root);
+        assert.deepEqual(f.session.outbox, []);
+        assert.equal(f.session.progress().counts.pending, 1);
+        const batch = f.session.takeBatch();
+        assert.equal(batch.length, 1);
+        const [record] = batch;
+        const [anchor] = record.contract.entries;
+        assert.equal(record.template, `${anchor.openToken}Read the installation guide${anchor.closeToken}`);
+        f.session.settle(batch, { ok: true, results: [{ id: record.id, disposition: 'apply',
+          template: `${anchor.openToken}설치 안내서 읽기${anchor.closeToken}` }] });
+        assert.equal(paragraph.childNodes[0], link);
+        assert.equal(link.textContent, '설치 안내서 읽기');
+        assert.equal(link.getAttribute('href'), '/guide');
+        f.session.restore();
+        assert.equal(paragraph.childNodes[0], link);
+        assert.equal(link.textContent, 'Read the installation guide');
+        assert.equal(link.getAttribute('href'), '/guide');
+      } finally { f.viewport.stop(); }
+    },
+  },
+  {
     name: 'prunes an SVG outside the HTMLElement hierarchy before reading its children',
     fn() {
       const { document, element, text } = createTestDocument();

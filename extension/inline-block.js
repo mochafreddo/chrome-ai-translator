@@ -73,6 +73,10 @@
     'button',
     'menu',
     'menubar',
+    'menuitem',
+    'menuitemcheckbox',
+    'menuitemradio',
+    'tab',
     'tablist',
     'toolbar',
     'form',
@@ -83,8 +87,13 @@
     'search',
   ]);
 
-  function hasExcludedRole(node) {
-    return EXCLUDED_ROLES.has(getAttribute(node, 'role').trim().toLowerCase());
+  function isExcludedControlOrRegion(node) {
+    if (EXCLUDED_ROLES.has(getAttribute(node, 'role').trim().toLowerCase())) return true;
+    if (getTagName(node) !== 'A') return false;
+    const expanded = getAttribute(node, 'aria-expanded').trim().toLowerCase();
+    if (expanded === 'true' || expanded === 'false') return true;
+    const popup = getAttribute(node, 'aria-haspopup').trim().toLowerCase();
+    return ['true', 'menu', 'listbox', 'tree', 'grid', 'dialog'].includes(popup);
   }
   const MAX_STRUCTURE_NODES = 4096;
   const MAX_STRUCTURE_DEPTH = 256;
@@ -813,7 +822,7 @@
     if (!supportedButton && hasAttribute(node, 'onclick')) {
       return describeLocalRejection('interactive_content', node);
     }
-    if (!supportedButton && hasExcludedRole(node)) {
+    if (!supportedButton && isExcludedControlOrRegion(node)) {
       return describeLocalRejection('interactive_content', node);
     }
     return null;
@@ -1552,7 +1561,7 @@
     matchesAppliedOwnership,
     matchesOriginalOwnership,
     isSemanticBlockElement,
-    hasExcludedRole,
+    isExcludedControlOrRegion,
     isPreservedOnlyBlock,
     isBlockChildContainerElement,
     serializeBlock,
