@@ -730,6 +730,20 @@ exports.tests = [
     },
   },
   {
+    name: 'a whole-cell DIV that becomes transparent invalidates its earlier translation contract',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const wrapper = element('div', text('Cell prose.'));
+      wrapper.setAttribute('dir', 'auto');
+      const block = element('td', wrapper);
+      document.body.appendChild(block);
+      const { template, snapshot } = codec.serializeBlock(block);
+      wrapper.attributes.delete('dir');
+      assert.equal(codec.applyTranslatedTemplate(snapshot, template.replace('Cell prose.', '내용.')).ok, false);
+      assert.equal(block.textContent, 'Cell prose.');
+    },
+  },
+  {
     name: 'keeps mixed table-cell DIV layouts and unsafe descendants unsupported',
     fn() {
       for (const variant of ['before', 'after', 'multiple', 'nested', 'semantic', 'hidden', 'interactive', 'editable']) {
@@ -882,6 +896,87 @@ exports.tests = [
           assert.deepEqual(label.childNodes, [labelText]);
           assert.deepEqual(heading.childNodes, [headingText]);
           assert.deepEqual(paragraph.childNodes, [paragraphText]);
+        }
+      }
+    },
+  },
+  {
+    name: 'nested DIVs preserve independent edge Block Children in either translation and restore order',
+    fn() {
+      for (const childFirst of [true, false]) {
+        for (const restoreChildFirst of [true, false]) {
+          const { document, element, text } = createTestDocument();
+          const leading = element('h3', text('Heading'));
+          const intro = text('Introduction.');
+          const reply = element('p', text('Reply.'));
+          const inner = element('div', leading, intro, reply);
+          const outer = element('div', inner);
+          const block = element('li', outer);
+          document.body.appendChild(block);
+          const parent = codec.serializeBlock(block);
+          const child = codec.serializeBlock(reply);
+          assert.equal(parent.template, 'Introduction.');
+          const jobs = [[parent, '도입부.'], [child, '답글.']];
+          if (childFirst) jobs.reverse();
+          for (const [record, translated] of jobs) {
+            assert.equal(codec.applyTranslatedTemplate(record.snapshot, translated).ok, true);
+          }
+          assert.equal(inner.textContent, 'Heading도입부.답글.');
+          assert.equal(inner.childNodes[0], leading);
+          assert.equal(inner.childNodes.at(-1), reply);
+          const [first, last] = restoreChildFirst ? [child, parent] : [parent, child];
+          assert.equal(codec.restoreBlock(first.snapshot).ok, true);
+          assert.equal(inner.textContent, restoreChildFirst ? 'Heading도입부.Reply.' : 'HeadingIntroduction.답글.');
+          assert.equal(codec.restoreBlock(last.snapshot).ok, true);
+          assert.deepEqual(block.childNodes, [outer]);
+          assert.deepEqual(outer.childNodes, [inner]);
+          assert.deepEqual(inner.childNodes, [leading, intro, reply]);
+        }
+      }
+    },
+  },
+  {
+    name: 'counts the whole transparent DIV chain against the structure limits',
+    fn() {
+      for (const [depth, spaces] of [[256, 0], [2, codec.MAX_STRUCTURE_NODES - 4]]) {
+        const { document, element, text } = createTestDocument();
+        let child = text('Introduction.');
+        for (let i = 0; i < depth; i += 1) child = element('div', child);
+        for (let i = 0; i < spaces; i += 1) child.appendChild(text(' '));
+        const block = element('li', child);
+        document.body.appendChild(block);
+        assert.equal(codec.serializeBlock(block).template, 'Introduction.');
+        block.replaceChildren(element('div', child));
+        assert.deepEqual(codec.serializeBlock(block), unsupportedBlock('structure_limit_exceeded', 'LI'));
+      }
+    },
+  },
+  {
+    name: 'checks every DIV in the chain before serialization, application and restoration',
+    fn() {
+      for (const stage of ['serialize', 'apply', 'restore']) {
+        for (const change of ['hidden', 'editable', 'role', 'replace', 'order', 'text']) {
+          const { document, element, text } = createTestDocument();
+          const reply = element('p', text('Reply.'));
+          const inner = element('div', text('Introduction.'), reply);
+          const middle = element('div', inner);
+          const outer = element('div', middle);
+          const block = element('li', outer);
+          document.body.appendChild(block);
+          const { snapshot } = codec.serializeBlock(block);
+          if (stage === 'restore') assert.equal(codec.applyTranslatedTemplate(snapshot, '도입부.').ok, true);
+          if (change === 'hidden') middle.computedStyle = { display: 'none' };
+          else if (change === 'editable') middle.isContentEditable = true;
+          else if (change === 'role') middle.setAttribute('role', 'button');
+          else if (stage === 'serialize') continue;
+          else if (change === 'replace') outer.replaceChildren(element('div', inner));
+          else if (change === 'order') inner.insertBefore(reply, inner.childNodes[0]);
+          else inner.childNodes[0].nodeValue = 'Page edit.';
+          const before = block.textContent;
+          const result = stage === 'serialize' ? codec.serializeBlock(block) :
+            stage === 'apply' ? codec.applyTranslatedTemplate(snapshot, '도입부.') : codec.restoreBlock(snapshot);
+          assert.equal(result.ok, false, `${stage} ${change}`);
+          assert.equal(block.textContent, before);
         }
       }
     },
@@ -1459,6 +1554,50 @@ exports.tests = [
     },
   },
   {
+    name: 'keeps translated title prose inside the original BDI',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const bdi = element('bdi', text('Read this guide'));
+      const heading = element('h1', bdi);
+      document.body.appendChild(heading);
+      const { snapshot, contract } = codec.serializeBlock(heading);
+      const [label] = contract.entries;
+      const outside = `${label.openToken}${label.closeToken}안내서 읽기`;
+      assert.equal(codec.applyTranslatedTemplate(snapshot, outside).ok, false);
+      assert.equal(bdi.textContent, 'Read this guide');
+      const inside = `${label.openToken}안내서 읽기${label.closeToken}`;
+      assert.equal(codec.applyTranslatedTemplate(snapshot, inside).ok, true);
+      assert.equal(bdi.textContent, '안내서 읽기');
+      assert.equal(codec.restoreBlock(snapshot).ok, true);
+      assert.equal(bdi.textContent, 'Read this guide');
+    },
+  },
+  {
+    name: 'refuses stale title edits when the page replaces a BDI or changes its direction',
+    fn() {
+      for (const stage of ['apply', 'restore']) {
+        for (const change of ['replace', 'direction']) {
+          const { document, element, text } = createTestDocument();
+          const bdi = element('bdi', text('Read this guide'));
+          bdi.setAttribute('dir', 'rtl');
+          const heading = element('h1', bdi);
+          document.body.appendChild(heading);
+          const { snapshot, template } = codec.serializeBlock(heading);
+          const apply = () => codec.applyTranslatedTemplate(snapshot, template.replace('Read this guide', '안내서 읽기'));
+          if (stage === 'restore') assert.equal(apply().ok, true);
+          const before = bdi.textContent;
+          const current = change === 'replace' ? element('bdi', text(before)) : bdi;
+          current.setAttribute('dir', change === 'replace' ? 'rtl' : 'ltr');
+          if (current !== bdi) heading.replaceChildren(current);
+          const result = stage === 'apply' ? apply() : codec.restoreBlock(snapshot);
+          assert.equal(result.ok, false, `${stage} after ${change}`);
+          assert.equal(heading.childNodes[0], current);
+          assert.equal(current.textContent, before);
+        }
+      }
+    },
+  },
+  {
     name: 'preserves text-free image and SVG decorations but rejects hidden prose',
     fn() {
       const { document, element, text } = createTestDocument();
@@ -1605,6 +1744,31 @@ exports.tests = [
         const serialized = codec.serializeBlock(block);
         assert.equal(serialized.ok, false);
         assert.deepEqual(serialized.localRejection, { reason: 'hidden_content', tag: 'SVG' });
+      }
+    },
+  },
+  {
+    name: 'leaves prose alone when an SVG descendant is replaced or gains an action',
+    fn() {
+      for (const stage of ['apply', 'restore']) {
+        for (const change of ['replace', 'xlink:href', 'accesskey']) {
+          const { document, element, text } = createTestDocument();
+          const path = element('path');
+          const icon = element('svg', path);
+          const block = element('p', text('Read this guide'), icon);
+          document.body.appendChild(block);
+          const { snapshot, template } = codec.serializeBlock(block);
+          const apply = () => codec.applyTranslatedTemplate(snapshot, template.replace('Read this guide', '안내서 읽기'));
+          if (stage === 'restore') assert.equal(apply().ok, true);
+          const before = block.textContent;
+          if (change === 'replace') icon.replaceChildren(element('path'));
+          else path.setAttribute(change, change === 'accesskey' ? 'a' : '#target');
+          const current = icon.childNodes[0];
+          const result = stage === 'apply' ? apply() : codec.restoreBlock(snapshot);
+          assert.equal(result.ok, false, `${stage} after ${change}`);
+          assert.equal(icon.childNodes[0], current);
+          assert.equal(block.textContent, before);
+        }
       }
     },
   },

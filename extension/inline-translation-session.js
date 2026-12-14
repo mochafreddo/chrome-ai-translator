@@ -183,16 +183,20 @@
     return true;
   }
 
-  function skipPreservedOnlyBlock(operation, blockElement) {
-    if (!inlineBlockCodec.isPreservedOnlyBlock(blockElement) || !isWithinSelectedRoot(operation, blockElement)) {
-      return false;
-    }
+  function clearBlockRecord(operation, blockElement) {
     const record = operation.byBlock.get(blockElement);
     if (record) {
       record.state = 'original';
       record.code = null;
       operation.byBlock.delete(blockElement);
     }
+  }
+
+  function skipPreservedOnlyBlock(operation, blockElement) {
+    if (!inlineBlockCodec.isPreservedOnlyBlock(blockElement) || !isWithinSelectedRoot(operation, blockElement)) {
+      return false;
+    }
+    clearBlockRecord(operation, blockElement);
     return true;
   }
 
@@ -252,6 +256,10 @@
       (existing.state === 'original' || recoverableRejection);
     const serialized = inlineBlockCodec.serializeBlock(blockElement);
     if (!serialized.ok) {
+      if (serialized.localRejection?.reason === 'empty_content') {
+        clearBlockRecord(operation, blockElement);
+        return null;
+      }
       if (recoverableRejection) return null;
       const failedRecord = reusable ? existing : createRecord(operation, blockElement);
       failedRecord.state = 'failed';
@@ -541,7 +549,7 @@
   }
 
   function getStatusCounts(records) {
-    const counts = { translated: 0, partial: 0, pending: 0, changed: 0, failed: 0 };
+    const counts = { translated: 0, partial: 0, pending: 0, changed: 0, unsupported: 0, failed: 0 };
     for (const record of records || []) {
       if (record.responsiveChanged) {
         counts.changed += 1;
@@ -556,7 +564,8 @@
         counts.changed += 1;
       }
       if (record.state === 'failed' && !record.supersededByRetryId) {
-        counts.failed += 1;
+        if (record.code === 'runtime.unsupported_block') counts.unsupported += 1;
+        else counts.failed += 1;
       }
     }
     return counts;
@@ -593,7 +602,7 @@
     },
     {
       key: 'unsupported_block',
-      message: 'Translation failed ({count}): This page block has unsupported structure, so no request was sent.',
+      message: 'Unsupported ({count}): The page structure prevented safe translation. The original text was kept and no translation request was sent for this content.',
     },
     {
       key: 'block_too_large',
@@ -833,6 +842,11 @@
       };
     }
 
+    function isUnsupportedBlock(block) {
+      const record = operation.byBlock.get(block);
+      return record?.state === 'failed' && record.code === 'runtime.unsupported_block';
+    }
+
     session = Object.freeze({
       get status() {
         return status;
@@ -901,6 +915,10 @@
         const { record, snapshot } = label;
         if (isTranslatedState(record.state) && record.snapshot === snapshot &&
             operation.byBlock.get(record.blockElement) === record) record.responsiveChanged = true;
+      },
+      isUnsupportedBlock,
+      clearUnsupportedBlock(block) {
+        if (isUnsupportedBlock(block)) clearBlockRecord(operation, block);
       },
       hasInitialRejections: () => operation.records.some(record =>
         record.state === 'failed' && record.code === 'runtime.unsupported_block' && !record.snapshot),

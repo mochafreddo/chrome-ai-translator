@@ -54,7 +54,7 @@
     function isInlineTranslationExcludedElement(el) {
       if (!el) return false;
       if (isInlineTranslationExcludedTag(el.tagName)) return true;
-      return inlineBlockCodec.hasExcludedRole(el);
+      return inlineBlockCodec.isExcludedControlOrRegion(el);
     }
 
     function hasEditableAttribute(element) {
@@ -93,9 +93,9 @@
       return true;
     }
 
-    function findInlineSemanticBlock(textNode, root) {
+    function findInlineSemanticBlock(start, root) {
       for (
-        let element = textNode?.parentElement;
+        let element = start;
         element;
         element = element.parentElement
       ) {
@@ -255,30 +255,20 @@
       return true;
     }
 
-    function shouldSkipInlineBlockCandidateTextNode(textNode, block, reads, viewport = null) {
-      if (!isEligibleElement(textNode?.parentElement, reads)) return true;
+    function isCandidateText(textNode, block) {
       const value = String(textNode.nodeValue || '').replace(/\s+/g, ' ').trim();
-      if (!/\p{L}/u.test(value)) return true;
-      if (inlineBlockCodec.isCodeLikeInlineText(value, /^H[1-6]$/.test(block?.tagName))) return true;
+      return /\p{L}/u.test(value) && !inlineBlockCodec.isCodeLikeInlineText(value, /^H[1-6]$/.test(block.tagName));
+    }
+
+    function isVisibleCandidate(textNode, reads, viewport = null) {
+      if (!isEligibleElement(textNode?.parentElement, reads)) return false;
       const clip = getAncestorOverflowClip(textNode.parentElement, reads, viewport);
-      if (clip) return !hasVisibleTextFragment(textNode, clip, viewport);
-      return Boolean(viewport && !isInlineRectInViewport(getInlineTextNodeRect(textNode, reads), viewport));
+      if (clip) return hasVisibleTextFragment(textNode, clip, viewport);
+      return !viewport || isInlineRectInViewport(getInlineTextNodeRect(textNode, reads), viewport);
     }
 
     function isInlineTextNode(node) {
       return Boolean(node && node.nodeType === 3);
-    }
-
-    function shouldSkipInlineElementSubtree(node, reads) {
-      if (isInlineTranslationExcludedElement(node)) return true;
-      if (!(node instanceof platform.HTMLElement)) return false;
-      if (
-        isInlineEffectivelyEditable(node) ||
-        isElementHidden(node, null, reads)
-      ) {
-        return true;
-      }
-      return false;
     }
 
     function isWithinRoot(node) {
@@ -289,8 +279,10 @@
       const limit = 1200;
       const viewport = getInlineViewportInfo();
       const queuedBlocks = new Map();
-      const sweep = scanStack || { stack: [{ children: [root], next: 0 }], deferred: [], nextDeferred: 0 };
-      const { stack, deferred } = sweep;
+      const sweep = scanStack || {
+        stack: [{ children: [root], next: 0 }], deferred: [], nextDeferred: 0, withoutProse: new Set(),
+      };
+      const { stack, deferred, withoutProse } = sweep;
       let inspected = 0;
 
       while (inspected < limit && (stack.length || sweep.nextDeferred < deferred.length)) {
@@ -304,17 +296,25 @@
         inspected += 1;
         if (!isWithinRoot(node)) continue;
         if (isInlineTextNode(node)) {
-          const block = findInlineSemanticBlock(node, root);
-          if (block && !queuedBlocks.has(block) && !shouldSkipInlineBlockCandidateTextNode(node, block, reads, viewport)) {
-            queuedBlocks.set(block, node);
-          }
+          const block = findInlineSemanticBlock(node.parentElement, root);
+          if (!block || queuedBlocks.has(block) || !isCandidateText(node, block)) continue;
+          withoutProse.delete(block);
+          if (isVisibleCandidate(node, reads, viewport)) queuedBlocks.set(block, node);
           continue;
         }
 
-        const skipSubtree = shouldSkipInlineElementSubtree(node, reads);
+        if (session.isUnsupportedBlock?.(node)) withoutProse.add(node);
+        if (isInlineTranslationExcludedElement(node)) continue;
+        const skipSubtree = node instanceof platform.HTMLElement &&
+          (isInlineEffectivelyEditable(node) || isElementHidden(node, null, reads));
         const style = reads.styles.get(node);
         if (style) session.observeResponsiveLabel?.(node, style.display);
-        if (skipSubtree) continue;
+        if (skipSubtree) {
+          if (!withoutProse.size) continue;
+          const block = findInlineSemanticBlock(node, root);
+          if (withoutProse.has(block) && hasOwnProse(node, block) !== false) withoutProse.delete(block);
+          continue;
+        }
         const children = node.childNodes;
         if (!children?.length) continue;
         const frameForChildren = { parent: node, children, next: 0 };
@@ -324,6 +324,9 @@
       }
 
       scanStack = stack.length || sweep.nextDeferred < deferred.length ? sweep : null;
+      if (!scanStack && !rescanAfterCurrentSweep) {
+        for (const block of withoutProse) session.clearUnsupportedBlock(block);
+      }
       return queuedBlocks;
     }
 
@@ -515,20 +518,25 @@
 
     function hasEligibleOwnProse(block, candidate) {
       const reads = { styles: new Map(), rects: new Map() };
-      if (candidate) return candidate.isConnected && findInlineSemanticBlock(candidate, root) === block &&
-        !shouldSkipInlineBlockCandidateTextNode(candidate, block, reads);
-      const stack = [{ children: block.childNodes, next: 0 }];
+      if (candidate) return candidate.isConnected && findInlineSemanticBlock(candidate.parentElement, root) === block &&
+        isCandidateText(candidate, block) && isVisibleCandidate(candidate, reads);
+      return hasOwnProse(block, block, reads) === true;
+    }
+
+    function hasOwnProse(subtree, block, reads) {
+      const stack = [{ children: subtree.childNodes, next: 0 }];
       let inspected = 0;
-      while (stack.length && inspected < inlineBlockCodec.MAX_STRUCTURE_NODES) {
+      while (stack.length) {
         const frame = stack.at(-1);
         if (frame.next >= frame.children.length) {
           stack.pop();
           continue;
         }
+        if (inspected >= inlineBlockCodec.MAX_STRUCTURE_NODES) return null;
         const node = frame.children[frame.next++];
         inspected += 1;
         if (isInlineTextNode(node)) {
-          if (!shouldSkipInlineBlockCandidateTextNode(node, block, reads)) return true;
+          if (isCandidateText(node, block) && (!reads || isVisibleCandidate(node, reads))) return true;
         } else if (!isInlineTranslationExcludedElement(node) && !inlineBlockCodec.isSemanticBlockElement(node) &&
           !inlineBlockCodec.isBlockChildContainerElement(node)) {
           if (node.childNodes?.length) stack.push({ children: node.childNodes, next: 0 });

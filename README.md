@@ -75,7 +75,8 @@ The floating menu opens translation controls and offers Stop and Original text d
 | Partial | Safe output was applied, but source-language prose remained after one repair. |
 | Pending | A block is queued or being translated. |
 | Changed | The page changed before a result could be applied safely. |
-| Failed | A block could not be translated or applied safely. Its original content remains. |
+| Unsupported | The page structure prevented safe translation. The original text remains and no translation request was sent for that block. |
+| Failed | Another problem prevented translation, such as a request limit, service error or unsafe response. The original text remains. |
 
 Links, emphasis, and code retain their page-owned objects where the translation contract preserves them. Inline Translation can also translate prose around an explicit `type="button"` with simple text and formatting inside it. The button label, click behavior, focus and current page state are preserved, while the button can move with the translated word order. Submit/reset buttons and complex controls remain unsupported. Inline Translation skips unsupported or oversized blocks rather than translating fragments. An eligible missing emphasis pair may be omitted from a translated sentence; restoration keeps the original emphasis available.
 
@@ -89,7 +90,7 @@ Translation sends supplied text or permitted page content to your selected servi
 
 OpenRouter routes only the pinned model, requires support for mandatory request parameters, denies provider data collection, and requires Zero Data Retention (ZDR). Eligible providers of that model may serve requests. If no compliant endpoint is available, translation fails without weakening the policy or switching to another model or OpenAI. ZDR does not erase local extension settings or diagnostics, and does not mean that all request metadata disappears. Resolve key, credit, access, or rate-limit errors with the service named in the error.
 
-Options lets you view recent Inline Translation diagnostics and copy or save diagnostic JSON. Diagnostics contain bounded validation metadata and installation-scoped HMAC fingerprints, rather than source text, translations, protected labels, URLs, request or response bodies, or API keys. See [diagnostics and privacy](docs/architecture.md#diagnostics-and-privacy) for the current schema and retention rules.
+Options lets you view recent Inline Translation diagnostics and copy or save diagnostic JSON. The diagnostic total `failedBlocks` includes both Unsupported and Failed blocks. Check `modelRequestAttempts` for the number of model calls in that batch. Diagnostics contain bounded validation metadata and installation-scoped HMAC fingerprints, rather than source text, translations, protected labels, URLs, request or response bodies, or API keys. See [diagnostics and privacy](docs/architecture.md#diagnostics-and-privacy) for the current schema and retention rules.
 
 ## Development and documentation
 
