@@ -1,10 +1,7 @@
-import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import viewportHarness from '../viewport-harness.js';
-import domTree from '../dom-tree.js';
-import background from '../../extension/background.js';
 import { createBrowserSessionId, browser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
+import { EXTENSION_DIR, injectInlineContentScriptsAndProbes } from './inline-content-injection.mjs';
 import { parseBrowserCheckMode } from './browser-check-mode.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -12,14 +9,6 @@ const SESSION = createBrowserSessionId('inline-button');
 const PAGE_URL = 'https://aiforui.dev/';
 const mode = parseBrowserCheckMode(process.argv.slice(2));
 const { check, failures, finish } = createChecks('inline button');
-
-async function inject(page) {
-  for (const file of background.getInlineContentScriptFiles()) {
-    await page.evaluate(readFileSync(join(HERE, '../../extension', file), 'utf8'));
-  }
-  await page.evaluate(`globalThis.createViewportProbe = ${viewportHarness.createViewportProbe.toString()}`);
-  await page.evaluate(`globalThis.captureDomTree = ${domTree.captureDomTree.toString()}`);
-}
 
 function exerciseButtons(legacy, reported) {
   const originalMove = Element.prototype.moveBefore;
@@ -147,7 +136,7 @@ let fixture;
 let modelRequests = 0;
 try {
   if (mode.fixture) fixture = await serveFixture(join(HERE, 'fixtures/inline-button.html'));
-  ctx = await launchExtensionBrowser({ session: SESSION, url: fixture?.url || PAGE_URL, extensionDir: join(HERE, '../../extension') });
+  ctx = await launchExtensionBrowser({ session: SESSION, url: fixture?.url || PAGE_URL, extensionDir: EXTENSION_DIR });
   console.log(`INFO Chrome ${ctx.browserVersion}`);
   ctx.cdp.on('Network.requestWillBeSent', ({ request }) => {
     if (/^https:\/\/(?:api\.openai\.com|openrouter\.ai)\//.test(request.url)) modelRequests += 1;
@@ -159,7 +148,7 @@ try {
     await ctx.cdp.send('Network.enable', {}, worker.sessionId);
   }
   if (mode.fixture) {
-    await inject(ctx.page);
+    await injectInlineContentScriptsAndProbes(ctx.page);
     check('native state-preserving move is available', await ctx.page.evaluate(`typeof Element.prototype.moveBefore === 'function'`));
     check('Block Child frame is ready', await until(() => ctx.page.evaluate(`document.querySelector('iframe').contentDocument.body.textContent === 'Frame state'`), 10000));
     for (const legacy of [false, true]) {
@@ -202,7 +191,7 @@ try {
     if (mode.fixture) await ctx.page.navigate(PAGE_URL);
     const ready = await until(() => ctx.page.evaluate(`!![...document.querySelectorAll('p button')].find(button => button.textContent.trim() === 'Lapse')`), 20000);
     if (check('reported page renders its inline Lapse button', ready)) {
-      await inject(ctx.page);
+      await injectInlineContentScriptsAndProbes(ctx.page);
       const results = await ctx.page.evaluate(`(${exerciseButtons.toString()})(false, true)`);
       check('reported page: collection, reordered application, focus and exact restore',
         Array.isArray(results) && results.length > 0 && results.every((result) => Object.values(result).every(Boolean)), JSON.stringify(results));
