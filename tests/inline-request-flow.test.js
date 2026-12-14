@@ -230,7 +230,7 @@ exports.tests = [{
     }
     const expectedText = blocks.map(({ code }, index) =>
       `수정한 예문: ${fixture.template}${index ? ' Prefer active voice.' : ''} ./docs/guide.md ${code.textContent}`);
-    const expectedCounts = { translated: 1, partial: 1, pending: 0, changed: 0, failed: 0 };
+    const expectedCounts = { translated: 1, partial: 1, pending: 0, changed: 0, unsupported: 0, failed: 0 };
     const assertApplied = () => {
       assert.deepEqual(blocks.map(({ block }) => block.textContent), expectedText);
       assert.deepEqual(visit.progress().counts, expectedCounts);
@@ -390,7 +390,7 @@ exports.tests = [{
     assert.equal(block.textContent, `${fixture.template} voiceMode`);
     assert.equal(block.childNodes.includes(code), true);
     assert.equal(code.textContent, 'voiceMode');
-    assert.deepEqual(visit.progress().counts, { translated: 1, partial: 0, pending: 0, changed: 0, failed: 0 });
+    assert.deepEqual(visit.progress().counts, { translated: 1, partial: 0, pending: 0, changed: 0, unsupported: 0, failed: 0 });
     const saved = worker.storageWrites.flatMap(values => Object.values(values)).filter(value => value?.schemaVersion === 3);
     assert.equal(saved.at(-1).blocks.length, 1);
     const exported = diagnostics.exportDiagnostics(saved);
@@ -519,7 +519,7 @@ exports.tests = [{
     assert.deepEqual(response.results.map(result => result.attemptCount), [2, 2]);
     assert.equal(response.results.every(result => Number.isSafeInteger(result.repairRecordCost) && result.repairRecordCost > 35), true);
     assert.deepEqual(blocks.map(block => block.textContent), cases.map(values => values[2]));
-    assert.deepEqual(visit.progress().counts, { translated: 2, partial: 0, pending: 0, changed: 0, failed: 0 });
+    assert.deepEqual(visit.progress().counts, { translated: 2, partial: 0, pending: 0, changed: 0, unsupported: 0, failed: 0 });
     visit.restore();
     blocks.forEach((block, index) => {
       assert.equal(block.textContent, cases[index][0]);
@@ -555,11 +555,11 @@ exports.tests.push({
     assert.equal(visit.admit(pending.block), null);
     assert.deepEqual(visit.takeBatch(), []);
     assert.equal(worker.requests.length, 1);
-    assert.deepEqual(visit.progress().counts, { translated: 2, partial: 0, pending: 0, changed: 0, failed: 0 });
+    assert.deepEqual(visit.progress().counts, { translated: 2, partial: 0, pending: 0, changed: 0, unsupported: 0, failed: 0 });
     visit.stop();
     visit.begin(SETTINGS);
     assert.equal(visit.admit(pending.block), null);
-    assert.deepEqual(visit.progress().counts, { translated: 2, partial: 0, pending: 0, changed: 0, failed: 0 });
+    assert.deepEqual(visit.progress().counts, { translated: 2, partial: 0, pending: 0, changed: 0, unsupported: 0, failed: 0 });
     visit.restore();
     assert.deepEqual([...pending.block.childNodes], originalPending);
     assert.deepEqual([...translated.block.childNodes], originalTranslated);
@@ -574,7 +574,41 @@ exports.tests.push({
     visit.begin(SETTINGS);
     const restarted = visit.admit(uncached.block);
     assert.notEqual(restarted.id, admitted.id);
-    assert.deepEqual(visit.progress().counts, { translated: 0, partial: 0, pending: 1, changed: 0, failed: 0 });
+    assert.deepEqual(visit.progress().counts, { translated: 0, partial: 0, pending: 1, changed: 0, unsupported: 0, failed: 0 });
+  },
+}, {
+  name: 'exports unsupported prose as one local failure without a model request',
+  async fn() {
+    const { document, element, text } = createTestDocument();
+    const block = element('p', text('Private introduction.'), element('private-widget', text('Private details.')));
+    block.setAttribute('id', 'private-selector');
+    document.body.appendChild(block);
+    const visit = createInlineTranslationSession();
+    visit.begin(SETTINGS);
+    visit.admit(block);
+    visit.admit(block);
+    assert.deepEqual(visit.takeBatch(), []);
+    assert.equal(visit.progress().counts.unsupported, 1);
+    assert.equal(visit.progress().counts.failed, 0);
+    const worker = createWorker(() => assert.fail('Unexpected model request'));
+    assert.deepEqual(await worker.send({
+      type: protocol.messages.recordLocal, operationId: visit.operationId,
+      diagnosticBatchId: '11111111-1111-4111-8111-111111111111',
+      settingsSnapshot: SETTINGS, diagnostics: visit.outbox,
+    }), { ok: true });
+    assert.equal(worker.requests.length, 0);
+    const saved = worker.storageWrites.flatMap(Object.values).filter(value => value?.summary);
+    const exported = diagnostics.exportDiagnostics(saved);
+    assert.equal(exported.schemaVersion, 3);
+    assert.equal(exported.runs.length, 1);
+    const [run] = exported.runs;
+    assert.equal(run.summary.failedBlocks, 1);
+    assert.equal(run.summary.modelRequestAttempts, 0);
+    assert.equal(run.blocks.length, 1);
+    assert.equal(run.blocks[0].terminalCode, 'runtime.unsupported_block');
+    assert.equal(run.blocks[0].timeline[0].stage, 'local_preflight');
+    assert.deepEqual(run.blocks[0].localRejection, { reason: 'custom_element' });
+    assert.doesNotMatch(JSON.stringify(exported), /private/i);
   },
 }, {
   name: 'characterizes actual-cost worker admission separately from Session reservation',

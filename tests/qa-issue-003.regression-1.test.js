@@ -378,7 +378,7 @@ exports.tests = [
       visit.settle(firstBatch, { ok: true, results });
       assert.deepEqual(visit.takeBatch(), []);
       assert.deepEqual(visit.progress().counts, {
-        translated: 1, partial: 0, pending: 0, changed: 0, failed: 1,
+        translated: 1, partial: 0, pending: 0, changed: 0, unsupported: 0, failed: 1,
       });
       assert.equal(failedFixture.block.textContent, failedOriginal);
       assert.notEqual(siblingFixture.block.textContent, siblingOriginal);

@@ -120,7 +120,7 @@ async function main() {
           : [];
         return {
           attempted: records.length,
-          failed: session.progress().counts.failed,
+          counts: session.progress().counts,
           repositoryFound: Boolean(repository),
           repositoryDisposition: unchanged?.disposition || '',
           changedDisposition: changed?.disposition || '',
@@ -136,10 +136,10 @@ async function main() {
 
     check(
       'every visible Semantic Block passes local preflight',
-      result?.attempted > 0 && result?.failed === 0,
+      result?.attempted > 0 && result?.counts?.unsupported === 0 && result.counts.failed === 0,
       JSON.stringify({
         attempted: result?.attempted,
-        failed: result?.failed,
+        counts: result?.counts,
       })
     );
     check(

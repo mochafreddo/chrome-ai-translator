@@ -141,7 +141,7 @@ async function checkReportedPage(page, url, label, abbreviation = false) {
     `${result?.admittedMetadataCellCount ?? 0}/${result?.metadataCellCount ?? 0} sole-DIV table cells admitted`);
   if (label === 'mattpocock page') {
     check(`${label}: every collected Semantic Block passes local preflight`,
-      result?.attempted > 0 && result?.counts?.failed === 0, JSON.stringify(result));
+      result?.attempted > 0 && result?.counts?.unsupported === 0 && result.counts.failed === 0, JSON.stringify(result));
   } else {
     check(`${label}: sole-DIV metadata table cells are admitted`,
       result?.metadataCellCount > 0 &&

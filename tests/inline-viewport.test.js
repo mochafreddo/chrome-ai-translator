@@ -302,6 +302,7 @@ exports.tests = [
         ]);
         for (const record of records) assert.doesNotMatch(record.template, /mise use node@24|v24\.x\.x/);
         assert.equal(code.textContent, '$ mise use node@24v24.x.x');
+        assert.equal(f.session.progress().counts.unsupported, 0);
         assert.equal(f.session.progress().counts.failed, 0);
       } finally { f.viewport.stop(); }
     },
@@ -640,6 +641,7 @@ exports.tests = [
       try {
         f.viewport.start(root);
         assert.deepEqual(f.admissions, [visible]);
+        assert.equal(f.session.progress().counts.unsupported, 0);
         assert.equal(f.session.progress().counts.failed, 0);
         heading.computedStyle = {};
         hiddenParent.computedStyle = {};
@@ -647,6 +649,7 @@ exports.tests = [
         f.advance();
         assert.ok(f.admissions.includes(heading));
         assert.ok(f.admissions.includes(hiddenParent.childNodes[0]));
+        assert.equal(f.session.progress().counts.unsupported, 0);
         assert.equal(f.session.progress().counts.failed, 0);
       } finally { f.viewport.stop(); }
     },
@@ -673,6 +676,7 @@ exports.tests = [
         try {
           f.viewport.start(root);
           assert.deepEqual(f.admissions, [paragraph], JSON.stringify(style));
+          assert.equal(f.session.progress().counts.unsupported, 0);
           assert.equal(f.session.progress().counts.failed, 0);
         } finally { f.viewport.stop(); }
       }
@@ -765,7 +769,7 @@ exports.tests = [
       scan(root, state);
       scan(root, state);
       assert.deepEqual(state.session.takeBatch().map(record => record.template), ['An ordinary paragraph stays supported.', 'Inner paragraph has its own owner.']);
-      assert.deepEqual(state.session.progress().counts, { translated: 0, partial: 0, pending: 2, changed: 0, failed: 4 });
+      assert.deepEqual(state.session.progress().counts, { translated: 0, partial: 0, pending: 2, changed: 0, unsupported: 4, failed: 0 });
       assert.deepEqual(state.session.outbox.map(item => item.localRejection), [
         { reason: 'hidden_content', tag: 'SPAN' },
         { reason: 'interactive_content', tag: 'BUTTON' },
@@ -790,7 +794,8 @@ exports.tests = [
         const state = createActiveInlineTranslationState();
         scan(outer, state);
         scan(outer, state);
-        assert.equal(state.session.progress().counts.failed, 1, tag);
+        assert.equal(state.session.progress().counts.unsupported, 1, tag);
+        assert.equal(state.session.progress().counts.failed, 0);
         assert.deepEqual(state.session.outbox.map(item => item.localRejection), [
           { reason: 'nested_semantic_block', tag: 'SPAN' },
         ], tag);
@@ -1113,7 +1118,8 @@ exports.tests = [
         try {
           f.viewport.start(block);
           assert.deepEqual(f.admissions, [], tag);
-          assert.equal(f.session.progress().counts.failed, 0, tag);
+          assert.equal(f.session.progress().counts.unsupported, 0, tag);
+          assert.equal(f.session.progress().counts.failed, 0);
         } finally { f.viewport.stop(); }
       }
     },
@@ -1146,7 +1152,8 @@ exports.tests = [
           assert.deepEqual(f.admissions, [inner], tag);
           assert.deepEqual(f.session.takeBatch().map(record => record.template),
             ['Nested item has its own prose.'], tag);
-          assert.equal(f.session.progress().counts.failed, 0, tag);
+          assert.equal(f.session.progress().counts.unsupported, 0, tag);
+          assert.equal(f.session.progress().counts.failed, 0);
         } finally { f.viewport.stop(); }
       }
     },
@@ -1184,7 +1191,8 @@ exports.tests.push({
     const f = scannerFixture(root);
     try {
       f.viewport.start(root);
-      assert.equal(f.session.progress().counts.failed, 1);
+      assert.equal(f.session.progress().counts.unsupported, 1);
+      assert.equal(f.session.progress().counts.failed, 0);
       for (let step = 0; step < 3; step++) {
         f.viewport.rescan();
         f.advance();
@@ -1193,7 +1201,8 @@ exports.tests.push({
       earlier.removeChild(custom);
       f.viewport.rescan();
       for (let step = 0; f.timers.size && step < 6; step++) f.advance();
-      assert.equal(f.session.progress().counts.failed, 0, 'a follow-up sweep should reconsider the earlier rejection');
+      assert.equal(f.session.progress().counts.unsupported, 0, 'a follow-up sweep should reconsider the earlier rejection');
+      assert.equal(f.session.progress().counts.failed, 0);
     } finally { f.viewport.stop(); }
   },
 });
@@ -1218,7 +1227,8 @@ exports.tests.push({
     try {
       f.viewport.start(root);
       assert.ok(reads <= 1200, 'admission must not copy the wide paragraph’s entire child list');
-      assert.equal(f.session.progress().counts.failed, 1);
+      assert.equal(f.session.progress().counts.unsupported, 1);
+      assert.equal(f.session.progress().counts.failed, 0);
       assert.equal(f.admissions.includes(tail), false);
       for (let index = 0; f.timers.size && index < 8; index++) f.advance();
       assert.equal(f.timers.size, 0);

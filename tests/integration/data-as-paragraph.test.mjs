@@ -102,7 +102,8 @@ async function exerciseProtectedAtoms() {
       const batch = session.takeBatch();
       const unique = batch.length === expected.length &&
         batch.every((record, i) => record.template === expected[i]);
-      const rejected = session.progress().counts.failed === 1;
+      const { unsupported, failed } = session.progress().counts;
+      const rejected = unsupported === 1 && failed === 0;
       const diagnostics = session.outbox.slice();
       let appliedAndRestored = true;
       if (tag === 'a') {

@@ -16,7 +16,7 @@
       status === 'stopped' ? 'Visible translation stopped' : 'Visible translation on',
       `Translated ${Number(counts.translated) || 0} · Partial ${Number(counts.partial) || 0} · Pending ${
         status === 'stopped' ? 0 : Number(counts.pending) || 0
-      } · Changed ${Number(counts.changed) || 0} · Failed ${Number(counts.failed) || 0}`,
+      } · Changed ${Number(counts.changed) || 0} · Unsupported ${Number(counts.unsupported) || 0} · Failed ${Number(counts.failed) || 0}`,
     ].join('\n');
   }
 
