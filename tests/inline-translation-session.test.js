@@ -15,7 +15,7 @@ const KOREAN = {
 const JAPANESE = { ...KOREAN, targetLanguage: 'Japanese' };
 const ORIGINAL_TEXT = 'Reasoning models like GPT-5.5 use internal reasoning tokens.';
 const TRANSLATED_TEXT = 'GPT-5.5와 같은 추론 모델은 내부 추론 토큰을 사용합니다.';
-const NOTHING = { translated: 0, partial: 0, pending: 0, changed: 0, failed: 0 };
+const NOTHING = { translated: 0, partial: 0, pending: 0, changed: 0, unsupported: 0, failed: 0 };
 
 function translate(record) {
   const wrapper = record.contract.entries.find((entry) => entry.kind === 'wrapper');
@@ -341,7 +341,7 @@ exports.tests = [
         visit.admit(block);
       }
       assert.deepEqual(visit.takeBatch(), []);
-      assert.deepEqual(visit.progress().counts, { ...NOTHING, failed: 5 });
+      assert.deepEqual(visit.progress().counts, { ...NOTHING, unsupported: 5 });
       assert.deepEqual(visit.outbox, [
         { reason: 'custom_element' },
         { reason: 'interactive_content', tag: 'BUTTON' },
@@ -370,7 +370,7 @@ exports.tests = [
       change(fixture);
       visit.admit(fixture.block);
       assert.deepEqual(visit.takeBatch(), []);
-      assert.deepEqual(visit.progress().counts, { ...NOTHING, failed: 1 });
+      assert.deepEqual(visit.progress().counts, { ...NOTHING, unsupported: 1 });
       assert.deepEqual(visit.outbox, [{
         code: 'runtime.unsupported_block', evidence: {}, localRejection: { reason, tag },
       }]);
@@ -622,7 +622,7 @@ exports.tests = [
         'Translation failed (1 block): Protected page structure could not be preserved, so the original was kept.',
         'Translation failed (1 block): The model response was malformed or incomplete.',
         'Translation failed (1 block): The page rejected the translated update, so the original was kept.',
-        'Translation failed (1 block): This page block has unsupported structure, so no request was sent.',
+        'Unsupported (1 block): The page structure prevented safe translation. The original text was kept and no translation request was sent for this content.',
         'Translation failed (1 block): This page block exceeds the 12,000-character request limit, so no request was sent.',
         "Translation failed (1 block): The visible translation reached this page visit's limit, so no request was sent. Reload the page to continue.",
         'Changed (1 block): Page changed before translation could be applied.',
@@ -872,8 +872,8 @@ exports.tests = [
       visit.admit(block);
 
       assert.deepEqual(visit.takeBatch(), []);
-      assert.deepEqual(visit.progress().counts, { ...NOTHING, failed: 1 });
-      assert.match(visit.progress().reason, /unsupported structure, so no request was sent/);
+      assert.deepEqual(visit.progress().counts, { ...NOTHING, unsupported: 1 });
+      assert.match(visit.progress().reason, /Unsupported .*original text was kept and no translation request was sent for this content/);
       assert.deepEqual(visit.outbox, [{
         code: 'runtime.unsupported_block',
         evidence: {},
@@ -881,6 +881,7 @@ exports.tests = [
       }]);
       assert.equal(visit.admit(block), null);
       assert.equal(visit.outbox.length, 1);
+      assertRemainingBudget(visit, SESSION_BUDGET);
     },
   },
   {

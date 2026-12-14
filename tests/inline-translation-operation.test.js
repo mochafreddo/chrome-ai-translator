@@ -422,6 +422,47 @@ exports.tests = [...['same', 'changed', 'page edit'].map(mode => ({
     await f.operation.stop();
   },
 }, {
+  name: 'Inline Translation Section separates unsupported prose from a failed request across rescans',
+  async fn() {
+    const { getInlineTranslationPanelViewModel } = require('../extension/sidepanel');
+    const f = createOperationFixture();
+    const panel = () => getInlineTranslationPanelViewModel({ snapshot: f.operation.getStatus() });
+    const paragraph = f.paragraph(350);
+    const widget = f.document.createElement('custom-card');
+    widget.textContent = 'Unsupported formatting.';
+    paragraph.appendChild(widget);
+    f.document.body.appendChild(paragraph);
+    await f.control('authorize');
+    await f.control('start');
+    assert.equal(f.pending[0].message.records.length, 1);
+    await f.settle();
+    f.document.body.appendChild(f.paragraph(400));
+    await f.rescan();
+    f.pending[1].resolve({ ok: false, error: { code: 'openai.rate_limit' } });
+    await flushMicrotasks();
+    await f.rescan();
+    assert.equal(f.pending.length, 2);
+    assert.match(panel().statusText, /Translated 1 · Partial 0 · Pending 0 · Changed 0 · Unsupported 1 · Failed 1/);
+    assert.match(panel().errorText, /Unsupported \(1 block\).*original text was kept.*no translation request was sent for this content/);
+    assert.match(panel().errorText, /Translation failed \(1 block\).*request could not be completed/);
+    assert.match(panel().errorText, /rate limit or usage limit reached/);
+    assert.equal(f.messages.flatMap(message => message.diagnostics || []).length, 1);
+
+    paragraph.removeChild(widget);
+    await f.rescan();
+    const [record] = f.pending[2].message.records;
+    assert.equal(record.template, paragraph.textContent);
+    f.pending[2].resolve({ ok: true, results: [
+      { id: record.id, disposition: 'apply', attemptCount: 1, template: '복구된 문단입니다.' },
+    ] });
+    await flushMicrotasks();
+    assert.equal(paragraph.textContent, '복구된 문단입니다.');
+    assert.match(panel().statusText, /Translated 2 .*Unsupported 0 · Failed 1/);
+    assert.doesNotMatch(panel().errorText, /Unsupported/);
+    assert.match(panel().errorText, /Translation failed \(1 block\)/);
+    await f.operation.stop();
+  },
+}, {
   name: 'an initially unsupported paragraph recovers after a relevant edit or explicit scan',
   async fn() {
     for (const explicit of [true, false]) {

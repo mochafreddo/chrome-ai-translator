@@ -549,7 +549,7 @@
   }
 
   function getStatusCounts(records) {
-    const counts = { translated: 0, partial: 0, pending: 0, changed: 0, failed: 0 };
+    const counts = { translated: 0, partial: 0, pending: 0, changed: 0, unsupported: 0, failed: 0 };
     for (const record of records || []) {
       if (record.responsiveChanged) {
         counts.changed += 1;
@@ -564,7 +564,8 @@
         counts.changed += 1;
       }
       if (record.state === 'failed' && !record.supersededByRetryId) {
-        counts.failed += 1;
+        if (record.code === 'runtime.unsupported_block') counts.unsupported += 1;
+        else counts.failed += 1;
       }
     }
     return counts;
@@ -601,7 +602,7 @@
     },
     {
       key: 'unsupported_block',
-      message: 'Translation failed ({count}): This page block has unsupported structure, so no request was sent.',
+      message: 'Unsupported ({count}): The page structure prevented safe translation. The original text was kept and no translation request was sent for this content.',
     },
     {
       key: 'block_too_large',
