@@ -16,6 +16,10 @@ _Avoid_: in-page translation, overlay translation, live translation, text-node t
 A Semantic Block for which no acceptable Inline Translation could be safely applied, leaving its original content in place. Its failure is independent of sibling Semantic Blocks.
 _Avoid_: failed translation, rejected result, request failure
 
+**Unsupported Semantic Block**:
+A **Failed Semantic Block** whose page structure prevents safe **Inline Translation** before a translation request can be sent. Layout containers and controls with no prose of their own fall outside this category.
+_Avoid_: skipped block, API failure
+
 **Partial Translation**:
 An applied **Inline Translation** that still contains a material amount of source-language prose after its allowed repair. Isolated technical names, including each item of a punctuated list of names, and **Source Syntax** may retain their original spelling. **Language Examples** and **Invocation Phrases** may retain their original wording alongside their target-language meanings.
 _Avoid_: warning, degraded translation, incomplete result

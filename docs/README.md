@@ -35,6 +35,7 @@ ADRs retain their existing numbers and original rationale. Current applicability
 | [0013](adr/0013-recognize-mise-recipe-layout-explicitly.md) | Recognize the mise recipe layout as an explicit site boundary |
 | [0014](adr/0014-bind-translation-to-the-readers-document-and-provider.md) | Bind translation to the reader's document and provider choice |
 | [0015](adr/0015-preserve-completed-text-translation-on-interruption.md) | Preserve completed Text Translation on interruption and resume matching work explicitly |
+| [0016](adr/0016-follow-a-single-chain-of-prose-wrappers.md) | Follow a single chain of prose wrappers and report unsupported blocks separately (implementation pending) |
 
 ## Agent procedures
 
