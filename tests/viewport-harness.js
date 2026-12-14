@@ -10,6 +10,8 @@ function createViewportProbe(session, platform = globalThis,
       isCurrent: session.isCurrent,
       resetQueue: session.resetQueue,
       hasInitialRejections: session.hasInitialRejections,
+      isUnsupportedBlock: session.isUnsupportedBlock,
+      clearUnsupportedBlock: session.clearUnsupportedBlock,
       admit(block, revisit) {
         const record = session.admit(block, revisit);
         if (record) records.push(record);

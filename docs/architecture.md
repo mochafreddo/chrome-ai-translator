@@ -107,9 +107,9 @@ If the page changes a queued block's text or replaces owned nodes, a returned tr
 
 ### DOM boundaries
 
-Viewport excludes control labels from prose discovery and rechecks eligibility before submission. A lone ordinary link can supply prose. Tabs, menu items and links that declare an expanded state or trigger a popup cannot. A control alone contributes no work. When the same block also contains prose, the codec checks the entire block and rejects unsafe controls.
+Viewport excludes control labels from prose discovery and rechecks eligibility before submission. A lone ordinary link can supply prose. Tabs, menu items, switches, checkboxes, radio buttons and links that declare an expanded state or trigger a popup cannot. A control alone contributes no work. When the same block also contains prose, the codec checks the entire block and rejects unsafe controls.
 
-BDI keeps its translated text inside the original element using paired Placeholder Tokens. The source fingerprint includes its `dir` attribute so a direction change invalidates an outstanding edit. An SVG with `aria-hidden="true"` may declare `focusable="false"` on its root and still qualify as an Inert Page Node. The codec checks the whole graphic for accessible descriptions, focus, actions and references.
+BDI keeps its translated text inside the original element using paired Placeholder Tokens. The source fingerprint includes its `dir` attribute so a direction change invalidates an outstanding edit. An SVG with `aria-hidden="true"` may declare `focusable="false"` on its root and still qualify as an Inert Page Node. The codec checks the whole graphic for accessible descriptions, focus, actions and references. It rejects `foreignObject` because embedded HTML can expose its own controls.
 
 At either edge of an H1–H6 heading, Inline Translation keeps a labelled self-fragment link or a matching copy button in place and excludes the control from the model request. The button must be a direct child with explicit `type="button"`, a nonempty `aria-label`, a `data-anchor-id` equal to the heading’s nonempty `id`, and only a non-interactive SVG icon. The page retains the button, its label and its behavior. Application and restoration recheck the control’s position, identity and eligibility.
 
@@ -170,7 +170,7 @@ The Session Budget belongs only to the content-script Session. Worker source adm
 
 ## Diagnostics and privacy
 
-Session counts a block rejected before translation with `runtime.unsupported_block` once under `Unsupported`. Its original text remains on the page. Progress reports other failed records under `Failed`. Diagnostics include both in `failedBlocks`, so a local rejection can increase that total without a model call.
+Session counts a block rejected before translation with `runtime.unsupported_block` once under `Unsupported`. Its original text remains on the page. A completed viewport sweep clears this status when the block no longer has prose of its own. Moving outside the viewport alone preserves the status. Progress reports other failed records under `Failed`. Diagnostics include both in `failedBlocks`, so a local rejection can increase that total without a model call.
 
 Batch persistence enumerates storage keys with `getKeys()` when that API exists and reads only both namespace indexes and the current run's v2/v3 records. The key list still discovers orphan and legacy records for cleanup after a successful retained write. A missing API keeps the full `get(null)` path; an API failure uses the existing persistence-failure result without a full-read retry. Options loading and export retain their existing read path.
 

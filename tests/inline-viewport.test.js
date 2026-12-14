@@ -89,6 +89,8 @@ function scannerFixture(root, session = createActiveInlineTranslationState().ses
       resetQueue() { resets += 1; session.resetQueue(); },
       orderPending: session.orderPending,
       hasInitialRejections: session.hasInitialRejections,
+      isUnsupportedBlock: session.isUnsupportedBlock,
+      clearUnsupportedBlock: session.clearUnsupportedBlock,
       admit(block, revisit, candidate) { admissions.push(block); return session.admit(block, revisit, candidate); },
     },
     platform,
@@ -243,7 +245,18 @@ exports.tests = [
       const link = element('a', text('Read the installation guide'));
       link.setAttribute('href', '/guide');
       const paragraph = element('p', link);
-      const root = element('div', controls, paragraph);
+      const actionLinks = [
+        ...['switch', 'checkbox', 'radio', 'menuitemcheckbox', 'menuitemradio'].map(role =>
+          ({ role, 'aria-checked': 'false' })),
+        { role: 'switch', 'aria-checked': 'false', tabindex: '0' },
+        ...['true', 'menu', 'listbox', 'tree', 'grid', 'dialog'].map(value => ({ 'aria-haspopup': value })),
+      ].map(attributes => {
+        const action = element('a', text('Change preferences'));
+        action.setAttribute('href', '#preferences');
+        for (const [name, value] of Object.entries(attributes)) action.setAttribute(name, value);
+        return element('p', action);
+      });
+      const root = element('div', controls, ...actionLinks, paragraph);
       document.body.appendChild(root);
       const f = scannerFixture(root);
       f.session.selectRoot(root, f.viewport.isEligibleElement);
@@ -443,6 +456,41 @@ exports.tests = [
             siblings: ' Introduction.답글.Other prose.' }[layout]);
         } finally { f.viewport.stop(); }
       }
+    },
+  },
+  {
+    name: 'rescans clear unsupported layout and control records while retaining offscreen prose',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const layout = element('li', element('div', text('First part.')), element('div', text('Other part.')));
+      const action = element('a', text('Toggle notifications'));
+      action.setAttribute('href', '#notifications');
+      action.setAttribute('tabindex', '0');
+      const offscreen = element('custom-layout', text('Still unsupported.'));
+      const root = element('article', layout, element('p', action), element('p', offscreen));
+      document.body.appendChild(root);
+      const f = scannerFixture(root);
+      f.session.selectRoot(root, f.viewport.isEligibleElement);
+      const idle = f.session.progress();
+      try {
+        f.viewport.start(root);
+        assert.equal(f.session.progress().counts.unsupported, 3);
+        assert.equal(f.session.outbox.splice(0).length, 3);
+        layout.replaceChildren(element('div', element('div', element('p', text('Independent reply.')))));
+        offscreen.rect = { top: 900, bottom: 940, left: 0, right: 100, width: 100, height: 40 };
+        f.viewport.rescan();
+        f.advance();
+        assert.equal(f.session.progress().counts.unsupported, 2);
+        f.attribute(action, 'role', 'switch');
+        f.advance();
+        assert.deepEqual(f.session.progress().counts, { ...idle.counts, unsupported: 1, pending: 1 });
+        assert.deepEqual(f.session.takeBatch().map(record => record.template), ['Independent reply.']);
+        offscreen.textContent = 'npm install';
+        f.viewport.rescan();
+        f.advance();
+        assert.deepEqual(f.session.progress(), { counts: { ...idle.counts, pending: 1 }, reason: '' });
+        assert.deepEqual(f.session.outbox, []);
+      } finally { f.viewport.stop(); }
     },
   },
   {
@@ -1020,7 +1068,10 @@ exports.tests = [
       focused.setAttribute('tabindex', '0');
       const labeled = element('g');
       labeled.setAttribute('aria-label', 'Status');
+      const video = element('video');
+      video.setAttribute('controls', '');
       const rejected = [
+        element('foreignObject', video),
         focused, labeled, element('text', text('Status')), element('title', text('⚠')),
         element('desc', text('⚠')), element('set'), reference,
       ].map(child => {

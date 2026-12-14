@@ -55,7 +55,7 @@
   const ATOM_TAGS = new Set(['CODE', 'KBD', 'SAMP', 'BR', 'WBR']);
   const HEADING_ICON_TAGS = new Set(['SVG', 'G', 'PATH', 'CIRCLE', 'RECT', 'LINE', 'POLYLINE', 'POLYGON', 'ELLIPSE']);
   const INERT_PAGE_NODE_TAGS = new Set(['IMG', 'SVG']);
-  const ACTIVE_SVG_TAGS = new Set(['SCRIPT', 'SET', 'ANIMATE', 'ANIMATEMOTION', 'ANIMATETRANSFORM', 'ANIMATECOLOR', 'DISCARD']);
+  const ACTIVE_SVG_TAGS = new Set(['FOREIGNOBJECT', 'SCRIPT', 'SET', 'ANIMATE', 'ANIMATEMOTION', 'ANIMATETRANSFORM', 'ANIMATECOLOR', 'DISCARD']);
   const OPAQUE_DESCENDANT_TAGS = new Set([
     'A',
     ...WRAPPER_TAGS,
@@ -71,6 +71,9 @@
   ]);
   const EXCLUDED_ROLES = new Set([
     'button',
+    'checkbox',
+    'radio',
+    'switch',
     'menu',
     'menubar',
     'menuitem',

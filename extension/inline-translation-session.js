@@ -842,6 +842,11 @@
       };
     }
 
+    function isUnsupportedBlock(block) {
+      const record = operation.byBlock.get(block);
+      return record?.state === 'failed' && record.code === 'runtime.unsupported_block';
+    }
+
     session = Object.freeze({
       get status() {
         return status;
@@ -910,6 +915,10 @@
         const { record, snapshot } = label;
         if (isTranslatedState(record.state) && record.snapshot === snapshot &&
             operation.byBlock.get(record.blockElement) === record) record.responsiveChanged = true;
+      },
+      isUnsupportedBlock,
+      clearUnsupportedBlock(block) {
+        if (isUnsupportedBlock(block)) clearBlockRecord(operation, block);
       },
       hasInitialRejections: () => operation.records.some(record =>
         record.state === 'failed' && record.code === 'runtime.unsupported_block' && !record.snapshot),
