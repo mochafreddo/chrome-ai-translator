@@ -130,6 +130,7 @@ exports.tests = [{
         try {
           probe.start(document.body);
           assert.deepEqual(admitted, contained ? [] : [prose], `${position}, contained=${contained}`);
+          assert.equal(session.progress().counts.unsupported, 0);
           assert.equal(session.progress().counts.failed, 0);
         } finally { probe.stop(); }
       }
