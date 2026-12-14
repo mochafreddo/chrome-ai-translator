@@ -183,16 +183,20 @@
     return true;
   }
 
-  function skipPreservedOnlyBlock(operation, blockElement) {
-    if (!inlineBlockCodec.isPreservedOnlyBlock(blockElement) || !isWithinSelectedRoot(operation, blockElement)) {
-      return false;
-    }
+  function clearBlockRecord(operation, blockElement) {
     const record = operation.byBlock.get(blockElement);
     if (record) {
       record.state = 'original';
       record.code = null;
       operation.byBlock.delete(blockElement);
     }
+  }
+
+  function skipPreservedOnlyBlock(operation, blockElement) {
+    if (!inlineBlockCodec.isPreservedOnlyBlock(blockElement) || !isWithinSelectedRoot(operation, blockElement)) {
+      return false;
+    }
+    clearBlockRecord(operation, blockElement);
     return true;
   }
 
@@ -252,6 +256,10 @@
       (existing.state === 'original' || recoverableRejection);
     const serialized = inlineBlockCodec.serializeBlock(blockElement);
     if (!serialized.ok) {
+      if (serialized.localRejection?.reason === 'empty_content') {
+        clearBlockRecord(operation, blockElement);
+        return null;
+      }
       if (recoverableRejection) return null;
       const failedRecord = reusable ? existing : createRecord(operation, blockElement);
       failedRecord.state = 'failed';

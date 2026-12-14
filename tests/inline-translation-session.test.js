@@ -759,6 +759,61 @@ exports.tests = [
     },
   },
   {
+    name: 'a nested layout with only a Block Child contributes no Session record or rejection',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const paragraph = element('p', text('Reply.'));
+      const inner = element('div', text(' '), paragraph);
+      const block = element('li', element('div', inner));
+      document.body.appendChild(block);
+      const visit = session.createInlineTranslationSession();
+      visit.begin(KOREAN);
+      assert.equal(visit.admit(block), null);
+      assert.deepEqual(visit.progress().counts, NOTHING);
+      assert.deepEqual(visit.outbox, []);
+      assert.deepEqual(visit.takeBatch(), []);
+      inner.insertBefore(text('Introduction.'), paragraph);
+      visit.admit(block);
+      assert.deepEqual(visit.takeBatch().map(record => record.template), [' Introduction.']);
+    },
+  },
+  {
+    name: 'reuses a nested introduction only while its wrapper path and child order are intact',
+    fn() {
+      for (const change of ['none', 'replace', 'move', 'role', 'edit']) {
+        const { document, element, text } = createTestDocument();
+        const reply = element('p', text('Reply.'));
+        const intro = text('Introduction.');
+        const inner = element('div', intro, reply);
+        const outer = element('div', inner);
+        const block = element('li', outer);
+        document.body.appendChild(block);
+        const visit = session.createInlineTranslationSession();
+        visit.begin(KOREAN);
+        const { batch } = sendBlock(visit, { block });
+        visit.settle(batch, { ok: true, results: [{ id: batch[0].id, disposition: 'apply', template: '도입부.' }] });
+        assert.equal(block.textContent, '도입부.Reply.');
+        visit.restore();
+        assert.equal(block.textContent, 'Introduction.Reply.');
+        if (change === 'replace') block.replaceChildren(element('div', inner));
+        if (change === 'move') inner.insertBefore(reply, intro);
+        if (change === 'role') outer.setAttribute('role', 'button');
+        if (change === 'edit') intro.nodeValue = 'Updated.';
+        const before = block.textContent;
+        visit.begin(KOREAN);
+        visit.admit(block);
+        if (change === 'none') {
+          assert.equal(block.textContent, '도입부.Reply.');
+          assert.deepEqual(visit.takeBatch(), []);
+          assertRemainingBudget(visit, SESSION_BUDGET - requestPreparation.measureRecord(batch[0]).actualCost);
+        } else {
+          assert.equal(block.textContent, before, change);
+          assert.equal(visit.takeBatch().length, change === 'role' ? 0 : 1);
+        }
+      }
+    },
+  },
+  {
     name: 'applies a cached translation without a request or a charge',
     fn() {
       const visit = session.createInlineTranslationSession();
