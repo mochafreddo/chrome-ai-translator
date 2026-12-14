@@ -93,9 +93,9 @@
       return true;
     }
 
-    function findInlineSemanticBlock(textNode, root) {
+    function findInlineSemanticBlock(start, root) {
       for (
-        let element = textNode?.parentElement;
+        let element = start;
         element;
         element = element.parentElement
       ) {
@@ -271,18 +271,6 @@
       return Boolean(node && node.nodeType === 3);
     }
 
-    function shouldSkipInlineElementSubtree(node, reads) {
-      if (isInlineTranslationExcludedElement(node)) return true;
-      if (!(node instanceof platform.HTMLElement)) return false;
-      if (
-        isInlineEffectivelyEditable(node) ||
-        isElementHidden(node, null, reads)
-      ) {
-        return true;
-      }
-      return false;
-    }
-
     function isWithinRoot(node) {
       return Boolean(node?.isConnected) && isWithin(node, root);
     }
@@ -308,7 +296,7 @@
         inspected += 1;
         if (!isWithinRoot(node)) continue;
         if (isInlineTextNode(node)) {
-          const block = findInlineSemanticBlock(node, root);
+          const block = findInlineSemanticBlock(node.parentElement, root);
           if (!block || queuedBlocks.has(block) || !isCandidateText(node, block)) continue;
           withoutProse.delete(block);
           if (isVisibleCandidate(node, reads, viewport)) queuedBlocks.set(block, node);
@@ -316,10 +304,15 @@
         }
 
         if (session.isUnsupportedBlock?.(node)) withoutProse.add(node);
-        const skipSubtree = shouldSkipInlineElementSubtree(node, reads);
+        if (isInlineTranslationExcludedElement(node)) continue;
+        const skipSubtree = node instanceof platform.HTMLElement &&
+          (isInlineEffectivelyEditable(node) || isElementHidden(node, null, reads));
         const style = reads.styles.get(node);
         if (style) session.observeResponsiveLabel?.(node, style.display);
-        if (skipSubtree) continue;
+        if (skipSubtree) {
+          if (withoutProse.size) withoutProse.delete(findInlineSemanticBlock(node, root));
+          continue;
+        }
         const children = node.childNodes;
         if (!children?.length) continue;
         const frameForChildren = { parent: node, children, next: 0 };
@@ -523,7 +516,7 @@
 
     function hasEligibleOwnProse(block, candidate) {
       const reads = { styles: new Map(), rects: new Map() };
-      if (candidate) return candidate.isConnected && findInlineSemanticBlock(candidate, root) === block &&
+      if (candidate) return candidate.isConnected && findInlineSemanticBlock(candidate.parentElement, root) === block &&
         isCandidateText(candidate, block) && isVisibleCandidate(candidate, reads);
       const stack = [{ children: block.childNodes, next: 0 }];
       let inspected = 0;

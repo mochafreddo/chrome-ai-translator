@@ -459,6 +459,34 @@ exports.tests = [
     },
   },
   {
+    name: 'temporarily hiding an unsupported paragraph or its only prose does not repeat its diagnostic',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const paragraph = element('p', element('custom-layout', text('First unsupported paragraph.')));
+      const wrapper = element('span', element('custom-layout', text('Second unsupported paragraph.')));
+      const root = element('article', paragraph, element('p', wrapper));
+      document.body.appendChild(root);
+      const f = scannerFixture(root);
+      f.session.selectRoot(root, f.viewport.isEligibleElement);
+      try {
+        f.viewport.start(root);
+        const rejected = f.session.progress();
+        assert.equal(rejected.counts.unsupported, 2);
+        assert.equal(f.session.outbox.splice(0).length, 2);
+        for (const display of ['none', 'block']) {
+          for (const node of [paragraph, wrapper]) {
+            node.computedStyle = { display };
+            f.attribute(node, 'style', `display: ${display}`);
+          }
+          f.advance();
+        }
+        assert.deepEqual(f.session.outbox, []);
+        assert.deepEqual(f.session.progress(), rejected);
+        assert.deepEqual(f.session.takeBatch(), []);
+      } finally { f.viewport.stop(); }
+    },
+  },
+  {
     name: 'rescans clear unsupported layout and control records while retaining offscreen prose',
     fn() {
       const { document, element, text } = createTestDocument();
