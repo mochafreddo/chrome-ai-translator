@@ -46,10 +46,10 @@ function inputs(root) {
   const dependencies = createHash('sha256');
   const stability = createHash('sha256');
   const directories = new Set([root]);
-  function observe(name) {
+  function metadata(name) {
     const info = fs.lstatSync(name, { bigint: true });
-    stability.update(JSON.stringify([name, info.dev.toString(), info.ino.toString(),
-      info.size.toString(), info.mtimeNs.toString(), info.ctimeNs.toString()]));
+    return JSON.stringify([name, info.dev.toString(), info.ino.toString(),
+      info.size.toString(), info.mtimeNs.toString(), info.ctimeNs.toString()]);
   }
   const dependencyRoot = path.join(root, 'node_modules');
   function collectDependency(file) {
@@ -66,7 +66,7 @@ function inputs(root) {
       dependencies.update(JSON.stringify([name, 'directory', info.mode & 0o7777]));
       for (const child of fs.readdirSync(file).sort()) collectDependency(path.join(file, child));
     } else throw new Error('Local verification dependencies must contain supported checkout files.');
-    observe(file);
+    stability.update(metadata(file));
   }
   const dependenciesInstalled = fs.existsSync(dependencyRoot);
   if (dependenciesInstalled) collectDependency(dependencyRoot);
@@ -79,11 +79,11 @@ function inputs(root) {
       throw new Error('Local verification inputs must be regular files inside the checkout.');
     }
     source.update(JSON.stringify([name, fs.statSync(file).mode & 0o777, hash(fs.readFileSync(file))]));
-    observe(file);
+    stability.update(metadata(file));
     for (let parent = path.dirname(file); parent !== root; parent = path.dirname(parent)) directories.add(parent);
   }
-  for (const directory of [...directories].sort()) observe(directory);
-  if (names.length) observe(path.resolve(root, git(root, 'rev-parse', '--git-path', 'index').trim()));
+  for (const directory of [...directories].sort()) stability.update(metadata(directory));
+  const indexMetadata = names.length ? metadata(path.resolve(root, git(root, 'rev-parse', '--git-path', 'index').trim())) : null;
   const configuration = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   let managedDependencies = false;
   if (dependenciesInstalled && names.includes('package-lock.json')) {
@@ -139,7 +139,7 @@ function inputs(root) {
       } catch { managedDependencies = false; }
     }
   }
-  return { stabilityHash: stability.digest('hex'), context: {
+  return { indexMetadata, stabilityHash: stability.digest('hex'), context: {
     root, checkoutIdentity: [checkout.dev, checkout.ino, gitDirectory, gitInfo.dev, gitInfo.ino],
     sourceHash: source.digest('hex'), runnerHash: hash(fs.readFileSync(__filename)),
     nodeVersion: process.version, nodePath: fs.realpathSync(process.execPath),
@@ -149,6 +149,27 @@ function inputs(root) {
     conditionsHash: hash(JSON.stringify({ flags: process.execArgv, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       environment: ['PATH', 'TZ', 'LANG', 'LC_ALL', 'LC_CTYPE', 'NODE_OPTIONS', 'NODE_PATH', 'CI']
         .map((name) => [name, process.env[name] || '']) })) } };
+}
+
+function contextChange(previous, current) {
+  if (previous.root !== current.root ||
+    JSON.stringify(previous.checkoutIdentity) !== JSON.stringify(current.checkoutIdentity)) return 'checkout changed';
+  if (previous.sourceHash !== current.sourceHash) return 'source changed';
+  if (previous.dependencyHash !== current.dependencyHash) return 'installed dependencies changed';
+  if (previous.conditionsHash !== current.conditionsHash) return 'execution environment changed';
+  if (JSON.stringify(previous) !== JSON.stringify(current)) return 'runtime or other verification inputs changed';
+  return null;
+}
+
+function inputFailureReason(root, before) {
+  let after;
+  try { after = inputs(root); }
+  catch { return 'input collection failed'; }
+  const change = contextChange(before.context, after.context);
+  if (change) return change;
+  if (before.indexMetadata !== after.indexMetadata) return 'Git index metadata changed';
+  if (before.stabilityHash !== after.stabilityHash) return 'file or directory metadata changed';
+  return null;
 }
 
 function reuseBlockers(context) {
@@ -183,14 +204,8 @@ function checkReuse(root, requested) {
   if (summary.success !== true) rejectReuse('verification did not succeed');
   const [blocker] = reuseBlockers(current);
   if (blocker) rejectReuse(blocker);
-  if (JSON.stringify(previous) !== JSON.stringify(current)) {
-    if (previous.root !== current.root ||
-      JSON.stringify(previous.checkoutIdentity) !== JSON.stringify(current.checkoutIdentity)) rejectReuse('checkout changed');
-    if (previous.sourceHash !== current.sourceHash) rejectReuse('source changed');
-    if (previous.dependencyHash !== current.dependencyHash) rejectReuse('installed dependencies changed');
-    if (previous.conditionsHash !== current.conditionsHash) rejectReuse('execution environment changed');
-    rejectReuse('runtime or other verification inputs changed');
-  }
+  const change = contextChange(previous, current);
+  if (change) rejectReuse(change);
   for (const [index, { name, script, args = [] }] of CHECKS.entries()) {
     const result = summary.checks[index];
     const log = path.join(directory, `${name}.log`);
@@ -249,17 +264,16 @@ function main(args) {
       errorCode: result.error?.code || null, log: `${name}.log`, logHash: hash(fs.readFileSync(log)) });
     console.log(`${result.status === 0 ? 'PASS' : 'FAIL'} local verification: ${name}`);
   }
-  let inputsUnchanged = false;
-  try { inputsUnchanged = JSON.stringify(before) === JSON.stringify(inputs(root)); }
-  catch {}
+  const inputFailure = inputFailureReason(root, before);
+  const inputsUnchanged = inputFailure === null;
   const checksPassed = checks.every((check) => check.exitCode === 0 && !check.signal && !check.errorCode);
   const success = inputsUnchanged && checksPassed;
   const summary = path.join(directory, 'summary.json');
-  fs.writeFileSync(summary, JSON.stringify({ schemaVersion: 1, success, inputs: before.context, inputsUnchanged, checks }, null, 2) + '\n',
+  fs.writeFileSync(summary, JSON.stringify({ schemaVersion: 1, success, inputs: before.context, inputsUnchanged, inputFailure, checks }, null, 2) + '\n',
     { flag: 'wx', mode: 0o600 });
   requirePrivate(summary);
   const blockers = reuseBlockers(before.context);
-  if (!inputsUnchanged) blockers.push('input stability could not be verified');
+  if (inputFailure) blockers.push(`input stability could not be verified (${inputFailure})`);
   if (!checksPassed) blockers.push('verification did not succeed');
   if (blockers.length) console.log(`Local verification cannot be reused: ${blockers.join(', ')}.`);
   console.log(`Verification record: ${summary}`);

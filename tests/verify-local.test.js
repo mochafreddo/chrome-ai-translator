@@ -239,6 +239,22 @@ exports.tests = [
     },
   },
   {
+    name: 'reports changed installed dependencies without printing dependency paths',
+    fn() {
+      fixture(({ directory, write, git, run }) => {
+        write('tests/run.js', 'require("node:fs").writeFileSync("node_modules/private-name", "after");');
+        git('add', '.');
+        const output = path.join(directory, 'changed');
+        const result = run('--output', output);
+        assert.equal(result.status, 1);
+        assert.match(result.stdout, /installed dependencies changed/);
+        const summary = JSON.parse(fs.readFileSync(path.join(output, 'summary.json'), 'utf8'));
+        assert.equal(summary.inputFailure, 'installed dependencies changed');
+        assert.doesNotMatch(result.stdout + result.stderr + JSON.stringify(summary), /private-name/);
+      });
+    },
+  },
+  {
     name: 'rejects dependency changes restored before checks finish',
     fn() {
       for (const source of [
@@ -249,13 +265,16 @@ exports.tests = [
         fixture(({ directory, root, write, git, run }) => {
           write('node_modules/fixture/input.js', 'before');
           write('node_modules/fixture/other.js', 'other');
-          fs.symlinkSync('input.js', path.join(root, 'node_modules/fixture/link.js'));
+          const mask = process.umask(0o077);
+          try { fs.symlinkSync('input.js', path.join(root, 'node_modules/fixture/link.js')); }
+          finally { process.umask(mask); }
           write('tests/run.js', `const fs = require("node:fs"); ${source}`);
           git('add', '.');
           const output = path.join(directory, 'evidence');
           assert.equal(run('--output', output).status, 1);
           const summary = JSON.parse(fs.readFileSync(path.join(output, 'summary.json'), 'utf8'));
           assert.equal(summary.inputsUnchanged, false);
+          assert.equal(summary.inputFailure, 'file or directory metadata changed');
           assert.equal(summary.checks.every(({ exitCode }) => exitCode === 0), true);
           assert.equal(run('--check-reuse', path.join(output, 'summary.json')).status, 1);
         });
@@ -274,6 +293,8 @@ exports.tests = [
         assert.equal(run('--output', output).status, 1);
         const summary = JSON.parse(fs.readFileSync(path.join(output, 'summary.json'), 'utf8'));
         assert.equal(summary.inputsUnchanged, false);
+        assert.equal(summary.inputFailure, 'input collection failed');
+        assert.doesNotMatch(JSON.stringify(summary), /target\.js|link\.js/);
         assert.equal(summary.success, false);
         assert.equal(summary.checks.every(({ exitCode }) => exitCode === 0), true);
         assert.equal(run('--check-reuse', path.join(output, 'summary.json')).status, 1);
@@ -445,6 +466,8 @@ exports.tests = [
         assert.match(created.stdout, /input stability could not be verified/);
         const summary = JSON.parse(fs.readFileSync(path.join(output, 'summary.json'), 'utf8'));
         assert.equal(summary.inputsUnchanged, false);
+        assert.match(created.stdout, /source changed/);
+        assert.equal(summary.inputFailure, 'source changed');
         assert.equal(summary.success, false);
         assert.equal(summary.checks.every(({ exitCode }) => exitCode === 0), true);
         const unstable = run('--check-reuse', path.join(output, 'summary.json'));
@@ -588,6 +611,7 @@ exports.tests = [
           assert.equal(run('--output', output).status, 1);
           const summary = JSON.parse(fs.readFileSync(path.join(output, 'summary.json'), 'utf8'));
           assert.equal(summary.inputsUnchanged, false);
+          assert.equal(summary.inputFailure, 'file or directory metadata changed');
           assert.equal(summary.checks.every(({ exitCode }) => exitCode === 0), true);
         });
       }
@@ -606,6 +630,7 @@ execFileSync('git', ['add', 'tracked.txt']);`);
         assert.equal(run('--output', output).status, 1);
         const summary = JSON.parse(fs.readFileSync(path.join(output, 'summary.json'), 'utf8'));
         assert.equal(summary.inputsUnchanged, false);
+        assert.equal(summary.inputFailure, 'Git index metadata changed');
         assert.equal(summary.checks.every(({ exitCode }) => exitCode === 0), true);
       });
     },
