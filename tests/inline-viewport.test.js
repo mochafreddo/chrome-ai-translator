@@ -429,6 +429,64 @@ exports.tests = [
     },
   },
   {
+    name: 'GitHub issue event and action rows leave nested prose to its own blocks',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      document.location = new URL('https://github.com/org/repo/issues/186#event-1');
+      const paragraph = element('p', text('Commit summary.'));
+      const event = element('li', element('div', element('svg')),
+        element('div', text('added a commit'), paragraph));
+      event.setAttribute('data-timeline-event-id', 'event-1');
+      const timeline = element('ol', event);
+      timeline.setAttribute('id', 'issue-timeline');
+      const link = element('a', text('Linked pull request'));
+      link.setAttribute('tabindex', '0');
+      const action = element('li', link);
+      action.setAttribute('data-component', 'ActionList.Item');
+      const actions = element('ul', action);
+      actions.setAttribute('data-component', 'ActionList');
+      const sidebar = element('div', actions);
+      sidebar.setAttribute('data-testid', 'issue-viewer-metadata-container');
+      const item = element('li', text('Read this step.'));
+      item.setAttribute('data-component', 'ActionList.Item');
+      const articleList = element('ul', item);
+      articleList.setAttribute('data-component', 'ActionList');
+      const root = element('main', timeline, sidebar, articleList);
+      document.body.appendChild(root);
+      const state = createActiveInlineTranslationState();
+      scan(root, state);
+      assert.deepEqual(state.session.takeBatch().map(record => record.template), ['Commit summary.', 'Read this step.']);
+      assert.equal(state.session.outbox.length, 0);
+
+      for (const url of ['https://example.org/org/repo/issues/186', 'https://github.com/org/repo/wiki']) {
+        document.location = new URL(url);
+        const other = createActiveInlineTranslationState();
+        scan(root, other);
+        assert.deepEqual(other.session.outbox.map(item => item.localRejection.tag), ['DIV', 'A']);
+      }
+    },
+  },
+  {
+    name: 'GitHub issue rows changing into events before submission stay out of the batch',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      document.location = new URL('https://github.com/org/repo/issues/42');
+      const row = element('li', text('An ordinary item.'));
+      const timeline = element('ol', row);
+      timeline.setAttribute('id', 'issue-timeline');
+      document.body.appendChild(timeline);
+      const f = scannerFixture(timeline);
+      f.session.selectRoot(timeline, f.viewport.isEligibleElement);
+      try {
+        f.viewport.start(timeline);
+        assert.equal(f.session.progress().counts.pending, 1);
+        row.setAttribute('data-timeline-event-id', 'event-2');
+        assert.equal(f.session.takeBatch().length, 0);
+        assert.equal(f.session.outbox.length, 0);
+      } finally { f.viewport.stop(); }
+    },
+  },
+  {
     name: 'admits only own prose through nested DIVs and keeps ambiguous siblings unsupported',
     fn() {
       for (const layout of ['paragraph', 'introduction', 'siblings']) {

@@ -255,7 +255,24 @@
       return true;
     }
 
+    function isGitHubIssueUiRow(block) {
+      if (block.tagName !== 'LI') return false;
+      const location = block.ownerDocument.location;
+      if (location?.origin !== 'https://github.com' ||
+          !/^\/[^/]+\/[^/]+\/issues\/\d+\/?$/.test(location.pathname)) return false;
+      const list = block.parentElement;
+      if (list?.tagName === 'OL' && list.getAttribute('id') === 'issue-timeline') {
+        return block.hasAttribute('data-timeline-event-id');
+      }
+      if (block.getAttribute('data-component') !== 'ActionList.Item') return false;
+      for (let ancestor = list; ancestor; ancestor = ancestor.parentElement) {
+        if (ancestor.getAttribute('data-testid') === 'issue-viewer-metadata-container') return true;
+      }
+      return false;
+    }
+
     function isCandidateText(textNode, block) {
+      if (isGitHubIssueUiRow(block)) return false;
       const value = String(textNode.nodeValue || '').replace(/\s+/g, ' ').trim();
       return /\p{L}/u.test(value) && !inlineBlockCodec.isCodeLikeInlineText(value, /^H[1-6]$/.test(block.tagName));
     }
