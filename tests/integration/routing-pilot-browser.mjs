@@ -196,41 +196,35 @@ export function createBrowserAdapter({ transport }) {
         })()` }, page.sessionId);
         if (spy.result?.value !== true) throw new Error('Application evidence hook unavailable.');
       }
+      const target = await panel.evaluate(`(async () => {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        const { documentId } = await chrome.webNavigation.getFrame({ tabId: tab.id, frameId: 0 });
+        return { type: 'GET_INLINE_TRANSLATION_STATE', tabId: tab.id, documentId };
+      })()`);
+      const readProgress = () => panel.evaluate(
+        `chrome.runtime.sendMessage(${JSON.stringify(target)}).then(response => response.snapshot)`);
       const started = performance.now();
       current.acceptingRequests = true;
       await panel.evaluate("document.getElementById('btnInlineTranslate').click()");
       let complete = await until(async () => {
           if (isHalted()) return true;
           await page.evaluate('window.scrollTo(0, document.body.scrollHeight)');
-          return await panel.evaluate(`(() => {
-            const status = document.getElementById('inlineStatus').textContent;
-            return status.startsWith('Visible translation on') && /Pending 0(?:\\D|$)/.test(status);
-          })()`) && current.requests.length > 0 && (live || !hasPendingRequests()) &&
+          const progress = await readProgress();
+          return progress?.status === 'active' && progress.counts?.pending === 0 && current.requests.length > 0 && (live || !hasPendingRequests()) &&
             (qualityCorpus ? coverageMatches(current) : await page.evaluate(`Array.from(document.querySelectorAll('article p, article h1, article h2, article li'))
               .filter(node => node.textContent.trim()).every(node => /[가-힣]/.test(node.textContent))`) ||
-              (live && await panel.evaluate('/Failed [1-9]/.test(document.getElementById("inlineStatus").textContent)')));
+              (live && progress.counts.failed > 0));
       }, live ? 240000 : 20000, 100);
       complete = complete && !isHalted();
       current.elapsedMs = performance.now() - started;
       if (qualityCorpus && !await until(async () => {
-        const status = await panel.evaluate("document.getElementById('inlineStatus').textContent");
-        const counts = Object.fromEntries(['translated', 'partial', 'pending', 'changed', 'failed'].map(label => {
-          const match = new RegExp(`${label} (\\d+)`, 'i').exec(status);
-          return [label, match ? Number(match[1]) : null];
-        }));
-        return inlineQualityCompleted(counts, current.expected.blocks.length, true);
+        const counts = (await readProgress())?.counts;
+        return counts && inlineQualityCompleted(counts, current.expected.blocks.length, true);
       }, 10000, 50)) complete = false;
       current.acceptingRequests = false;
       if (!complete) {
-        const terminalFailure = qualityCorpus
-          ? inlineQualityTerminal(await panel.evaluate(`(() => {
-              const status = document.getElementById('inlineStatus').textContent;
-              return Object.fromEntries(['translated', 'partial', 'pending', 'changed', 'failed'].map(label => {
-                const match = new RegExp(label + ' (\\\\d+)', 'i').exec(status);
-                return [label, match ? Number(match[1]) : null];
-              }));
-            })()`), current.expected.blocks.length)
-          : false;
+        const counts = qualityCorpus && (await readProgress())?.counts;
+        const terminalFailure = counts && inlineQualityTerminal(counts, current.expected.blocks.length);
         if (!terminalFailure) halt();
         await panel.evaluate("document.getElementById('btnInlineStop').click()");
       }
@@ -252,13 +246,9 @@ export function createBrowserAdapter({ transport }) {
           await page.evaluate('(document.querySelector("article") || document.querySelector("main")).innerText'));
         delete current.expected;
       }
-      const status = await panel.evaluate('document.getElementById("inlineStatus").textContent');
-      current.outcomes = Object.fromEntries(
-        ['Translated', 'Partial', 'Pending', 'Changed', 'Failed'].map(label => {
-          const match = new RegExp(`${label} (\\d+)`).exec(status);
-          return [label.toLowerCase(), match ? Number(match[1]) : null];
-        })
-      );
+      const counts = (await readProgress())?.counts;
+      current.outcomes = Object.fromEntries(['translated', 'partial', 'pending', 'changed', 'failed']
+        .map(key => [key, counts?.[key] ?? null]));
       const translated = await page.evaluate('(document.querySelector("article") || document.querySelector("main")).innerText');
       if (qualityLive) {
         current.targetLanguagePresent = /[가-힣]/.test(translated);

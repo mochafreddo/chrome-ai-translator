@@ -422,6 +422,39 @@ exports.tests = [...['same', 'changed', 'page edit'].map(mode => ({
     await f.operation.stop();
   },
 }, {
+  name: 'a partial translation stays visible as a warning without an error alert',
+  async fn() {
+    const { getInlineTranslationPanelViewModel } = require('../extension/sidepanel');
+    const f = createOperationFixture();
+    await f.control('authorize');
+    await f.control('start');
+    await f.settle(0, {
+      disposition: 'apply_with_warning', terminalCode: 'quality.english_residue', attemptCount: 2,
+    });
+    const panel = getInlineTranslationPanelViewModel({ snapshot: f.operation.getStatus() });
+    assert.equal(panel.errorText, '');
+    assert.match(panel.warningText, /Partial translation.*1 block/i);
+    await f.operation.restore();
+    assert.ok(!getInlineTranslationPanelViewModel({ snapshot: f.operation.getStatus() }).warningText);
+  },
+}, {
+  name: 'unsupported text alone explains why nothing translated without a request or error alert',
+  async fn() {
+    const { getInlineTranslationPanelViewModel } = require('../extension/sidepanel');
+    const f = createOperationFixture();
+    const widget = f.document.createElement('custom-card');
+    widget.textContent = 'Unsupported formatting.';
+    f.block.appendChild(widget);
+    await f.control('authorize');
+    await f.control('start');
+    const panel = getInlineTranslationPanelViewModel({ snapshot: f.operation.getStatus() });
+    assert.equal(f.pending.length, 0);
+    assert.equal(panel.errorText, '');
+    assert.doesNotMatch(panel.statusText, /\b0\b/);
+    assert.match(panel.statusText, /no blocks|none|could not translate|nothing|all .*unsupported/i);
+    await f.operation.stop();
+  },
+}, {
   name: 'Inline Translation Section separates unsupported prose from a failed request across rescans',
   async fn() {
     const { getInlineTranslationPanelViewModel } = require('../extension/sidepanel');
@@ -442,8 +475,10 @@ exports.tests = [...['same', 'changed', 'page edit'].map(mode => ({
     await flushMicrotasks();
     await f.rescan();
     assert.equal(f.pending.length, 2);
-    assert.match(panel().statusText, /Translated 1 · Partial 0 · Pending 0 · Changed 0 · Unsupported 1 · Failed 1/);
-    assert.match(panel().errorText, /Unsupported \(1 block\).*original text was kept.*no translation request was sent for this content/);
+    assert.equal(panel().statusText, 'Visible translation on\nTranslated 1');
+    assert.equal(panel().summaryText, 'Unsupported 1');
+    assert.doesNotMatch(panel().errorText, /Unsupported/);
+    assert.match(panel().detailsText, /Unsupported \(1 block\).*original text was kept.*no translation request was sent for this content/);
     assert.match(panel().errorText, /Translation failed \(1 block\).*request could not be completed/);
     assert.match(panel().errorText, /rate limit or usage limit reached/);
     assert.equal(f.messages.flatMap(message => message.diagnostics || []).length, 1);
@@ -457,7 +492,9 @@ exports.tests = [...['same', 'changed', 'page edit'].map(mode => ({
     ] });
     await flushMicrotasks();
     assert.equal(paragraph.textContent, '복구된 문단입니다.');
-    assert.match(panel().statusText, /Translated 2 .*Unsupported 0 · Failed 1/);
+    assert.equal(panel().statusText, 'Visible translation on\nTranslated 2');
+    assert.equal(panel().detailsText, '');
+    assert.equal(panel().summaryText, '');
     assert.doesNotMatch(panel().errorText, /Unsupported/);
     assert.match(panel().errorText, /Translation failed \(1 block\)/);
     await f.operation.stop();
@@ -475,7 +512,8 @@ exports.tests = [...['same', 'changed', 'page edit'].map(mode => ({
       f.document.body.appendChild(paragraph);
       await f.control('authorize');
       await f.control('start');
-      assert.match(f.operation.getStatus().error, /could not|unsupported/i);
+      assert.equal(f.operation.getStatus().error, '');
+      assert.match(f.operation.getStatus().details, /Unsupported/);
       paragraph.removeChild(unsupported);
       if (explicit) await f.rescan();
       else {
@@ -800,7 +838,7 @@ exports.tests.push({
       }
       await rescan();
       await flushMicrotasks(1024);
-      assert.match(operation.getStatus().progress, /Pending 0/);
+      assert.equal(operation.getStatus().counts.pending, 0);
       setWarming(false);
 
       oldRequest.resolve({ ok: true, results: [{
@@ -859,7 +897,7 @@ async function withInlineRequestLifecycle(fn, { headroom = null } = {}) {
     await instruct('grantInlineTranslationAuthorization');
     await instruct('startInlineTranslation');
     assert.equal(operation.getStatus().status, 'active', operation.getStatus().error);
-    assert.match(operation.getStatus().progress, /Pending 0/);
+    assert.equal(operation.getStatus().counts.pending, 0);
     if (headroom !== null) assert.match(operation.getStatus().error, /malformed or incomplete/);
     f.setWarming(false);
     f.document.body.replaceChildren(f.block);
@@ -1153,7 +1191,7 @@ exports.tests.push(
           : { ok: true });
         await flushMicrotasks(32);
         assert.match(operation.getStatus().error, /translation request could not be completed/);
-        assert.equal(operation.getStatus().progress.includes('Pending 0'), true);
+        assert.equal(operation.getStatus().counts.pending, 0);
         block.rect = { top: 2000, bottom: 2024, left: 10, right: 300, width: 290, height: 24 };
         await instruct('restoreInlineOriginal');
         await instruct('startInlineTranslation');
@@ -1393,7 +1431,8 @@ exports.tests.push(
         f.diagnosticRequests[0].resolve({ ok: false });
         await flushMicrotasks();
         assert.match(f.operation.getStatus().error, /Diagnostics could not be saved/);
-        assert.match(f.operation.getStatus().progress, /Translated 1.*Pending 0/);
+        assert.equal(f.operation.getStatus().counts.translated, 1);
+        assert.equal(f.operation.getStatus().counts.pending, 0);
         assert.equal(f.pending.length, 1);
         assert.match(f.block.textContent, /추론 모델/);
       } finally { f.operation.stop(); }
@@ -1711,7 +1750,8 @@ exports.tests.push(...[false, true].map(restart => ({
     const hiddenNode = long.childNodes[0];
     hiddenNode.nodeValue = '';
     await resize(false);
-    assert.match(f.operation.getStatus().progress, /Changed 1/);
+    assert.equal(f.operation.getStatus().counts.changed, 1);
+    assert.equal(f.operation.getStatus().error, '');
     assert.equal(f.pending.length, 2);
     hiddenNode.nodeValue = 'Read the full instructions';
     const translatedNode = short.childNodes[0];

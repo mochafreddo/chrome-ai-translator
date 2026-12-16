@@ -186,7 +186,7 @@ async function exerciseLocalOperation() {
       'returning to desktop reuses the cached result')) return;
     await page.evaluate('responsiveFixture.desktop.setAttribute("aria-label", "Page label")');
     await resize(600);
-    if (!await expectState('responsiveFixture.operation.getStatus().progress.includes("Changed 1")',
+    if (!await expectState('responsiveFixture.operation.getStatus().counts.changed === 1',
       'an unsafe label swap is excluded from completed progress')) return;
     check('the page edit and the previous translation survive the unsafe swap',
       await page.evaluate(`responsiveFixture.desktop.textContent === '전체 지침 보기' &&

@@ -68,8 +68,48 @@ body {
   padding-block: 20px;
 }
 
-#btnInlineTranslate {
+#inlineTranslation .row {
+  margin-block: 16px;
+}
+
+#inlineTranslation .btn {
+  flex: 1 1 auto;
+}
+
+#inlineTranslation #btnInlineTranslate {
   flex-basis: 100%;
+}
+
+#inlineStatus,
+#inlineError,
+#inlineWarning,
+#inlineExplanation {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+#inlineStatus.progress {
+  font-weight: 600;
+}
+
+#inlineWarning {
+  margin-block: 10px;
+  padding: 10px;
+  border: 1px solid #fcd34d;
+  border-radius: 6px;
+  color: #854d0e;
+  background: #fffbeb;
+}
+
+#inlineDetails {
+  margin-top: 12px;
+  font-size: 14px;
+  border-top: 1px solid var(--divider);
+}
+
+#inlineSummary {
+  cursor: pointer;
+  padding-block: 12px;
 }
 
 .section-title {

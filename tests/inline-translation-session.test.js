@@ -525,7 +525,8 @@ exports.tests = [
       visit.stop();
       assert.deepEqual(visit.progress(), {
         counts: { ...NOTHING, translated: 1, pending: 1, changed: 1 },
-        reason: 'Changed (1 block): Page changed before translation could be applied.',
+        reason: '',
+        details: 'Changed (1 block): Page changed before translation could be applied.',
       });
       assert.deepEqual(visit.takeBatch(), []);
     },
@@ -540,7 +541,7 @@ exports.tests = [
       });
       const progress = visit.progress();
       assert.deepEqual(progress.counts, { ...NOTHING, partial: 1 });
-      assert.match(progress.reason, /Partial translation \(1 block\)/);
+      assert.match(progress.warning, /Partial translation \(1 block\)/);
       visit.restore();
       assert.equal(block.textContent, ORIGINAL_TEXT);
       assert.deepEqual(visit.progress().counts, NOTHING);
@@ -584,7 +585,7 @@ exports.tests = [
       visit.admit(block);
       assert.equal(visit.takeBatch().length, 1);
       assert.deepEqual(visit.progress().counts, { ...NOTHING, pending: 1, changed: 1 });
-      assert.match(visit.progress().reason, /Page changed/);
+      assert.match(visit.progress().details, /Page changed/);
     },
   },
   {
@@ -616,16 +617,19 @@ exports.tests = [
       visit.admit(paragraph(5000));
       visit.takeBatch();
       visit.settle(sendBlock(visit, otherReasoningFixture('Failed request')).batch, null);
+      assert.equal(visit.progress().warning,
+        'Partial translation (2 blocks): Some source-language prose remained after one repair attempt.');
+      assert.equal(visit.progress().details, [
+        'Unsupported (1 block): The page structure prevented safe translation. The original text was kept and no translation request was sent for this content.',
+        'Changed (1 block): Page changed before translation could be applied.',
+      ].join('\n'));
       assert.equal(visit.progress().reason, [
         'Translation failed (1 block): The model did not return the target language, so the original was kept.',
-        'Partial translation (2 blocks): Some source-language prose remained after one repair attempt.',
         'Translation failed (1 block): Protected page structure could not be preserved, so the original was kept.',
         'Translation failed (1 block): The model response was malformed or incomplete.',
         'Translation failed (1 block): The page rejected the translated update, so the original was kept.',
-        'Unsupported (1 block): The page structure prevented safe translation. The original text was kept and no translation request was sent for this content.',
         'Translation failed (1 block): This page block exceeds the 12,000-character request limit, so no request was sent.',
         "Translation failed (1 block): The visible translation reached this page visit's limit, so no request was sent. Reload the page to continue.",
-        'Changed (1 block): Page changed before translation could be applied.',
         'Translation failed (1 block): The translation request could not be completed.',
       ].join('\n'));
     },
@@ -873,7 +877,7 @@ exports.tests = [
 
       assert.deepEqual(visit.takeBatch(), []);
       assert.deepEqual(visit.progress().counts, { ...NOTHING, unsupported: 1 });
-      assert.match(visit.progress().reason, /Unsupported .*original text was kept and no translation request was sent for this content/);
+      assert.match(visit.progress().details, /Unsupported .*original text was kept and no translation request was sent for this content/);
       assert.deepEqual(visit.outbox, [{
         code: 'runtime.unsupported_block',
         evidence: {},
@@ -1071,7 +1075,8 @@ exports.tests = [
       assert.deepEqual(visit.takeBatch(), []);
       assert.deepEqual(visit.progress(), {
         counts: { ...NOTHING, changed: 1 },
-        reason: 'Changed (1 block): Page changed before translation could be applied.',
+        reason: '',
+        details: 'Changed (1 block): Page changed before translation could be applied.',
       });
     },
   },
@@ -1089,7 +1094,8 @@ exports.tests = [
 
       assert.deepEqual(visit.progress(), {
         counts: { ...NOTHING, pending: 1, changed: 1 },
-        reason: 'Changed (1 block): Page changed before translation could be applied.',
+        reason: '',
+        details: 'Changed (1 block): Page changed before translation could be applied.',
       });
     },
   })),

@@ -77,6 +77,7 @@ function getInlineTranslationPanelViewModel({
   }
 
   const pending = snapshot?.pendingRestoreCount;
+  const counts = snapshot?.counts;
   const restoreProgress = pending > 0
     ? `${pending} ${pending === 1 ? 'block' : 'blocks'} awaiting original text restoration. Try again when visible.`
     : '';
@@ -86,6 +87,13 @@ function getInlineTranslationPanelViewModel({
     stopDisabled: !canStop,
     restoreDisabled: !canRestore,
     statusText: [preparing ? 'Preparing translation…' : snapshot?.progress, restoreProgress].filter(Boolean).join('\n'),
+    emphasizeProgress: Boolean(counts && !preparing && !restoreProgress),
+    warningText: snapshot?.warning || '',
+    summaryText: [
+      counts?.unsupported && `Unsupported ${counts.unsupported}`,
+      counts?.changed && `Changed ${counts.changed}`,
+    ].filter(Boolean).join(' · '),
+    detailsText: snapshot?.details || '',
     errorText: controlError || invocationError || snapshot?.error || '',
   };
 }
@@ -302,13 +310,35 @@ function createTabStateController({ queryActiveTab, readDocumentId, sendMessage:
 
 function renderInlineTranslation(input) {
   const model = getInlineTranslationPanelViewModel(input);
+  const warning = document.getElementById('inlineWarning');
+  const details = document.getElementById('inlineDetails');
+  const summary = document.getElementById('inlineSummary');
+  const focused = document.activeElement;
   btnInlineTranslate.textContent = model.startText;
   btnInlineTranslate.disabled = model.startDisabled;
+  btnInlineStop.hidden = model.stopDisabled && model.restoreDisabled;
+  btnInlineRestore.hidden = model.restoreDisabled;
   btnInlineStop.disabled = model.stopDisabled;
   btnInlineRestore.disabled = model.restoreDisabled;
-  if (elInlineStatus.textContent !== model.statusText) elInlineStatus.textContent = model.statusText;
+  warning.hidden = !model.warningText;
+  details.hidden = !model.detailsText;
+  if (details.hidden) details.open = false;
   elInlineError.hidden = !model.errorText;
-  if (elInlineError.textContent !== model.errorText) elInlineError.textContent = model.errorText;
+  elInlineStatus.className = model.emphasizeProgress ? 'progress' : 'muted';
+  for (const [element, text] of [
+    [elInlineStatus, model.statusText],
+    [elInlineError, model.errorText],
+    [warning, model.warningText || ''],
+    [summary, model.summaryText || ''],
+    [document.getElementById('inlineExplanation'), model.detailsText || ''],
+  ]) {
+    if (element.textContent !== text) element.textContent = text;
+  }
+  if ((focused === btnInlineStop && model.stopDisabled) ||
+      (focused === btnInlineRestore && model.restoreDisabled) ||
+      (focused === summary && details.hidden)) {
+    btnInlineTranslate.focus();
+  }
 }
 
 if (hasDocument) {

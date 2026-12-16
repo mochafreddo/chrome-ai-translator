@@ -67,7 +67,7 @@ Use the side panel's **Inline translation** section or the shortcut. The floatin
 
 An active Operation keeps its starting service and effective settings, including when you rescan. A later Start after Stop or Original text reads Options again. Changing the service, effective model or reasoning effort, target language, or tone separates cached translations and restores safely owned prior translations before new work. Changing only a key preserves the matching cache.
 
-The floating menu opens translation controls and offers Stop and Original text directly. Progress and errors appear in the side panel's Inline Translation section.
+The floating menu opens translation controls and offers Stop and Original text directly. The side panel shows only nonzero counts. Expand the details to see why blocks marked Changed or Unsupported stayed in the original language. Partial translations and errors appear without opening the details.
 
 | Status | Meaning |
 | --- | --- |

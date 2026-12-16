@@ -647,20 +647,28 @@
     return RUNTIME_CODE_CATEGORIES[code] || 'request_failed';
   }
 
-  function getTerminalReason(records) {
+  function getTerminalFeedback(records) {
     const counts = new Map();
     for (const record of records || []) {
       const category = getTerminalReasonCategory(record);
       if (category) counts.set(category, (counts.get(category) || 0) + 1);
     }
-    return TERMINAL_REASON_CATEGORIES
-      .filter(({ key }) => counts.has(key))
-      .map(({ key, message }) => {
-        const count = counts.get(key);
-        const affectedBlocks = `${count} ${count === 1 ? 'block' : 'blocks'}`;
-        return message.replace('{count}', affectedBlocks);
-      })
-      .join('\n');
+    const failures = [];
+    const details = [];
+    let warning = '';
+    for (const { key, message } of TERMINAL_REASON_CATEGORIES) {
+      const count = counts.get(key);
+      if (!count) continue;
+      const text = message.replace('{count}', `${count} ${count === 1 ? 'block' : 'blocks'}`);
+      if (key === 'unsupported_block' || key === 'page_changed') details.push(text);
+      else if (key === 'residual_source_prose') warning = text;
+      else failures.push(text);
+    }
+    return {
+      reason: failures.join('\n'),
+      ...(warning && { warning }),
+      ...(details.length && { details: details.join('\n') }),
+    };
   }
 
   function createSessionBudget() {
@@ -932,7 +940,7 @@
       resetQueue: () => resetQueuedFirstAttempts(operation),
       progress: () => ({
         counts: getStatusCounts(operation.records),
-        reason: getTerminalReason(operation.records),
+        ...getTerminalFeedback(operation.records),
       }),
     });
     operation = createOperation(operationId, null, null, budget);

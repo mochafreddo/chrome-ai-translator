@@ -105,7 +105,35 @@ async function main() {
   assert.notEqual(await ctx.page.evaluate(`getComputedStyle(document.getElementById('openrouterSettings')).display`), 'none');
   console.log('PASS UI polish - responsive Options and service switching');
 
+  const panelInit = await ctx.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    if (location.pathname === '/sidepanel.html') {
+      chrome.windows.getCurrent = () => new Promise(() => {});
+    }` }, ctx.page.sessionId);
   await ctx.page.navigate(`chrome-extension://${ctx.extension.id}/sidepanel.html`);
+  await ctx.cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: panelInit.identifier }, ctx.page.sessionId);
+  const showPanel = snapshot => ctx.page.evaluate(`renderInlineTranslation({ snapshot: ${JSON.stringify(snapshot)} })`);
+  const active = {
+    status: 'active', progress: 'Visible translation on\nTranslated 12',
+    counts: { translated: 12, unsupported: 2 }, details: 'Original text kept.', error: '',
+  };
+  await showPanel(active);
+  assert.deepEqual(await ctx.page.evaluate(`(() => {
+    const summary = document.getElementById('inlineSummary');
+    summary.focus();
+    return [summary.innerText, summary.parentElement.open, document.getElementById('inlineError').hidden];
+  })()`), ['Unsupported 2', false, true]);
+  await browser(['--session', SESSION, 'press', 'Enter']);
+  assert.ok(await until(() => ctx.page.evaluate("document.getElementById('inlineDetails').open"), 3000));
+  await showPanel({ ...active, warning: 'Partial translation', error: 'Request failed' });
+  assert.ok(await until(() => ctx.page.evaluate(`
+    document.getElementById('inlineDetails').open &&
+    document.getElementById('inlineWarning').innerText === 'Partial translation' &&
+    document.getElementById('inlineError').innerText === 'Request failed'`), 5000));
+  await showPanel({ status: 'original', progress: '', error: '' });
+  assert.ok(await until(() => ctx.page.evaluate(`
+    document.getElementById('inlineDetails').hidden && !document.getElementById('inlineDetails').open &&
+    document.getElementById('inlineWarning').hidden && document.getElementById('inlineError').hidden &&
+    document.activeElement.id === 'btnInlineTranslate'`), 5000));
   assert.deepEqual(await ctx.page.evaluate(`(() => {
     const link = document.getElementById('openTextTranslation');
     return { target: link.target, path: new URL(link.href).pathname,
@@ -113,6 +141,21 @@ async function main() {
   })()`), { target: '_blank', path: '/text-translation.html', retired: false });
   for (const width of [240, 320, 460, 768]) {
     await resize(width);
+    await showPanel(active);
+    const point = await ctx.page.evaluate(`(() => {
+      const rect = document.getElementById('btnInlineStop').getBoundingClientRect();
+      return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+    })()`);
+    await showPanel({ ...active, status: 'stopped', progress: 'Visible translation stopped\nTranslated 12' });
+    const secondTarget = await ctx.page.evaluate(`document.elementFromPoint(${point.join(',')}).id`);
+    await ctx.page.evaluate('renderInlineTranslation({ hasPageAccess: false })');
+    const weights = await ctx.page.evaluate(`(() => {
+      const status = document.getElementById('inlineStatus');
+      return [getComputedStyle(status, '::first-line').fontWeight, getComputedStyle(status).fontWeight];
+    })()`);
+    assert.deepEqual({ secondTarget, weights }, {
+      secondTarget: 'btnInlineStop', weights: ['400', '400'],
+    }, `Stop keeps its position and access instructions keep their weight at ${width}px`);
     assert.equal(await ctx.page.evaluate(`(() => {
       const error = document.getElementById('inlineError');
       error.hidden = false;

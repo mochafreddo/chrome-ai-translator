@@ -19,28 +19,32 @@
       <section id="inlineTranslation" class="controls section">
         <h2 class="section-title">Inline translation</h2>
         <p class="muted section-hint">
-          Replaces the page's own text in the tab beside this panel, as you scroll.
+          Translates visible text in place as you scroll.
         </p>
 
         <div class="row">
           <button
             id="btnInlineTranslate"
             class="btn primary"
-            aria-describedby="inlineStatus inlineError"
+            aria-describedby="inlineStatus inlineWarning inlineError"
           >
             Translate visible text
           </button>
-          <button id="btnInlineStop" class="btn">Stop</button>
-          <button id="btnInlineRestore" class="btn">Original text</button>
+          <button id="btnInlineStop" class="btn" hidden>Stop</button>
+          <button id="btnInlineRestore" class="btn" hidden>Original text</button>
         </div>
 
         <div
           id="inlineStatus"
-          class="muted"
           role="status"
           aria-live="polite"
         ></div>
         <div id="inlineError" class="error" role="alert" hidden></div>
+        <div id="inlineWarning" role="status" hidden></div>
+        <details id="inlineDetails" class="muted" hidden>
+          <summary id="inlineSummary"></summary>
+          <div id="inlineExplanation"></div>
+        </details>
       </section>
 
     </main>

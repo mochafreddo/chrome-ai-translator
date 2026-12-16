@@ -180,7 +180,7 @@ exports.tests = [
       page.instruct('grantInlineTranslationAuthorization');
       page.instruct('startInlineTranslation');
       await flushMicrotasks();
-      assert.match(page.snapshot().progress, /Pending 0/);
+      assert.equal(page.snapshot().counts.pending, 0);
       f.setWarming(false);
       f.document.body.replaceChildren(f.block);
       page.instruct('startInlineTranslation');

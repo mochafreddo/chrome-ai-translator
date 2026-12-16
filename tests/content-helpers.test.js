@@ -545,7 +545,7 @@ exports.tests.push(
       page.instruct('startInlineTranslation');
       await flushMicrotasks();
       assert.equal(f.pending.length, 1);
-      assert.deepEqual(Object.keys(page.snapshot()).sort(), ['error', 'progress', 'status']);
+      assert.deepEqual(Object.keys(page.snapshot()).sort(), ['counts', 'error', 'progress', 'status']);
       for (const control of ['stop', 'restore']) page.button(control).click(false);
       assert.equal(page.snapshot().status, 'active');
       page.button('close').click();

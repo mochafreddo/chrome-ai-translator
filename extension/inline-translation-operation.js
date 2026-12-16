@@ -11,13 +11,17 @@
     (typeof module !== 'undefined' && module.exports ? require('./default-model') : {});
   const AUTH_MS = 5 * 60 * 1000;
 
-  function formatProgress(counts, status) {
+  function formatProgress({ translated, partial, pending, changed, unsupported, failed }, status) {
+    const totals = [
+      translated && `Translated ${translated}`,
+      pending && `Pending ${pending}`,
+    ].filter(Boolean).join(' · ');
+    const allUnsupported = unsupported && !translated && !partial && !pending && !changed && !failed;
     return [
       status === 'stopped' ? 'Visible translation stopped' : 'Visible translation on',
-      `Translated ${Number(counts.translated) || 0} · Partial ${Number(counts.partial) || 0} · Pending ${
-        status === 'stopped' ? 0 : Number(counts.pending) || 0
-      } · Changed ${Number(counts.changed) || 0} · Unsupported ${Number(counts.unsupported) || 0} · Failed ${Number(counts.failed) || 0}`,
-    ].join('\n');
+      totals,
+      allUnsupported && 'Nothing translated. All blocks found so far are unsupported.',
+    ].filter(Boolean).join('\n');
   }
 
   function createInlineTranslationOperation({
@@ -35,9 +39,8 @@
     let current = null;
     let workerOperationId = null;
     let endUnconfirmed = false;
-    let progress = '';
     let error = '';
-    let blockFeedback = '';
+    let feedback = null;
     const unconfirmed = 'The worker could not confirm that translation stopped.';
 
     function isCurrent(store) {
@@ -45,9 +48,8 @@
     }
 
     function update() {
-      const { counts, reason } = session.progress();
-      progress = formatProgress(counts, session.status);
-      blockFeedback = reason;
+      feedback = session.progress();
+      if (session.status === 'stopped') feedback.counts.pending = 0;
       onChange();
     }
 
@@ -130,7 +132,7 @@
       workerOperationId = store.id;
       endUnconfirmed = false;
       error = '';
-      blockFeedback = '';
+      feedback = null;
       store.transport = transport.createInlineLocalDiagnosticTransport({
         outbox: session.outbox,
         operationId: store.id,
@@ -237,8 +239,7 @@
         error = '';
       }
       if (departing && session.status === 'original') {
-        progress = '';
-        blockFeedback = '';
+        feedback = null;
         onChange();
       } else update();
       return endWorkerOperation(readerGesture);
@@ -253,16 +254,19 @@
         current?.scanner.stop();
         session.restore();
         current = null;
-        progress = '';
         error = '';
-        blockFeedback = '';
+        feedback = null;
         onChange();
         return endWorkerOperation(readerGesture);
       },
       getStatus: () => ({
-        status: session.status, progress,
+        status: session.status,
+        progress: feedback ? formatProgress(feedback.counts, session.status) : '',
+        ...(feedback && { counts: feedback.counts }),
+        ...(feedback?.warning && { warning: feedback.warning }),
+        ...(feedback?.details && { details: feedback.details }),
         ...(preparation && session.status !== 'active' && { preparing: true }),
-        error: [endUnconfirmed && unconfirmed, error, blockFeedback, current?.serviceError,
+        error: [endUnconfirmed && unconfirmed, error, feedback?.reason, current?.serviceError,
           current?.diagnosticsUnavailable && 'Diagnostics could not be saved.'].filter(Boolean).join('\n'),
         ...(endUnconfirmed && { endUnconfirmed }),
         ...(session.pendingRestoreCount && { pendingRestoreCount: session.pendingRestoreCount }),
