@@ -641,7 +641,7 @@
     if (code.startsWith('structure.')) {
       return 'protected_structure';
     }
-    if (code.startsWith('protocol.')) {
+    if (code.startsWith('protocol.') || code === 'quality.unexpected_newline_escape') {
       return 'malformed_response';
     }
     return RUNTIME_CODE_CATEGORIES[code] || 'request_failed';

@@ -28,6 +28,9 @@
       'Reorder and rewrite grammar naturally for the target language; source word order is not a constraint, but token parent relationships must not change.',
       'Never return the source template unchanged or partially copy source-language prose.',
     ];
+    if (records.some((record) => record.repair?.previousErrorCode === QUALITY_CODES.UNEXPECTED_NEWLINE_ESCAPE)) {
+      instructions.push('Remove added literal \\n sequences from prose. Use natural spacing and preserve original escape sequences, paths and real line breaks.');
+    }
     if (records.some((record) => record.repair?.previousErrorCode === 'quality.english_residue')) {
       instructions.push(
         'For quality.english_residue, translate every remaining ordinary English word and descriptive heading or reference, including emphasized adjectives and verbs next to atoms. Do not treat section names or quoted headings as identifiers; preserve actual code, path and identifier spellings and required placeholder tokens.',
@@ -120,6 +123,7 @@
   const QUALITY_CODES = Object.freeze({
     ENGLISH_RESIDUE: 'quality.english_residue',
     EMPTY_PROSE: 'quality.empty_prose',
+    UNEXPECTED_NEWLINE_ESCAPE: 'quality.unexpected_newline_escape',
     TARGET_LANGUAGE_MISSING: 'quality.target_language_missing',
   });
   const ENGLISH_MARKERS = new Set([
@@ -314,6 +318,9 @@
         evidence,
       };
     }
+    if (output.includes('\\n') && output.split('\\n').length > source.split('\\n').length) {
+      return { status: 'partial', codes: [QUALITY_CODES.UNEXPECTED_NEWLINE_ESCAPE], evidence };
+    }
     if (targetLanguageCode !== 'en') {
       const residueOutput = targetLanguageCode === 'ko'
         ? analysis.removeTokens(maskPreservedExpressions(sourceText, translatedText, analysis, preservedExpressions, outputValidation))
@@ -430,6 +437,9 @@
       record?.quality?.codes,
       'quality.target_language_uncertain'
     );
+    if (attempt === 2 && code === QUALITY_CODES.UNEXPECTED_NEWLINE_ESCAPE) {
+      return decision('reject', null, code, 'unexpected_newline_escape_rejected');
+    }
     if (attempt === 2 && code === 'quality.target_language_missing') {
       return decision(
         'reject',

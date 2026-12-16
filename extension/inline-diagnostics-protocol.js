@@ -13,7 +13,7 @@
     'protocol.invalid_json', 'protocol.missing_translations', 'protocol.missing_id',
     'protocol.duplicate_id', 'protocol.unexpected_id', 'protocol.missing_template',
     'quality.english_residue', 'quality.empty_prose', 'quality.target_language_missing',
-    'quality.target_language_uncertain',
+    'quality.target_language_uncertain', 'quality.unexpected_newline_escape',
     'structure.token_missing', 'structure.token_duplicate', 'structure.token_unknown',
     'structure.token_nesting_invalid', 'structure.token_parent_changed', 'structure.output_too_long',
     'structure.output_parse_failed', 'structure.source_syntax_changed', 'structure.emphasis_dropped',
