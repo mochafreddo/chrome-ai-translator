@@ -92,22 +92,31 @@ async function main() {
       article.prepend(section);
     }
   })()`);
-  await ctx.page.evaluate(`(() => {
+  const scrollports = await ctx.page.evaluate(`(() => {
     const article = document.querySelector('main');
-    for (const overflow of ['auto', 'scroll']) {
+    return ['auto', 'scroll'].map(overflow => {
       const box = document.createElement('div');
       box.id = 'nested-' + overflow;
       box.style.cssText = 'height:32px; overflow:' + overflow;
       const partlyVisible = document.createElement('p');
-      partlyVisible.style.cssText = 'margin:0; padding-top:20px; line-height:24px';
+      partlyVisible.style.cssText = 'margin:0; line-height:24px';
       partlyVisible.textContent = 'Partly visible prose in ' + overflow + ' scrollport.';
       const hidden = document.createElement('p');
       hidden.style.margin = '0';
       hidden.textContent = 'Initially hidden prose in ' + overflow + ' scrollport.';
       box.append(partlyVisible, hidden);
       article.prepend(box);
-    }
+      partlyVisible.style.paddingTop = (box.clientHeight - 12) + 'px';
+      const range = document.createRange();
+      range.selectNodeContents(partlyVisible);
+      const clip = box.getBoundingClientRect().top + box.clientHeight;
+      const text = range.getBoundingClientRect();
+      return { overflow, partial: text.top < clip && text.bottom > clip,
+        hidden: hidden.getBoundingClientRect().top >= clip };
+    });
   })()`);
+  assert.deepEqual(scrollports, ['auto', 'scroll'].map(overflow => ({ overflow, partial: true, hidden: true })),
+    'Each scrollport must partially expose the first line and hide the next paragraph');
   initial = await ctx.page.evaluate('document.querySelector("main").textContent');
   const currentPanel = await ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
   const panel = await ctx.attach(currentPanel.id);
