@@ -596,7 +596,8 @@ exports.tests = [
       spend(visit, SESSION_BUDGET - 6000);
       visit.restore();
       visit.begin(KOREAN);
-      for (const terminalCode of ['protocol.invalid_json', 'structure.token_missing', 'quality.target_language_missing', 'quality.english_residue', 'quality.english_residue']) {
+      for (const terminalCode of ['protocol.invalid_json', 'structure.token_missing', 'quality.target_language_missing',
+        'quality.unexpected_newline_escape', 'quality.english_residue', 'quality.english_residue']) {
         const fixture = sendBlock(visit, otherReasoningFixture(`${terminalCode} ${visit.progress().counts.partial}`));
         visit.settle(fixture.batch, answer(fixture.batch, {
           disposition: terminalCode === 'quality.english_residue' ? 'apply_with_warning' : 'reject', terminalCode,
@@ -626,7 +627,7 @@ exports.tests = [
       assert.equal(visit.progress().reason, [
         'Translation failed (1 block): The model did not return the target language, so the original was kept.',
         'Translation failed (1 block): Protected page structure could not be preserved, so the original was kept.',
-        'Translation failed (1 block): The model response was malformed or incomplete.',
+        'Translation failed (2 blocks): The model response was malformed or incomplete.',
         'Translation failed (1 block): The page rejected the translated update, so the original was kept.',
         'Translation failed (1 block): This page block exceeds the 12,000-character request limit, so no request was sent.',
         "Translation failed (1 block): The visible translation reached this page visit's limit, so no request was sent. Reload the page to continue.",

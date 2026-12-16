@@ -48,6 +48,14 @@ function createMemoryChrome(stored = {}, supportsGetKeys = true) {
 exports.name = 'translation diagnostics';
 exports.tests = [
   {
+    name: 'retains the reason for rejecting an unexpected newline escape',
+    fn() {
+      const terminalCode = 'quality.unexpected_newline_escape';
+      const { runs } = diagnostics.exportDiagnostics([{ schemaVersion: 3, blocks: [{ terminalCode }] }]);
+      assert.equal(runs[0].blocks[0].terminalCode, terminalCode);
+    },
+  },
+  {
     name: 'exports defined current and legacy diagnostic result codes',
     fn() {
       const legacy = { schemaVersion: 2, blocks: [{ terminalCode: 'quality.target_language_uncertain' }] };

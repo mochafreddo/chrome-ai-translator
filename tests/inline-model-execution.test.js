@@ -25,6 +25,46 @@ function translatedReasoning(record) {
 exports.name = 'inline model execution';
 exports.tests = [
   {
+    name: 'repairs new literal newline escapes in prose and rejects a repeated escape',
+    async fn() {
+      const record = plainRecord('rules', 'Run the rules, group the alerts, and suggest an action.');
+      const broken = '규칙을 실행하며,\\n알림을 묶고,\\n조치를 제안합니다.';
+      const fixed = '규칙을 실행하며, 알림을 묶고, 조치를 제안합니다.';
+      for (const repair of [fixed, broken]) {
+        const requests = [];
+        const [result] = await execute([record], SETTINGS, async request => {
+          requests.push(JSON.parse(request.input).records[0]);
+          return response([{ id: record.id, template: requests.length === 1 ? broken : repair }]);
+        });
+        assert.equal(requests.length, 2);
+        assert.equal(requests[1].repair.previousErrorCode, 'quality.unexpected_newline_escape');
+        if (repair === fixed) {
+          assert.equal(result.disposition, 'apply');
+          assert.equal(result.template, fixed);
+        } else {
+          assert.equal(result.disposition, 'reject');
+          assert.equal(result.terminalCode, 'quality.unexpected_newline_escape');
+          assert.equal(result.template, undefined);
+        }
+      }
+    },
+  },
+  {
+    name: 'keeps real newlines and source escapes in prose and paths',
+    async fn() {
+      for (const [source, template] of [
+        ['Run the rules, then group alerts.', '규칙을 실행하고,\n알림을 묶습니다.'],
+        ['Type \\n here.', '여기에 \\n을 입력하세요.'],
+        ['Open C:\\new\\notes.', 'C:\\new\\notes를 여세요.'],
+      ]) {
+        const [result] = await execute([plainRecord('text', source)], SETTINGS,
+          async () => response([{ id: 'text', template }]));
+        assert.equal(result.attemptCount, 1);
+        assert.equal(result.template, template);
+      }
+    },
+  },
+  {
     name: 'preserves the exact Phase A input while repairing surrounding quoted prose',
     async fn() {
       const source = 'Type "Phase A" to start. Before entering the words in the command box and submitting your answer, remember that the guide says "follow the instructions carefully".';
