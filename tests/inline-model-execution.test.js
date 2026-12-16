@@ -50,6 +50,29 @@ exports.tests = [
     },
   },
   {
+    name: 'repairs an increased literal newline escape count and currently accepts a decreased count',
+    async fn() {
+      const single = '여기에 \\n을 입력하세요.';
+      const double = '여기에 \\n\\n을 입력하세요.';
+      for (const [source, first, attempts] of [
+        ['Type \\n here.', double, 2],
+        ['Type \\n\\n here.', single, 1],
+      ]) {
+        const requests = [];
+        const [result] = await execute([plainRecord('text', source)], SETTINGS, async request => {
+          requests.push(JSON.parse(request.input).records[0]);
+          return response([{ id: 'text', template: requests.length === 1 ? first : single }]);
+        });
+        assert.equal(requests.length, attempts);
+        if (attempts === 2) {
+          assert.equal(requests[1].repair.previousErrorCode, 'quality.unexpected_newline_escape');
+        }
+        assert.equal(result.disposition, 'apply');
+        assert.equal(result.template, single);
+      }
+    },
+  },
+  {
     name: 'keeps real newlines and source escapes in prose and paths',
     async fn() {
       for (const [source, template] of [
