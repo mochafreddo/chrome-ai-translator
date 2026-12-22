@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import defaultModel from '../../extension/default-model.js';
 import { closeSessionBrowser, createChecks, launchExtensionBrowser, serveFixture } from './harness.mjs';
 import { withApiKey } from './live-key.mjs';
 import { observeModelRequests } from './model-request-evidence.mjs';
-import { followsPrompt, PROMPT_SAMPLES } from './prompt-samples.mjs';
+import { followsPrompt, PROMPT_SAMPLES, requestFailed } from './prompt-samples.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
@@ -43,10 +44,10 @@ async function translateRecords(records) {
   });
   return Promise.all(records.map(async (record) => {
     try {
-      const [{ disposition, template }] = await worker.translateVisibleBlockBatch([record]);
-      return { id: record.id, disposition, template };
+      const [{ disposition, template, terminalCode, messageKey }] = await worker.translateVisibleBlockBatch([record]);
+      return { id: record.id, disposition, template, terminalCode, messageKey };
     } catch (error) {
-      return { id: record.id, error: String(error.code || error.name) };
+      return { id: record.id, terminalCode: String(error.code || error.name), messageKey: 'request_failed' };
     }
   }));
 }
@@ -66,9 +67,9 @@ async function runSamples({ page, worker }) {
   for (let run = 1; run <= RUNS; run += 1) {
     const records = await page.evaluate(inPage(prepareRecords, samples));
     const results = await worker.evaluate(inPage(translateRecords, records), 200000);
-    const failed = results.filter(({ error }) => error);
+    const failed = results.filter(requestFailed);
     if (!check(`run ${run} reaches the model`, !failed.length,
-      failed.map(({ id, error }) => `${id}: ${error}`).join(', '))) return;
+      failed.map(({ id, terminalCode, messageKey }) => `${id}: ${messageKey} ${terminalCode}`).join(', '))) return;
     for (const { id, disposition, template } of results) {
       const text = template ? await page.evaluate(inPage(readTranslation, id, template)) : '';
       if (followsPrompt(id, { disposition, text })) kept[id] += 1;
@@ -112,6 +113,9 @@ async function main() {
     });
     await evidence.settle();
     evidence.close();
+    check('every request asks for the default model',
+      evidence.requests.length > 0 && evidence.requests.every(({ model }) => model === defaultModel.DEFAULT_MODEL),
+      [...new Set(evidence.requests.map(({ model }) => model))].join(', '));
     console.log(`  ${usage.requests} requests to ${[...usage.models].join(', ') || 'no model'}: ` +
       `${usage.inputTokens} input and ${usage.outputTokens} output tokens`);
   } finally {

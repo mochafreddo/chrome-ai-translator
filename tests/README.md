@@ -88,7 +88,7 @@ The GitHub Actions `checks` job runs commit-format checks and installs locked de
 
 ## Unit suite
 
-`npm test` runs [run.js](run.js). Read its explicit suite list when adding a test: exporting `name` and `tests` does not register a file. Add the suite and confirm its checks appear in output. The runner prints a PASS/FAIL line per check and no summary; use its exit code as the verdict. A passing check name can itself contain “failed”. Without selectors, each suite runs in its own process, at most four at a time, and the output keeps the registered order. Suites must not share files or ports. A suite that dies or never settles fails the run after the others finish.
+`npm test` runs [run.js](run.js). Read its explicit suite list when adding a test: exporting `name` and `tests` does not register a file. Add the suite and confirm its checks appear in output. The runner prints a PASS/FAIL line per check and no summary; use its exit code as the verdict. A passing check name can itself contain “failed”. Without selectors, each suite runs in its own process, at most four at a time, and the output keeps the registered order. Suites must not share files or ports. A suite that dies, exits before its checks finish, never settles or runs past two minutes fails the run after the others finish.
 
 For a focused run, use the test file stem without `.test.js`, an exact check name, or both:
 
@@ -262,7 +262,7 @@ For `verify:live:openrouter:inline`, provide `OPENROUTER_API_KEY` in that same f
 
 ### Prompt samples
 
-[prompt-samples.live.test.mjs](integration/prompt-samples.live.test.mjs) sends each sentence in [prompt-samples.mjs](integration/prompt-samples.mjs) through the worker's own batch translation, so the request body, response validation and repair are the product's. It passes only if all ten answers for a sentence apply without a warning and keep what that sentence covers: Invocation Phrases, particles after labels, HTML text or a fully translated paragraph. It stops after the first run in which a request fails. It prints the request and token counts and each answer that misses its rule.
+[prompt-samples.live.test.mjs](integration/prompt-samples.live.test.mjs) sends each sentence in [prompt-samples.mjs](integration/prompt-samples.mjs) through the worker's own batch translation, so the request body, response validation and repair are the product's. It passes only if all ten answers for a sentence apply without a warning and keep what that sentence covers: Invocation Phrases, particles after labels, HTML text or a fully translated paragraph. It stops after the first run in which a request, repairs included, fails, and it fails if any request asked for a model other than the default. It prints the request and token counts and each answer that misses its rule.
 
 The answers vary between runs, so a pass describes the model on that day. The `prompt-samples` unit suite checks the criteria against recorded and handwritten answers without a request. Language Examples are not covered until [#200](https://github.com/mochafreddo/chrome-ai-translator/issues/200) is fixed.
 

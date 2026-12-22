@@ -6,23 +6,30 @@ export const PROMPT_SAMPLES = Object.freeze({
   readable_label: {
     html: 'Install <code>Docker</code> and restart <code>Postgres</code> before you run the tests.',
     isKept: (text) => /Docker/.test(text) && /Postgres/.test(text) &&
-      !/(?:Docker|Postgres)(?:을|은|과|으로)(?![가-힣])/.test(text),
+      !/(?:Docker|Postgres)(?:을|은|이|과|으로)(?![가-힣])/.test(text),
   },
   opaque_label: {
     html: 'Consider <code>gpt-5.4</code> for long documents. Reasoning models like <code>GPT-5.5</code> think before they answer.',
     isKept: (text) => /gpt-5\.4/.test(text) && /GPT-5\.5/.test(text) &&
-      !/(?:gpt-5\.4|GPT-5\.5)(?:을|를|은|는|이|가|과|와|로|으로)(?![가-힣])/.test(text),
+      !/(?:gpt-5\.4|GPT-5\.5)(?:을|를|은|는|이|가|과|와|로|으로)(?![가-힣])/.test(text) &&
+      !/모델(?:를|는|가|와|으로)(?![가-힣])/.test(text),
   },
   html_text: {
     html: 'Put the title in an &lt;h1&gt; element and wrap *important* words in asterisks.',
-    isKept: (text) => text.includes('<h1>') && /\*[가-힣]+\*/.test(text),
+    isKept: (text) => text.match(/<[^>]*>/g)?.join() === '<h1>' &&
+      /^[^*`#]*\*[가-힣]+(?: [가-힣]+)*\*[^*`#]*$/.test(text),
   },
   plain: {
     html: 'The team moved the meeting to Friday because two reviewers were still reading the draft.',
-    isKept: (text) => !/[A-Za-z]/.test(text),
+    isKept: (text) => !/[A-Za-z]/.test(text) && /회의|미팅/.test(text) && /금요일/.test(text) &&
+      /초안|초고|원고/.test(text),
   },
 });
 
 export function followsPrompt(name, { disposition, text }) {
   return disposition === 'apply' && /[가-힣]/.test(text) && PROMPT_SAMPLES[name].isKept(text);
+}
+
+export function requestFailed({ messageKey }) {
+  return ['request_failed', 'repair_request_failed'].includes(messageKey);
 }
