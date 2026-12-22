@@ -250,14 +250,12 @@
       meaningsBySource.set(item.source, [...(meaningsBySource.get(item.source) || []), item.meaning]);
     }
 
-    // Longest first, so a word inside a longer declared expression is not counted as its own occurrence.
     const longestFirst = [...meaningsBySource].sort(([left], [right]) => right.length - left.length);
     const sourceSpans = [];
     const preserved = [];
     for (const [value, meanings] of longestFirst) {
       const originals = findSpans(source, value, sourceSpans);
       const copies = findSpans(output, value, preserved.map(item => item.span));
-      // An undeclared copy leaves the declared one ambiguous, and is itself untranslated English.
       if (originals.length < meanings.length || copies.length !== meanings.length) return output;
       sourceSpans.push(...originals);
       copies.forEach((span, index) => preserved.push({ span, meaning: meanings[index] }));
@@ -267,7 +265,6 @@
     const taken = preserved.map(item => item.span);
     for (const { span, meaning } of preserved) {
       const candidates = findSpans(output, meaning, taken);
-      // In output order, only the previous expression could also need the meaning on the left.
       const beside = candidates.find(candidate => isBeside(candidate, span)) ||
         candidates.find(candidate => isBeside(span, candidate));
       if (!beside) return output;
