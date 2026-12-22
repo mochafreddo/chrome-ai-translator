@@ -25,6 +25,7 @@ Use this guide to choose verification by what it requires. The [package scripts]
 | `npm run test:integration:<name>` | One dedicated unbilled Chrome check listed below | `agent-browser` and network; no API key or model |
 | `npm run test:integration:performance` | Long-DOM continuation and synchronous layout-read counts in a fixed 1280-by-900 Chrome viewport | `agent-browser`; local fixture, no credential or model request |
 | `npm run verify:live:inline` | Real Inline Translation, Stop, and Restore | Browser prerequisites plus an OpenAI key; billed |
+| `npm run verify:live:prompt` | Five fixed sentences translated ten times each with the default OpenAI model, judged against the prompt rules they cover | Browser prerequisites plus an OpenAI key; billed, at most 100 requests |
 | `npm run verify:live:openrouter:inline` | Real OpenRouter Inline Translation, structured output, Stop, restoration, request policy, and provider-reported reasoning usage | Browser prerequisites plus a named OpenRouter key; billed |
 | `npm run verify:live:routing-pilot -- --output <new-directory> --budget-usd 2` | Fixed 18-run Inline OpenRouter routing comparison under identical price ceilings and a shared USD 2 model-spend ledger | Browser prerequisites, network, `OPENROUTER_API_KEY` in `.env.local`; billed; separate authorization required |
 | `npm run verify:live` | OpenAI Inline billed check | Same prerequisites as `verify:live:inline` |
@@ -87,7 +88,7 @@ The GitHub Actions `checks` job runs commit-format checks and installs locked de
 
 ## Unit suite
 
-`npm test` runs [run.js](run.js). Read its explicit suite list when adding a test: exporting `name` and `tests` does not register a file. Add the suite and confirm its checks appear in output. The runner prints a PASS/FAIL line per check and no summary; use its exit code as the verdict. A passing check name can itself contain “failed”.
+`npm test` runs [run.js](run.js). Read its explicit suite list when adding a test: exporting `name` and `tests` does not register a file. Add the suite and confirm its checks appear in output. The runner prints a PASS/FAIL line per check and no summary; use its exit code as the verdict. A passing check name can itself contain “failed”. Without selectors, each suite runs in its own process, at most four at a time, and the output keeps the registered order. Suites must not share files or ports. A suite that dies or never settles fails the run after the others finish.
 
 For a focused run, use the test file stem without `.test.js`, an exact check name, or both:
 
@@ -258,6 +259,12 @@ The Inline live check launches its own Chrome session, saves a key through Optio
 Provide an OpenAI key in the gitignored `.env.local`. [integration/live-key.mjs](integration/live-key.mjs) accepts the named entries `OPENAI_API_KEY`, `OPENAI_KEY`, or `OPENAI_SECRET_KEY`, in that order when nonempty. A missing or unattributable key fails rather than silently skipping. Add a newly approved provider-specific name to that helper instead of guessing from an `sk-` value, which can also identify another provider. The helper hands the key to the local CDP session without returning it to its caller or printing it.
 
 For `verify:live:openrouter:inline`, provide `OPENROUTER_API_KEY` in that same file. The helper selects the requested service through Options, saves only its named credential, and selects that service again before clearing it through the real UI in `finally`. OpenAI keys are never substituted for a missing OpenRouter key. Run this command only after separate approval for credential access and billed execution; adding the command grants neither.
+
+### Prompt samples
+
+[prompt-samples.live.test.mjs](integration/prompt-samples.live.test.mjs) sends each sentence in [prompt-samples.mjs](integration/prompt-samples.mjs) through the worker's own batch translation, so the request body, response validation and repair are the product's. It passes only if all ten answers for a sentence apply without a warning and keep what that sentence covers: Invocation Phrases, particles after labels, HTML text or a fully translated paragraph. It stops after the first run in which a request fails. It prints the request and token counts and each answer that misses its rule.
+
+The answers vary between runs, so a pass describes the model on that day. The `prompt-samples` unit suite checks the criteria against recorded and handwritten answers without a request. Language Examples are not covered until [#200](https://github.com/mochafreddo/chrome-ai-translator/issues/200) is fixed.
 
 ### Inline Translation
 

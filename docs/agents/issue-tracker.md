@@ -28,6 +28,10 @@ Merging closes only the issues named in `Closes` trailers, and closing a parent 
 
 Read the ticket's acceptance criteria and compare them with `main` before writing code. If the work is already satisfied, identify the implementation and verification evidence rather than rebuilding it. An open ticket alone does not establish unfinished work.
 
+## Before closing a ticket that changes what the model is asked
+
+When a ticket changes a prompt, the response schema or the default model, run `npm run verify:live:prompt` with approval for the billed requests and record the result in the ticket. Without that run, state in the closing comment that the behavior is unverified with a real model. Unit tests use answers we wrote, so they pass even when the model never answers that way.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_

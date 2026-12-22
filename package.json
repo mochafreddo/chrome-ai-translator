@@ -35,6 +35,7 @@
     "verify:live": "npm run verify:live:inline",
     "verify:live:routing-pilot": "node tests/integration/routing-pilot.live.mjs",
     "verify:live:inline": "node tests/integration/inline-translation.live.test.mjs",
+    "verify:live:prompt": "node tests/integration/prompt-samples.live.test.mjs",
     "verify:live:openrouter:inline": "node tests/integration/inline-translation.live.test.mjs --service openrouter",
     "check:syntax": "node scripts/check-syntax.js",
     "test:integration:performance": "node tests/integration/performance.test.mjs"

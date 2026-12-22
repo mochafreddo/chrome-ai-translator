@@ -37,6 +37,7 @@ const suiteFiles = [
   'static-assets',
   'syntax-check',
   'live-key',
+  'prompt-samples',
   'routing-pilot',
   'routing-budget',
   'evaluation-execution',
