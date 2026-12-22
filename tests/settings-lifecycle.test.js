@@ -120,8 +120,15 @@ exports.tests = [
     async fn() {
       const { lifecycle } = createLifecycle();
       const settings = await lifecycle.read();
-      assert.equal(settings.model, DEFAULT_MODEL);
+      assert.equal(settings.model, 'gpt-6-luna');
       assert.equal(settings.reasoningEffort, 'none');
+    },
+  },
+  {
+    name: 'keeps the earlier default model that an existing install stored',
+    async fn() {
+      const { lifecycle } = createLifecycle({ settings: { model: 'gpt-5.6-luna' } });
+      assert.equal((await lifecycle.read()).model, 'gpt-5.6-luna');
     },
   },
   {

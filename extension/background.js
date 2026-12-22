@@ -535,7 +535,10 @@ function createBackgroundWorker(platform = {}) {
       model,
       instructions,
       input,
-      max_output_tokens: normalizeMaxOutputTokens(maxOutputTokens + (reasoningEnabled ? REASONING_OUTPUT_TOKENS : 0)),
+      max_output_tokens: Math.min(
+        MAX_MAX_OUTPUT_TOKENS,
+        normalizeMaxOutputTokens(maxOutputTokens) + (reasoningEnabled ? REASONING_OUTPUT_TOKENS : 0)
+      ),
       store: false,
     };
     if (reasoningEffort) {

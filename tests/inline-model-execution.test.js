@@ -300,25 +300,24 @@ exports.tests = [
       const source = fixture.source;
       const initial = fixture.template.replace('능동태를 쓰세요.', 'Prefer active voice.');
       const corrected = `수정한 예문: ${fixture.template}`;
-      const fresh = fixture.preservedExpressions;
-      const first = fresh[0];
-      const stale = fixture.preservedExpressions;
+      const declared = fixture.preservedExpressions;
+      const first = declared[0];
       const overlap = { source: 'report was written', meaning: first.meaning };
       const meaningWithEnglish = corrected.replace(first.meaning, '마야가 The report was written by Maya.');
       const cases = [
-        ['fresh', corrected, fresh, 'apply'],
-        ['wrong original', corrected, [{ ...first, source: 'The report is written by Maya.' }, fresh[1]]],
-        ['missing meaning', corrected.replaceAll(first.meaning, ''), fresh],
-        ['duplicate', corrected, [...fresh, first]],
-        ['overlap', corrected, [...fresh, overlap]],
-        ['ambiguous field', corrected, [{ ...first, outputStart: 15 }, fresh[1]]],
+        ['fresh', corrected, declared, 'apply'],
+        ['wrong original', corrected, [{ ...first, source: 'The report is written by Maya.' }, declared[1]]],
+        ['missing meaning', corrected.replaceAll(first.meaning, ''), declared],
+        ['duplicate', corrected, [...declared, first]],
+        ['overlap', corrected, [...declared, overlap]],
+        ['ambiguous field', corrected, [{ ...first, outputStart: 15 }, declared[1]]],
         ['missing metadata', corrected, undefined],
         ['missing occurrence', corrected, [first]],
-        ['other occurrence', `${corrected} The report was written by Maya.`, fresh],
-        ['remaining explanation', `${corrected} Prefer active voice.`, fresh],
+        ['other occurrence', `${corrected} The report was written by Maya.`, declared],
+        ['remaining explanation', `${corrected} Prefer active voice.`, declared],
         ['English in meaning', meaningWithEnglish, [
           { source: first.source, meaning: '마야가 The report was written by Maya.' },
-          { source: fresh[1].source, meaning: fresh[1].meaning },
+          { source: declared[1].source, meaning: declared[1].meaning },
         ]],
       ];
       for (const [label, template, preservedExpressions, expected = 'apply_with_warning'] of cases) {
@@ -326,7 +325,7 @@ exports.tests = [
         const [result] = await execute([plainRecord('voice', source)], SETTINGS, async request => {
           requests.push(request);
           return response([{ id: 'voice', template: requests.length === 1 ? initial : template,
-            preservedExpressions: requests.length === 1 ? stale : preservedExpressions }]);
+            preservedExpressions: requests.length === 1 ? declared : preservedExpressions }]);
         });
         assert.equal(result.disposition, expected, label);
         assert.equal(result.template, template, label);
@@ -472,7 +471,17 @@ exports.tests = [
         ['shorter neighbor first', 'Type “arena this” or “throw it in the arena”.',
           'arena this(대결), throw it in the arena(대결)', same, 'complete'],
         ['two expressions sharing one meaning', both, 'throw it in the arena(대결) arena this', same, 'partial'],
-        ['separated from its meaning', 'Type “arena this”.', 'arena this 또는 아레나에서 검토해', [arena], 'partial'],
+        ['overlapping copies of one expression', 'Say "go go go go" aloud.',
+          '가자 가자 가자 가자 (go go go go go) 가자 가자 가자 가자', [{ source: 'go go go go', meaning: '가자 가자 가자 가자' }], 'partial'],
+        ['overlapping copies declared twice', 'Say "go go". Say "go go" again.', '가자 (go go go) 가자',
+          [{ source: 'go go', meaning: '가자' }, { source: 'go go', meaning: '가자' }], 'partial'],
+        ['meaning that overlaps its own repetition', '“knock knock” is the sound of knocking.', '똑똑똑(knock knock)은 노크 소리다.',
+          [{ source: 'knock knock', meaning: '똑똑' }], 'complete'],
+        ['shorter expression inside an undeclared longer source copy', 'Type open file now. Later type “open file now”.',
+          '지금 open file(파일 열기)을 입력하세요. 나중에 “open file now”(지금 파일 열기)를 입력하세요.',
+          [{ source: 'open file', meaning: '파일 열기' }, { source: 'open file now', meaning: '지금 파일 열기' }], 'complete'],
+        ['separated from a later meaning', 'Type “arena this”.', 'arena this 또는 아레나에서 검토해', [arena], 'partial'],
+        ['separated from an earlier meaning', 'Type “arena this”.', '아레나에서 검토해 또는 arena this', [arena], 'partial'],
       ]) assert.equal(assessTranslationQuality(source, output, 'ko', null, declared).status, status, label);
     },
   },

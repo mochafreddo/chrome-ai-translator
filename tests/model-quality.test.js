@@ -2,6 +2,7 @@ const requestPreparation = require('../extension/inline-request.js');
 const assert = require('node:assert/strict');
 const { PROFILES, adaptQualityRequest, buildQualityPlan, validateQualityOutput, validateQualityRequest } =
   require('./integration/model-quality.mjs');
+const { createBackgroundWorker } = require('../extension/background.js');
 const { execute } = require('../extension/inline-model-execution.js');
 const { createReasoningFixture } = require('./inline-block.test.js');
 const { activeVoiceFixture } = require('./language-example-fixture.js');
@@ -214,12 +215,19 @@ exports.tests = [{
     const record = plainRecord('voice');
     record.template = source;
     const answer = response([{ id: 'voice', template, preservedExpressions }]);
+    const bodies = [];
+    const worker = createBackgroundWorker({ fetch: async (_url, options) => {
+      bodies.push(JSON.parse(options.body));
+      return { ok: true, async json() {
+        return { status: 'completed', output: [{ content: [{ type: 'output_text', text: answer }] }] };
+      } };
+    } });
     const [result] = await execute([record], { targetLanguage: 'Korean', tone: 'technical', reasoningEffort: 'none' },
-      async ({ instructions, input, textFormat, maxOutputTokens }) => {
-        const body = { ...originalBody([record]), instructions, input, max_output_tokens: maxOutputTokens, text: { format: textFormat } };
-        for (const profile of PROFILES) assert.equal(validateQualityRequest(adaptQualityRequest(body, profile), profile.key), true);
-        return answer;
-      });
+      request => worker.requestTranslation({ ...request, service: 'openrouter', apiKey: 'synthetic' }));
+    assert.equal(bodies.length, 1);
+    for (const profile of PROFILES) {
+      assert.equal(validateQualityRequest(adaptQualityRequest(bodies[0], profile), profile.key), true);
+    }
     assert.equal(result.disposition, 'apply');
     assert.equal(validateQualityOutput(answer, [record]).translations.length, 1);
   },

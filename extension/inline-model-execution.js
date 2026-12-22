@@ -215,60 +215,80 @@
     return Array.from(String(value || '').matchAll(/[가-힣]/g)).length;
   }
 
+  function findWordInteriors(text) {
+    const interiors = new Set();
+    for (const { 0: word, index } of text.matchAll(ENGLISH_WORD)) {
+      for (let offset = 1; offset < word.length; offset += 1) interiors.add(index + offset);
+    }
+    return interiors;
+  }
+
+  function findOccurrences(text, value, from = 0, to = text.length) {
+    const spans = [];
+    const area = text.slice(from, to);
+    for (let start = area.indexOf(value); start !== -1; start = area.indexOf(value, start + 1)) {
+      spans.push([from + start, from + start + value.length]);
+    }
+    return spans;
+  }
+
   function maskPreservedExpressions(source, output, analysis, expressions, outputValidation) {
     if (!Array.isArray(expressions) || !expressions.length) return output;
     const structure = analysis.preservedExpressionStructure(source, output, outputValidation);
     if (!structure) return output;
-    function isWholeSpan(text, start, end) {
+    const sourceText = { text: source, wordInteriors: findWordInteriors(source) };
+    const outputText = { text: output, wordInteriors: findWordInteriors(output) };
+    function isWholeSpan({ text, wordInteriors }, [start, end]) {
       for (const boundary of [start, end]) {
+        if (wordInteriors.has(boundary)) return false;
         if (/[\uD800-\uDBFF]/.test(text[boundary - 1] || '') && /[\uDC00-\uDFFF]/.test(text[boundary] || '')) return false;
         if (text[boundary - 1] === '\r' && text[boundary] === '\n') return false;
       }
-      for (const match of text.matchAll(ENGLISH_WORD)) {
-        const wordEnd = match.index + match[0].length;
-        if (match.index < start && start < wordEnd || match.index < end && end < wordEnd) return false;
-      }
       return structure.allowsSpan(text, start, end);
     }
-    function findSpans(text, value, taken) {
-      const spans = [];
-      for (let start = text.indexOf(value); start !== -1; start = text.indexOf(value, start + 1)) {
-        const end = start + value.length;
-        const free = [...taken, ...spans].every(span => end <= span[0] || span[1] <= start);
-        if (free && isWholeSpan(text, start, end)) spans.push([start, end]);
-      }
-      return spans;
-    }
-    const isBeside = (left, right) => left[1] <= right[0] &&
-      /^[\s\p{P}\p{S}]*$/u.test(structure.removeWrapperTokens(output.slice(left[1], right[0])));
+    const overlaps = (left, right) => left[0] < right[1] && right[0] < left[1];
+    const isGap = (start, end) => /^[\s\p{P}\p{S}]*$/u.test(structure.removeWrapperTokens(output.slice(start, end)));
 
     const meaningsBySource = new Map();
     for (const item of expressions) {
       if (!item || Object.keys(item).length !== PRESERVED_EXPRESSION_FIELDS.length ||
           !PRESERVED_EXPRESSION_FIELDS.every(key => typeof item[key] === 'string' && item[key]) ||
           !words(inlineTemplate.stripSourceSyntax(item.source)).length || !countHangulSyllables(item.meaning)) return output;
-      meaningsBySource.set(item.source, [...(meaningsBySource.get(item.source) || []), item.meaning]);
+      const meanings = meaningsBySource.get(item.source) || [];
+      meaningsBySource.set(item.source, meanings);
+      meanings.push(item.meaning);
     }
 
     const longestFirst = [...meaningsBySource].sort(([left], [right]) => right.length - left.length);
-    const sourceSpans = [];
+    const originals = [];
     const preserved = [];
     for (const [value, meanings] of longestFirst) {
-      const originals = findSpans(source, value, sourceSpans);
-      const copies = findSpans(output, value, preserved.map(item => item.span));
-      if (originals.length < meanings.length || copies.length !== meanings.length) return output;
-      sourceSpans.push(...originals);
+      const copies = findOccurrences(output, value).filter(span =>
+        preserved.every(item => !overlaps(item.span, span)) && isWholeSpan(outputText, span));
+      if (copies.length !== meanings.length || copies.some((span, index) => index > 0 && overlaps(copies[index - 1], span))) {
+        return output;
+      }
+      let unmatched = meanings.length;
+      for (const span of findOccurrences(source, value)) {
+        if (!unmatched) break;
+        if (originals.some(taken => overlaps(taken, span)) || !isWholeSpan(sourceText, span)) continue;
+        originals.push(span);
+        unmatched -= 1;
+      }
+      if (unmatched) return output;
       copies.forEach((span, index) => preserved.push({ span, meaning: meanings[index] }));
     }
 
     preserved.sort((left, right) => left.span[0] - right.span[0]);
-    const taken = preserved.map(item => item.span);
-    for (const { span, meaning } of preserved) {
-      const candidates = findSpans(output, meaning, taken);
-      const beside = candidates.find(candidate => isBeside(candidate, span)) ||
-        candidates.find(candidate => isBeside(span, candidate));
-      if (!beside) return output;
-      taken.push(beside);
+    let previousEnd = 0;
+    for (const [index, { span, meaning }] of preserved.entries()) {
+      const nextStart = preserved[index + 1]?.span[0] ?? output.length;
+      const isWhole = candidate => isWholeSpan(outputText, candidate);
+      const before = findOccurrences(output, meaning, previousEnd, span[0]).findLast(isWhole);
+      const after = findOccurrences(output, meaning, span[1], nextStart).find(isWhole);
+      if (before && isGap(before[1], span[0])) previousEnd = span[1];
+      else if (after && isGap(span[1], after[0])) previousEnd = after[1];
+      else return output;
     }
     return preserved.reduceRight((text, { span: [start, end] }) => text.slice(0, start) + '\n' + text.slice(end), output);
   }

@@ -31,7 +31,7 @@ exports.tests = [
       for (const page of ['options.html', 'text-translation.html']) {
         const html = fs.readFileSync(path.join(EXTENSION_DIR, page), 'utf8');
         const select = html.match(/<select id="reasoningEffort"[^>]*>([\s\S]*?)<\/select>/)[1];
-        const offered = [...select.matchAll(/<option[^>]*>([^<]+)</g)].map(match => match[1]);
+        const offered = [...select.matchAll(/<option(?: value="([^"]*)")?>([^<]+)</g)].map(match => match[1] ?? match[2]);
         assert.deepEqual(offered, ['none', 'low', 'medium', 'high', 'xhigh', 'max'], page);
         assert.deepEqual(offered.filter(effort => !accepts(effort)), [], page);
       }

@@ -278,7 +278,7 @@ exports.tests = [
           assert.match(request.instructions, /source word order is not a constraint/i);
           if (targetLanguage === '한국말') {
             assert.match(request.instructions, /empty example parentheses/i);
-            assert.match(request.instructions, /choose the particle after it from its visible label/i);
+            assert.match(request.instructions, /unfamiliar abbreviation, add a classifier or rewrite the sentence to avoid the particle/i);
           } else {
             assert.doesNotMatch(request.instructions, /For Korean/i);
           }
