@@ -52,6 +52,7 @@ These descriptive records retain their original paths so existing references con
 
 | Record | Baseline or context |
 | --- | --- |
+| [세션 회고 후속 설계](design/session-retro-checks-2026-12-22.md) | 실제 모델 프롬프트 검사, 원문 보존 표현의 무작위 대조 테스트, 단위 테스트 병렬 실행과 완료 조건 합의 및 구현 |
 | [프롬프트 감사 후속 설계](design/prompt-audit-remediation-2026-12-22.md) | `1fa991e`의 프롬프트·에이전트 지침 감사에 대한 Q1–Q13 설계와 검증 범위 확정 |
 | [12월 3일 코드베이스 검토 후속 설계](design/codebase-review-remediation-2026-12-03.md) | `8322ed6`의 발견 사항 10건에 대한 동작 합의 |
 | [12월 2일 코드베이스 검토 후속 설계](design/codebase-review-remediation-2026-12-02.md) | `b1595fd`의 발견 사항 9건에 대한 설계와 검증 범위 확정 |
