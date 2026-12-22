@@ -66,7 +66,7 @@ async function openReadyOptions(page, url, button) {
 
 // The callback receives selected settings and hasKey. Cleanup runs even if saving
 // fails. onCleared reports the result, and an unsuccessful cleanup rejects the run.
-export async function withApiKey({ page, extension, envPath, targetLanguage, onCleared, service = 'openai' }, run) {
+export async function withApiKey({ page, extension, envPath, targetLanguage, onCleared, service = 'openai', clearTimeoutMs = 10000 }, run) {
   const { key, name } = readApiKey(envPath, service);
   const provider = PROVIDERS[service];
   console.log(`using the ${provider.label} key from ${envPath} under ${name} (value not shown)`);
@@ -98,14 +98,14 @@ export async function withApiKey({ page, extension, envPath, targetLanguage, onC
 
     result = await run(saved);
   } finally {
-    cleared = await clearApiKey({ page, optionsUrl, service, keyField: provider.keyField });
+    cleared = await clearApiKey({ page, optionsUrl, service, keyField: provider.keyField, clearTimeoutMs });
     onCleared?.(cleared);
   }
   if (!cleared) throw new Error('Failed to clear the live-check key from the browser profile.');
   return result;
 }
 
-async function clearApiKey({ page, optionsUrl, service, keyField }) {
+async function clearApiKey({ page, optionsUrl, service, keyField, clearTimeoutMs }) {
   const stopAnswering = page.answerDialogs(true);
   try {
     await openReadyOptions(page, optionsUrl, 'btnClear');
@@ -121,7 +121,7 @@ async function clearApiKey({ page, optionsUrl, service, keyField }) {
     return await until(() => page.evaluate(`(async () => {
       const stored = await chrome.storage.local.get(${JSON.stringify(fields)});
       return !stored.settings?.${keyField} && !stored.openai_api_key;
-    })()`), 10000, 500);
+    })()`), clearTimeoutMs, 500);
   } catch {
     return false;
   } finally {

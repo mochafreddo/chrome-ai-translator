@@ -1,3 +1,6 @@
+const { spawn } = require('node:child_process');
+const os = require('node:os');
+
 const suiteFiles = [
   'runner',
   'commit-format',
@@ -43,6 +46,39 @@ const suiteFiles = [
   'qa-issue-003.regression-1',
 ];
 
+const MAX_SUITE_PROCESSES = 4;
+
+function runSuiteProcess(file) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [...process.execArgv, __filename, '--suite', file],
+      { stdio: ['ignore', 'pipe', 'pipe'] });
+    const output = [];
+    child.stdout.on('data', (chunk) => output.push([process.stdout, chunk]));
+    child.stderr.on('data', (chunk) => output.push([process.stderr, chunk]));
+    child.on('error', reject);
+    child.on('close', (code, signal) => resolve({ output, code, signal }));
+  });
+}
+
+async function runAllSuites() {
+  const results = new Map();
+  const waiting = [...suiteFiles];
+  let printed = 0;
+  async function work() {
+    while (waiting.length) {
+      const file = waiting.shift();
+      results.set(file, await runSuiteProcess(file));
+      for (; results.has(suiteFiles[printed]); printed += 1) {
+        const { output, code, signal } = results.get(suiteFiles[printed]);
+        for (const [stream, chunk] of output) stream.write(chunk);
+        if (signal) console.error(`FAIL ${suiteFiles[printed]} - ended by ${signal}`);
+        if (code !== 0) process.exitCode = 1;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(MAX_SUITE_PROCESSES, os.availableParallelism()) }, work));
+}
+
 (async function run() {
   let failures = 0;
   const options = {};
@@ -55,6 +91,8 @@ const suiteFiles = [
     }
     options[option] = value;
   }
+  if (!args.length) return runAllSuites();
+
   const files = suiteFiles.filter((file) => !options['--suite'] || file === options['--suite']);
   let selected = 0;
   let pending;

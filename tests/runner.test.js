@@ -1,13 +1,61 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'run.js'), ...args], {
   encoding: 'utf8', timeout: 30000,
 });
 
+function runSuites(suites) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-ai-translator-runner-'));
+  try {
+    const source = fs.readFileSync(path.join(__dirname, 'run.js'), 'utf8');
+    const list = /const suiteFiles = \[[^\]]*\];/;
+    assert.match(source, list);
+    fs.writeFileSync(path.join(dir, 'run.js'),
+      source.replace(list, `const suiteFiles = ${JSON.stringify(Object.keys(suites))};`));
+    for (const [name, body] of Object.entries(suites)) {
+      fs.writeFileSync(path.join(dir, `${name}.test.js`),
+        `exports.name = '${name}'; exports.tests = [{ name: 'runs', async fn() { ${body} } }];`);
+    }
+    return spawnSync(process.execPath, [path.join(dir, 'run.js')], { cwd: dir, encoding: 'utf8', timeout: 30000 });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 exports.name = 'unit runner';
 exports.tests = [{
+  name: 'runs suites side by side and prints their results in the registered order',
+  fn() {
+    const result = runSuites({
+      first: `const fs = require('node:fs'); const deadline = Date.now() + 10000;
+        while (!fs.existsSync('second-started')) {
+          if (Date.now() > deadline) throw new Error('the second suite never started');
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }`,
+      second: `require('node:fs').writeFileSync('second-started', '');`,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, 'PASS first - runs\nPASS second - runs\n');
+  },
+}, {
+  name: 'exits unsuccessfully when any suite fails, never settles or dies, after running the rest',
+  fn() {
+    for (const [body, message] of [
+      [`throw new Error('broken suite');`, /broken suite/],
+      ['await new Promise(() => {});', /did not settle/],
+      [`process.kill(process.pid, 'SIGKILL');`, /FAIL broken - ended by SIGKILL/],
+    ]) {
+      const result = runSuites({ broken: body, healthy: '' });
+      assert.equal(result.status, 1, body);
+      assert.match(result.stderr, message);
+      assert.equal(result.stdout, 'PASS healthy - runs\n');
+    }
+  },
+}, {
   name: 'exits unsuccessfully when a selected test never settles',
   fn() {
     const result = spawnSync(process.execPath, ['-e', `

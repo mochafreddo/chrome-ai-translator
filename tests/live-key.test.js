@@ -321,7 +321,7 @@ exports.tests.push({
     await withEnvFile(`OPENAI_API_KEY=${OPENAI_SHAPED}\n`, async envPath => {
       const page = fakePage({ remaining: { openai_api_key: OPENAI_SHAPED } });
       const cleared = [];
-      await assert.rejects(withApiKey(withApiKeyArgs(page, envPath, { onCleared: ok => cleared.push(ok) }),
+      await assert.rejects(withApiKey(withApiKeyArgs(page, envPath, { clearTimeoutMs: 0, onCleared: ok => cleared.push(ok) }),
         async () => {}), /Failed to clear/);
       assert.deepEqual(cleared, [false]);
       assert.ok(page.cleanupResults.length && page.cleanupResults.every(result => result === false));
