@@ -12,6 +12,7 @@ const suiteFiles = [
   'inline-translation-session',
   'openai-response',
   'inline-model-execution',
+  'preserved-expressions-property',
   'inline-inspection',
   'inline-request-flow',
   'text-translation-page',
