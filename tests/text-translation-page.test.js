@@ -1135,7 +1135,7 @@ exports.tests.push(...['auto', 'Swahili'].map(language => ({
     page.element('sourceLanguage').value = ` ${language} `;
     page.source(first + second);
     await page.start();
-    const instruction = language === 'auto' ? 'Detect the source language in this same request.' :
+    const instruction = language === 'auto' ? 'Detect the source language.' :
       'The source language is Swahili.';
     assert.ok(page.requests[0].body.instructions.includes(instruction));
     page.requests[0].respond('앞부분');

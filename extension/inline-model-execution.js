@@ -45,14 +45,13 @@
         'As the only exception to returning the source unchanged, a record whose prose is solely proper names of products, tools, organizations or people, such as “Claude Code” or “Codex CLI, Replit Agent”, may be returned unchanged; set namesOnly true only for such a record returned unchanged. Headings and descriptive labels are never namesOnly, even in Title Case: translate “AI Model Performance” and “Getting Started”. Otherwise set namesOnly false.',
         'Return preservedExpressions: [] when there are no qualifying English expressions. Otherwise declare source and meaning for each occurrence in the returned template, in order. source must exactly equal the English text in both the original and returned templates; meaning must exactly equal its Korean text in the returned template. Give every occurrence its own meaning, separated from it only by punctuation, whitespace or complete formatting-wrapper tokens. source and meaning may contain complete formatting-wrapper tokens, but must never split a token or contain atom tokens, literal Placeholder Tokens or protected Source Syntax.',
         'For Korean, translate descriptive labels and short words: “QUICK START GUIDE” → “빠른 시작 안내”, “Hosted session block” → “호스팅된 세션 블록”, “recommended” → “권장”, and the verb “echoed” → “출력됨”. Keep surrounding OPEN/CLOSE tokens and neighboring atom tokens unchanged.',
-        'For Korean, place a preserved atom before the translated noun phrase when natural. Example: “Reasoning models like [GPT-5.5] use ...” becomes “[GPT-5.5]와 같은 추론 모델은 ...”; write “모델은”, never “모델는”, choose particles from the visible label, and never emit empty example parenthesis.',
-        'Translate the document’s own phase headings and references into Korean, retaining the letter: “Phase E” → “E 단계”.',
-        'For Korean, do not guess a particle after an opaque technical or model atom. Add an appropriate classifier and attach the particle there, such as “[gpt-5.4] 모델을 고려하세요,” never “[gpt-5.4]을 고려하세요,” or rewrite the sentence to avoid a direct particle.'
+        'For Korean, place a preserved atom before the translated noun phrase when natural, and choose the particle after it from its visible label. Attach the particle directly when the label has a clear Korean reading: “[Docker]를 설치하세요”. When it ends in a number, symbol, code or unfamiliar abbreviation, add a classifier or rewrite the sentence to avoid the particle: “[gpt-5.4] 모델을 고려하세요”, and “Reasoning models like [GPT-5.5] use ...” becomes “[GPT-5.5] 같은 추론 모델은 ...”. Write “모델은”, never “모델는”, and never emit empty example parentheses.',
+        'Translate the document’s own phase headings and references into Korean, retaining the letter: “Phase E” → “E 단계”.'
       );
     }
     instructions.push(
       'When repair is non-null, redo the translation and correct previousErrorCode.',
-      'Do not output HTML, Markdown, commentary, or any field not required by the schema.'
+      'Do not add HTML, Markdown or commentary that the source does not contain.'
     );
     return instructions.join('\n');
   }

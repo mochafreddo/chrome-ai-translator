@@ -46,7 +46,7 @@ try {
       document.getElementById('btnTranslate').click();
     })()`);
     check('padded automatic detection uses the same request and completes an uncertain result', await until(() => page.evaluate("document.getElementById('translatedText').value === '결과' && !document.getElementById('btnSwap').disabled"), 5000, 100) &&
-      requests[2].body.instructions.includes('Detect the source language in this same request.'));
+      requests[2].body.instructions.includes('Detect the source language.'));
     await browser.click('btnSwap');
     check('uncertain detection asks for selection without sending', await page.evaluate("!document.getElementById('errorBox').hidden && document.activeElement.id === 'sourceLanguage' && document.getElementById('sourceText').value === 'Unknown'") && requests.length === 3);
     for (const language of ['   ', 'x'.repeat(201)]) {

@@ -1037,7 +1037,7 @@ exports.tests = [
         assert.match(request.instructions, /token.*byte-for-byte/i);
         assert.match(request.instructions, /formal and polite/);
         assert.match(request.instructions, /For Korean/);
-        assert.match(request.instructions, /Do not output HTML/i);
+        assert.match(request.instructions, /Do not add HTML/i);
         assert.match(request.instructions, /repair.*previousErrorCode/i);
         assert.equal(request.maxOutputTokens, 4096);
         const format = request.textFormat;
