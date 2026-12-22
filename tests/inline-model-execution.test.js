@@ -480,6 +480,9 @@ exports.tests = [
         ['shorter expression inside an undeclared longer source copy', 'Type open file now. Later type “open file now”.',
           '지금 open file(파일 열기)을 입력하세요. 나중에 “open file now”(지금 파일 열기)를 입력하세요.',
           [{ source: 'open file', meaning: '파일 열기' }, { source: 'open file now', meaning: '지금 파일 열기' }], 'complete'],
+        ['expressions that partly overlap in the source', 'Compare “open file now please” with “open file now”.',
+          '파일 열기 뒤의 now please(지금 부탁해요)를 open file now(지금 파일 열기)와 비교하세요.',
+          [{ source: 'now please', meaning: '지금 부탁해요' }, { source: 'open file now', meaning: '지금 파일 열기' }], 'complete'],
         ['separated from a later meaning', 'Type “arena this”.', 'arena this 또는 아레나에서 검토해', [arena], 'partial'],
         ['separated from an earlier meaning', 'Type “arena this”.', '아레나에서 검토해 또는 arena this', [arena], 'partial'],
       ]) assert.equal(assessTranslationQuality(source, output, 'ko', null, declared).status, status, label);

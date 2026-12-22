@@ -268,12 +268,12 @@
       if (wrapperTokens.length && (!validateSourceTemplate(source, contract).ok ||
           !(outputValidation ?? validateTranslatedTemplate(output, contract)).ok)) return null;
 
-      const protectedValues = entries.flatMap(entry =>
+      const protectedValues = [...new Set(entries.flatMap(entry =>
         entry.kind === 'wrapper' ? [] : [entry.token, entry.openToken, entry.closeToken]).concat(
         (contract?.literalTokens || []).map(item => item.value),
         [...getTokenLikeLiterals(source), ...getTokenLikeLiterals(output)]
           .filter(value => !wrapperTokens.includes(value))
-      ).filter(value => typeof value === 'string' && value);
+      ).filter(value => typeof value === 'string' && value))];
 
       function allowsSpan(text, start, end) {
         for (const token of wrapperTokens) {

@@ -260,7 +260,6 @@
     }
 
     const longestFirst = [...meaningsBySource].sort(([left], [right]) => right.length - left.length);
-    const originals = [];
     const preserved = [];
     for (const [value, meanings] of longestFirst) {
       const copies = findOccurrences(output, value).filter(span =>
@@ -268,14 +267,8 @@
       if (copies.length !== meanings.length || copies.some((span, index) => index > 0 && overlaps(copies[index - 1], span))) {
         return output;
       }
-      let unmatched = meanings.length;
-      for (const span of findOccurrences(source, value)) {
-        if (!unmatched) break;
-        if (originals.some(taken => overlaps(taken, span)) || !isWholeSpan(sourceText, span)) continue;
-        originals.push(span);
-        unmatched -= 1;
-      }
-      if (unmatched) return output;
+      const originals = findOccurrences(source, value).filter(span => isWholeSpan(sourceText, span));
+      if (originals.length < meanings.length) return output;
       copies.forEach((span, index) => preserved.push({ span, meaning: meanings[index] }));
     }
 
