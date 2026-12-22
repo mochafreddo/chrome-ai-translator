@@ -22,7 +22,7 @@ File issues only into `mochafreddo/chrome-ai-translator`. Before the first `gh i
 
 A commit that satisfies a ticket carries `Closes #<n>` as a trailer; one that advances a ticket it does not finish carries `Refs #<n>`. Put trailers at the end of the message body, one issue per line. Name the completed child tickets as well as the parent when a branch implements a parent whole. This preserves the ticket decomposition and enables closure when the work is merged into the default branch.
 
-Historical reason: fifteen commits between #12 and #26 carried trailers, while the #27 and #29 branches omitted them. All seven of #29's child tickets remained open after the work was merged, and later investigation found the work already implemented. Closing a parent manually does not close its children.
+Merging closes only the issues named in `Closes` trailers, and closing a parent manually does not close its children. A child ticket left out stays open after its work ships, and a later session may investigate or rebuild finished work.
 
 ## Before implementing a ticket, check whether `main` already satisfies it
 
