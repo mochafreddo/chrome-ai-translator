@@ -36,7 +36,6 @@ function isBeside(text, left, right) {
   return /^[\s\p{P}\p{S}]*$/u.test(text.slice(first[1], second[0]));
 }
 
-// Tries every assignment instead of the matcher's longest-first, earliest-first order.
 function hasValidAssignment(source, output, declarations) {
   const placeInSource = (index, taken) => index === declarations.length ||
     wholeWords(source, declarations[index].source).some((span) =>

@@ -1,5 +1,3 @@
-const PARTICLE = '(?:을|를|은|는|이|가|과|와|로|으로)(?![가-힣])';
-
 export const PROMPT_SAMPLES = Object.freeze({
   invocation: {
     html: 'To start a review, type "arena this" or say "throw it in the arena". To repeat the review later, type "arena this" again.',
@@ -13,7 +11,7 @@ export const PROMPT_SAMPLES = Object.freeze({
   opaque_label: {
     html: 'Consider <code>gpt-5.4</code> for long documents. Reasoning models like <code>GPT-5.5</code> think before they answer.',
     isKept: (text) => /gpt-5\.4/.test(text) && /GPT-5\.5/.test(text) &&
-      !new RegExp(`(?:gpt-5\\.4|GPT-5\\.5)${PARTICLE}`).test(text),
+      !/(?:gpt-5\.4|GPT-5\.5)(?:을|를|은|는|이|가|과|와|로|으로)(?![가-힣])/.test(text),
   },
   html_text: {
     html: 'Put the title in an &lt;h1&gt; element and wrap *important* words in asterisks.',
