@@ -1,5 +1,4 @@
 const { spawn } = require('node:child_process');
-const os = require('node:os');
 
 const suiteFiles = [
   'runner',
@@ -48,11 +47,12 @@ const suiteFiles = [
 ];
 
 const MAX_SUITE_PROCESSES = 4;
+const SUITE_TIMEOUT_MS = 120000;
 
 function runSuiteProcess(file) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [...process.execArgv, __filename, '--suite', file],
-      { stdio: ['ignore', 'pipe', 'pipe'] });
+      { stdio: ['ignore', 'pipe', 'pipe'], timeout: SUITE_TIMEOUT_MS });
     const output = [];
     child.stdout.on('data', (chunk) => output.push([process.stdout, chunk]));
     child.stderr.on('data', (chunk) => output.push([process.stderr, chunk]));
@@ -77,7 +77,7 @@ async function runAllSuites() {
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(MAX_SUITE_PROCESSES, os.availableParallelism()) }, work));
+  await Promise.all(Array.from({ length: MAX_SUITE_PROCESSES }, work));
 }
 
 (async function run() {
@@ -97,15 +97,15 @@ async function runAllSuites() {
   const files = suiteFiles.filter((file) => !options['--suite'] || file === options['--suite']);
   let selected = 0;
   let pending;
-  process.once('beforeExit', () => {
-    if (pending) {
-      console.error(`FAIL ${pending} - test did not settle`);
-      process.exitCode = 1;
-    }
+  process.once('exit', () => {
+    if (pending) console.error(`FAIL ${pending} - did not settle before the process ended`);
+    if (pending || failures > 0) process.exitCode = 1;
   });
 
   for (const file of files) {
+    pending = file;
     const suite = require(`./${file}.test`);
+    pending = null;
     for (const test of suite.tests) {
       if (options['--test'] && test.name !== options['--test']) continue;
       selected += 1;
@@ -124,10 +124,6 @@ async function runAllSuites() {
   }
 
   if (selected === 0) throw new Error('No tests matched the selection');
-
-  if (failures > 0) {
-    process.exitCode = 1;
-  }
 })().catch((error) => {
   console.error(error.message);
   process.exitCode = 1;

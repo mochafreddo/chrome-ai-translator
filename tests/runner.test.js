@@ -8,14 +8,17 @@ const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'run.
   encoding: 'utf8', timeout: 30000,
 });
 
-function runSuites(suites) {
+function runSuites(suites, { timeoutMs = 20000 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-ai-translator-runner-'));
   try {
     const source = fs.readFileSync(path.join(__dirname, 'run.js'), 'utf8');
     const list = /const suiteFiles = \[[^\]]*\];/;
+    const timeout = /const SUITE_TIMEOUT_MS = \d+;/;
     assert.match(source, list);
-    fs.writeFileSync(path.join(dir, 'run.js'),
-      source.replace(list, `const suiteFiles = ${JSON.stringify(Object.keys(suites))};`));
+    assert.match(source, timeout);
+    fs.writeFileSync(path.join(dir, 'run.js'), source
+      .replace(list, `const suiteFiles = ${JSON.stringify(Object.keys(suites))};`)
+      .replace(timeout, `const SUITE_TIMEOUT_MS = ${timeoutMs};`));
     for (const [name, body] of Object.entries(suites)) {
       fs.writeFileSync(path.join(dir, `${name}.test.js`),
         `exports.name = '${name}'; exports.tests = [{ name: 'runs', async fn() { ${body} } }];`);
@@ -42,11 +45,13 @@ exports.tests = [{
     assert.equal(result.stdout, 'PASS first - runs\nPASS second - runs\n');
   },
 }, {
-  name: 'exits unsuccessfully when any suite fails, never settles or dies, after running the rest',
+  name: 'exits unsuccessfully when any suite fails, never settles, exits early or dies, after running the rest',
   fn() {
     for (const [body, message] of [
       [`throw new Error('broken suite');`, /broken suite/],
       ['await new Promise(() => {});', /did not settle/],
+      ['process.exit(0);', /did not settle/],
+      [`setTimeout(() => process.exit(0), 50); throw new Error('broken before exit');`, /broken before exit/],
       [`process.kill(process.pid, 'SIGKILL');`, /FAIL broken - ended by SIGKILL/],
     ]) {
       const result = runSuites({ broken: body, healthy: '' });
@@ -54,6 +59,15 @@ exports.tests = [{
       assert.match(result.stderr, message);
       assert.equal(result.stdout, 'PASS healthy - runs\n');
     }
+  },
+}, {
+  name: 'ends a suite that keeps running past the time limit',
+  fn() {
+    const result = runSuites({ endless: 'setInterval(() => {}, 1000); await new Promise(() => {});', healthy: '' },
+      { timeoutMs: 2000 });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /FAIL endless - ended by SIGTERM/);
+    assert.equal(result.stdout, 'PASS healthy - runs\n');
   },
 }, {
   name: 'exits unsuccessfully when a selected test never settles',
