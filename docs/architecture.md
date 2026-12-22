@@ -26,7 +26,7 @@ The worker's [Text Translation retention module](../extension/text-translation-r
 
 A Text Translation draft retains the OpenAI model and reasoning effort along with the fields edited in that tab. **Save as default** submits only the edited OpenAI fields and clears each edit after the worker acknowledges that revision. An unacknowledged edit restored after reload waits for another explicit save.
 
-OpenAI retains the chosen model and reasoning effort. OpenRouter derives the pinned `deepseek/deepseek-v4.1-flash-1017` model and `none` reasoning effort without overwriting stored OpenAI choices. The worker sends only the selected credential to that service's fixed Responses endpoint. OpenRouter requests include `provider: { require_parameters: true, data_collection: 'deny', zdr: true }`; no fallback model or service is configured. Response completion parsing is shared. OpenRouter HTTP and transport errors use fixed service-attributed messages rather than reflecting provider bodies or thrown network text.
+OpenAI retains the chosen model and reasoning effort; a stored `minimal` effort from an earlier version reads as `none`. OpenRouter derives the pinned `deepseek/deepseek-v4.1-flash-1017` model and `none` reasoning effort without overwriting stored OpenAI choices. The worker sends only the selected credential to that service's fixed Responses endpoint. OpenRouter requests include `provider: { require_parameters: true, data_collection: 'deny', zdr: true }`; no fallback model or service is configured. Response completion parsing is shared. OpenRouter HTTP and transport errors use fixed service-attributed messages rather than reflecting provider bodies or thrown network text.
 
 ### Side Panel Translation
 
@@ -161,6 +161,7 @@ These values explain visible limits and billing-related behavior. Linked source 
 | Inline Session Budget | 150,000 actual record cost per page visit | [Session](../extension/inline-translation-session.js) |
 | Inline concurrent batches | 2 | [Session](../extension/inline-translation-session.js) |
 | Inline output cap | 4,096–16,000 tokens, scaled from record cost | [Model execution](../extension/inline-model-execution.js) |
+| OpenAI reasoning reserve | 25,000 output tokens added to the Inline or Text Translation cap unless the effort is `none` | [Worker request](../extension/background.js) |
 
 Reserved cost bounds a request, including conservative wrapper and repair allowance. Optional repair context receives a source-sized allowance capped at 2,048 serialized characters and the remaining space under the record's existing request cap. This can reduce batch size without excluding an individually admissible record. Actual cost counts a record's template and serialized atoms/repair metadata, excluding its id and request wrapper. Session charges actual cost on batch admission, then the reported actual repair-record cost for a contextual repair; other repairs retain the original-record approximation. Cache hits are free. Failed requests and stale results do not refund admission charges.
 

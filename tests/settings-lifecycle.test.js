@@ -125,6 +125,17 @@ exports.tests = [
     },
   },
   {
+    name: 'reads a stored minimal reasoning effort as none and keeps the supported efforts',
+    async fn() {
+      for (const [stored, effective] of [
+        ['minimal', 'none'], ['none', 'none'], ['low', 'low'], ['xhigh', 'xhigh'], ['max', 'max'],
+      ]) {
+        const { lifecycle } = createLifecycle({ settings: { reasoningEffort: stored } });
+        assert.equal((await lifecycle.read()).reasoningEffort, effective, stored);
+      }
+    },
+  },
+  {
     name: 'merges partial settings and allowlists persisted values',
     async fn() {
       const { lifecycle, snapshot } = createLifecycle({ settings: {

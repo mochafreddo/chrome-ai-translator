@@ -1,5 +1,5 @@
 (function initDefaultModel(globalScope) {
-  const DEFAULT_MODEL = 'gpt-5.6-luna';
+  const DEFAULT_MODEL = 'gpt-6-luna';
 
   const OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
   function normalizeOpenAIModel(value) {

@@ -1241,6 +1241,23 @@ exports.tests = [
     },
   },
   {
+    name: 'reserves 25,000 output tokens for OpenAI reasoning on top of the translation cap',
+    async fn() {
+      for (const [request, expected] of [
+        [{ reasoningEffort: 'low' }, 33192],
+        [{ reasoningEffort: 'max', maxOutputTokens: 4096 }, 29096],
+        [{ reasoningEffort: 'high', maxOutputTokens: 120000 }, 128000],
+        [{ reasoningEffort: 'none', maxOutputTokens: 4096 }, 4096],
+        [{ service: 'openrouter', reasoningEffort: 'high', maxOutputTokens: 4096 }, 4096],
+      ]) {
+        const { requestBody } = await runTranslationRequest({
+          apiKey: 'sk-test', model: 'gpt-5.4-mini', instructions: 'Translate.', input: 'Hello.', ...request,
+        });
+        assert.equal(requestBody.max_output_tokens, expected, JSON.stringify(request));
+      }
+    },
+  },
+  {
     name: 'fails an eight-block batch when one completed translation id is omitted',
     async fn() {
       const records = Array.from({ length: 8 }, (_, index) =>

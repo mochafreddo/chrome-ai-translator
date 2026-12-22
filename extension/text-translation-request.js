@@ -21,7 +21,7 @@
       }
     }
     if (!['technical', 'natural', 'formal'].includes(settings.tone) ||
-        !['none', 'minimal', 'low', 'medium', 'high', 'xhigh'].includes(settings.reasoningEffort)) {
+        !['none', 'low', 'medium', 'high', 'xhigh', 'max'].includes(settings.reasoningEffort)) {
       throw new Error('Choose a supported tone and reasoning effort.');
     }
     return { ...settings, targetLanguage, sourceLanguage: settings.sourceLanguage.trim(),

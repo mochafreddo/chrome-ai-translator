@@ -19,6 +19,26 @@ function loadClassicScript(scope, name) {
 exports.name = 'static assets';
 exports.tests = [
   {
+    name: 'offers the reasoning efforts Text Translation accepts on both settings pages',
+    fn() {
+      const { prepare } = require('../extension/text-translation-request.js');
+      const accepts = reasoningEffort => {
+        try {
+          return prepare('Hello.', { service: 'openai', model: 'm', reasoningEffort,
+            sourceLanguage: 'auto', targetLanguage: 'Korean', tone: 'natural' }).reasoningEffort === reasoningEffort;
+        } catch { return false; }
+      };
+      for (const page of ['options.html', 'text-translation.html']) {
+        const html = fs.readFileSync(path.join(EXTENSION_DIR, page), 'utf8');
+        const select = html.match(/<select id="reasoningEffort"[^>]*>([\s\S]*?)<\/select>/)[1];
+        const offered = [...select.matchAll(/<option[^>]*>([^<]+)</g)].map(match => match[1]);
+        assert.deepEqual(offered, ['none', 'low', 'medium', 'high', 'xhigh', 'max'], page);
+        assert.deepEqual(offered.filter(effort => !accepts(effort)), [], page);
+      }
+      assert.equal(accepts('minimal'), false);
+    },
+  },
+  {
     name: 'validates inline records in the classic worker without loading the page DOM codec',
     fn() {
       const scope = vm.createContext({ TextEncoder, Buffer, crypto: webcrypto });

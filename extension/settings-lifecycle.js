@@ -30,6 +30,8 @@
     }
     merged.service = getEffectiveModelSettings(merged).service;
     merged.model = normalizeOpenAIModel(merged.model) || DEFAULT_MODEL;
+    // Earlier versions offered `minimal`, which the default models do not document.
+    if (merged.reasoningEffort === 'minimal') merged.reasoningEffort = 'none';
     merged.buttonVisibility = readButtonVisibility(partial);
     return merged;
   }

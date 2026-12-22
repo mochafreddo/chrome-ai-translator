@@ -113,6 +113,8 @@ const PUBLIC_TAB_STATE_KEYS = Object.freeze([
 const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
 const MIN_MAX_OUTPUT_TOKENS = 256;
 const MAX_MAX_OUTPUT_TOKENS = 128000;
+// OpenAI counts reasoning tokens against max_output_tokens, so reasoning needs its own room.
+const REASONING_OUTPUT_TOKENS = 25000;
 function nowIso() {
   return new Date().toISOString();
 }
@@ -527,11 +529,13 @@ function createBackgroundWorker(platform = {}) {
     if (!givenFetch) throw missingPlatform('a network');
     if (beforeRequest) await beforeRequest();
     if (signal?.aborted) throw documentEnded();
+    const openrouter = service === 'openrouter';
+    const reasoningEnabled = !openrouter && reasoningEffort && reasoningEffort !== 'none';
     const body = {
       model,
       instructions,
       input,
-      max_output_tokens: normalizeMaxOutputTokens(maxOutputTokens),
+      max_output_tokens: normalizeMaxOutputTokens(maxOutputTokens + (reasoningEnabled ? REASONING_OUTPUT_TOKENS : 0)),
       store: false,
     };
     if (reasoningEffort) {
@@ -541,7 +545,6 @@ function createBackgroundWorker(platform = {}) {
       body.text = { format: textFormat };
     }
 
-    const openrouter = service === 'openrouter';
     if (openrouter) {
       body.model = OPENROUTER_MODEL;
       body.reasoning = { effort: 'none' };
