@@ -5,7 +5,7 @@ const { createInlineTranslationSession } = require('../extension/inline-translat
 const { createTestDocument, createReasoningFixture } = require('./inline-block.test.js');
 const protocol = require('../extension/inline-diagnostics-protocol.js');
 const diagnostics = require('../extension/translation-diagnostics.js');
-const { activeVoiceFixture, preservedExpression } = require('./language-example-fixture.js');
+const { activeVoiceFixture } = require('./language-example-fixture.js');
 
 const NOTHING = { translated: 0, partial: 0, pending: 0, changed: 0, unsupported: 0, failed: 0 };
 const SETTINGS = { service: 'openai', model: 'gpt-5.4-mini', reasoningEffort: 'none', targetLanguage: 'Korean', tone: 'technical' };
@@ -175,8 +175,8 @@ exports.tests = [{
     visit.begin(SETTINGS);
     visit.admit(paragraph);
     const worker = createWorker(records => records.map(({ id }) => ({ id, template, preservedExpressions: [
-      preservedExpression(source, template, 'arena this', '이것을 아레나에서 검토해'),
-      preservedExpression(source, template, 'throw it in the arena', '아레나에 넣어 봐'),
+      { source: 'arena this', meaning: '이것을 아레나에서 검토해' },
+      { source: 'throw it in the arena', meaning: '아레나에 넣어 봐' },
     ] })));
     const { response } = await translateBatch(visit, worker);
     assert.equal(response.results[0].disposition, 'apply');
@@ -205,8 +205,7 @@ exports.tests = [{
       const prefix = attempt === 1 ? fixture.template.replace('능동태를 쓰세요.', 'Prefer active voice.')
         : `수정한 예문: ${fixture.template}${index ? ' Prefer active voice.' : ''}`;
       const template = `${prefix} ./docs/guide.md ${record.atoms[0].token}`;
-      return { id: record.id, template, preservedExpressions: fixture.preservedExpressions.map(item =>
-        preservedExpression(record.template, template, item.source, item.meaning)) };
+      return { id: record.id, template, preservedExpressions: fixture.preservedExpressions };
     }));
     const { batch, response } = await translateBatch(visit, worker);
     assert.equal(batch.length, 2);
@@ -265,7 +264,7 @@ exports.tests = [{
     assert.equal(saved.at(-1).outcome, 'partial');
     for (const payload of [response, saved, diagnostics.exportDiagnostics(saved)]) {
       const json = JSON.stringify(payload);
-      for (const privateValue of ['preservedExpressions', 'sourceStart', 'sourceEnd', 'outputStart', 'outputEnd', 'meaningStart', 'meaningEnd']) {
+      for (const privateValue of ['preservedExpressions']) {
         assert.equal(json.includes(privateValue), false, privateValue);
       }
     }
@@ -323,8 +322,7 @@ exports.tests = [{
         else if (failure === 'token') template = template.replace(record.atoms[0].token, '');
         else if (failure === 'source syntax') template = template.replace('./docs/guide.md', './docs/changed.md');
         else if (failure === 'target language') template = record.template;
-        return { id: record.id, template, preservedExpressions: fixture.preservedExpressions.map(item =>
-          preservedExpression(record.template, template, item.source, item.meaning)) };
+        return { id: record.id, template, preservedExpressions: fixture.preservedExpressions };
       }));
       const response = await worker.send({ type: 'TRANSLATE_VISIBLE_BLOCK_BATCH', records: batch,
         settingsSnapshot: SETTINGS, operationId: visit.operationId });
@@ -378,8 +376,7 @@ exports.tests = [{
     visit.admit(block);
     const worker = createWorker(records => records.map(record => {
       const template = `${fixture.template} ${record.atoms.find(atom => atom.label === 'voiceMode').token}`;
-      return { id: record.id, template, preservedExpressions: fixture.preservedExpressions.map(item =>
-        preservedExpression(record.template, template, item.source, item.meaning)) };
+      return { id: record.id, template, preservedExpressions: fixture.preservedExpressions };
     }));
     const { response } = await translateBatch(visit, worker);
     assert.equal(response.results[0].disposition, 'apply');
@@ -398,7 +395,7 @@ exports.tests = [{
     for (const payload of [saved, exported]) {
       const json = JSON.stringify(payload);
       for (const privateValue of [fixture.source, fixture.template, 'The report was written by Maya.', '마야가 보고서를 작성했다.',
-        'preservedExpressions', 'sourceStart', 'outputStart', 'meaningStart']) assert.equal(json.includes(privateValue), false, privateValue);
+        'preservedExpressions']) assert.equal(json.includes(privateValue), false, privateValue);
     }
     visit.restore();
     assert.equal(block.textContent, originalText);

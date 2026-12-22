@@ -10,7 +10,7 @@
     (typeof module !== 'undefined' && module.exports ? require('./inline-request.js') : null);
   const INLINE_BLOCK_MIN_OUTPUT_TOKENS = 4096;
   const INLINE_BLOCK_MAX_OUTPUT_TOKENS = 16000;
-  const PRESERVED_EXPRESSION_FIELDS = ['source', 'meaning', 'sourceStart', 'sourceEnd', 'outputStart', 'outputEnd', 'meaningStart', 'meaningEnd'];
+  const PRESERVED_EXPRESSION_FIELDS = ['source', 'meaning'];
   const ENGLISH_WORD = /[A-Za-z]+(?:['’-][A-Za-z]+)*/g;
 
   function buildBlockInstructions({ targetLanguage, tone }, records) {
@@ -41,9 +41,9 @@
     if (getTargetLanguageCode(targetLanguage) === 'ko') {
       instructions.push(
         'For English-to-Korean translation, preserve a Language Example when the source discusses its own wording, grammar or style. Preserve an Invocation Phrase when the author presents the exact English words for the reader to type or say to invoke a feature. For either kind, copy the original wording and put its Korean meaning immediately beside it. Translate surrounding explanations, ordinary quotations and headings. Quotation or emphasis alone does not qualify an expression.',
-        'During repair, preserve qualifying English Language Examples and Invocation Phrases with their Korean meanings while translating remaining ordinary English explanations. Return fresh preservedExpressions with offsets into the exact original source and repaired template; never reuse offsets from repair.previousTemplate.',
+        'During repair, preserve qualifying English Language Examples and Invocation Phrases with their Korean meanings while translating remaining ordinary English explanations. Return fresh preservedExpressions for the repaired template.',
         'As the only exception to returning the source unchanged, a record whose prose is solely proper names of products, tools, organizations or people, such as “Claude Code” or “Codex CLI, Replit Agent”, may be returned unchanged; set namesOnly true only for such a record returned unchanged. Headings and descriptive labels are never namesOnly, even in Title Case: translate “AI Model Performance” and “Getting Started”. Otherwise set namesOnly false.',
-        'Return preservedExpressions: [] when there are no qualifying English expressions. Otherwise declare each occurrence with source, meaning, sourceStart, sourceEnd, outputStart, outputEnd, meaningStart and meaningEnd. Offsets are zero-based UTF-16 code units into the exact original template and returned template, with inclusive starts and exclusive ends. source must exactly equal both source and output slices; meaning must exactly equal its Korean output slice. Keep source and meaning adjacent, separated only by punctuation, whitespace or complete formatting-wrapper tokens. Spans may contain complete formatting-wrapper tokens, but must never split a token or contain atom tokens, literal Placeholder Tokens or protected Source Syntax. Never duplicate or overlap source occurrences or output spans.',
+        'Return preservedExpressions: [] when there are no qualifying English expressions. Otherwise declare source and meaning for each occurrence in the returned template, in order. source must exactly equal the English text in both the original and returned templates; meaning must exactly equal its Korean text in the returned template. Give every occurrence its own meaning, separated from it only by punctuation, whitespace or complete formatting-wrapper tokens. source and meaning may contain complete formatting-wrapper tokens, but must never split a token or contain atom tokens, literal Placeholder Tokens or protected Source Syntax.',
         'For Korean, translate descriptive labels and short words: “QUICK START GUIDE” → “빠른 시작 안내”, “Hosted session block” → “호스팅된 세션 블록”, “recommended” → “권장”, and the verb “echoed” → “출력됨”. Keep surrounding OPEN/CLOSE tokens and neighboring atom tokens unchanged.',
         'For Korean, place a preserved atom before the translated noun phrase when natural. Example: “Reasoning models like [GPT-5.5] use ...” becomes “[GPT-5.5]와 같은 추론 모델은 ...”; write “모델은”, never “모델는”, choose particles from the visible label, and never emit empty example parenthesis.',
         'Translate the document’s own phase headings and references into Korean, retaining the letter: “Phase E” → “E 단계”.',
@@ -68,12 +68,7 @@
         type: 'array',
         items: {
           type: 'object', additionalProperties: false,
-          properties: {
-            source: { type: 'string' }, meaning: { type: 'string' },
-            sourceStart: { type: 'integer' }, sourceEnd: { type: 'integer' },
-            outputStart: { type: 'integer' }, outputEnd: { type: 'integer' },
-            meaningStart: { type: 'integer' }, meaningEnd: { type: 'integer' },
-          },
+          properties: { source: { type: 'string' }, meaning: { type: 'string' } },
           required: [...PRESERVED_EXPRESSION_FIELDS],
         },
       };
@@ -225,11 +220,7 @@
     if (!Array.isArray(expressions) || !expressions.length) return output;
     const structure = analysis.preservedExpressionStructure(source, output, outputValidation);
     if (!structure) return output;
-    const sourceRanges = [];
-    const outputRanges = [];
-    function validSpan(text, start, end, value) {
-      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= end || end > text.length ||
-          typeof value !== 'string' || text.slice(start, end) !== value) return false;
+    function isWholeSpan(text, start, end) {
       for (const boundary of [start, end]) {
         if (/[\uD800-\uDBFF]/.test(text[boundary - 1] || '') && /[\uDC00-\uDFFF]/.test(text[boundary] || '')) return false;
         if (text[boundary - 1] === '\r' && text[boundary] === '\n') return false;
@@ -240,31 +231,50 @@
       }
       return structure.allowsSpan(text, start, end);
     }
+    function findSpans(text, value, taken) {
+      const spans = [];
+      for (let start = text.indexOf(value); start !== -1; start = text.indexOf(value, start + 1)) {
+        const end = start + value.length;
+        const free = [...taken, ...spans].every(span => end <= span[0] || span[1] <= start);
+        if (free && isWholeSpan(text, start, end)) spans.push([start, end]);
+      }
+      return spans;
+    }
+    const isBeside = (left, right) => left[1] <= right[0] &&
+      /^[\s\p{P}\p{S}]*$/u.test(structure.removeWrapperTokens(output.slice(left[1], right[0])));
+
+    const meaningsBySource = new Map();
     for (const item of expressions) {
       if (!item || Object.keys(item).length !== PRESERVED_EXPRESSION_FIELDS.length ||
-          !PRESERVED_EXPRESSION_FIELDS.every(key => Object.hasOwn(item, key)) ||
-          !validSpan(source, item.sourceStart, item.sourceEnd, item.source) ||
-          !validSpan(output, item.outputStart, item.outputEnd, item.source) ||
-          !validSpan(output, item.meaningStart, item.meaningEnd, item.meaning) ||
+          !PRESERVED_EXPRESSION_FIELDS.every(key => typeof item[key] === 'string' && item[key]) ||
           !words(inlineTemplate.stripSourceSyntax(item.source)).length || !countHangulSyllables(item.meaning)) return output;
-      const original = [item.sourceStart, item.sourceEnd];
-      const expression = [item.outputStart, item.outputEnd];
-      const meaning = [item.meaningStart, item.meaningEnd];
-      const gap = expression[1] <= meaning[0] ? output.slice(expression[1], meaning[0])
-        : meaning[1] <= expression[0] ? output.slice(meaning[1], expression[0]) : null;
-      if (gap === null || !/^[\s\p{P}\p{S}]*$/u.test(structure.removeWrapperTokens(gap))) return output;
-      sourceRanges.push(original);
-      outputRanges.push(expression, meaning);
+      meaningsBySource.set(item.source, [...(meaningsBySource.get(item.source) || []), item.meaning]);
     }
-    for (const ranges of [sourceRanges, outputRanges]) {
-      ranges.sort((left, right) => left[0] - right[0]);
-      if (ranges.some(([start], index) => index > 0 && start < ranges[index - 1][1])) return output;
+
+    // Longest first, so a word inside a longer declared expression is not counted as its own occurrence.
+    const longestFirst = [...meaningsBySource].sort(([left], [right]) => right.length - left.length);
+    const sourceSpans = [];
+    const preserved = [];
+    for (const [value, meanings] of longestFirst) {
+      const originals = findSpans(source, value, sourceSpans);
+      const copies = findSpans(output, value, preserved.map(item => item.span));
+      // An undeclared copy leaves the declared one ambiguous, and is itself untranslated English.
+      if (originals.length < meanings.length || copies.length !== meanings.length) return output;
+      sourceSpans.push(...originals);
+      copies.forEach((span, index) => preserved.push({ span, meaning: meanings[index] }));
     }
-    let masked = output;
-    for (const item of [...expressions].sort((left, right) => right.outputStart - left.outputStart)) {
-      masked = masked.slice(0, item.outputStart) + '\n' + masked.slice(item.outputEnd);
+
+    preserved.sort((left, right) => left.span[0] - right.span[0]);
+    const taken = preserved.map(item => item.span);
+    for (const { span, meaning } of preserved) {
+      const candidates = findSpans(output, meaning, taken);
+      // In output order, only the previous expression could also need the meaning on the left.
+      const beside = candidates.find(candidate => isBeside(candidate, span)) ||
+        candidates.find(candidate => isBeside(span, candidate));
+      if (!beside) return output;
+      taken.push(beside);
     }
-    return masked;
+    return preserved.reduceRight((text, { span: [start, end] }) => text.slice(0, start) + '\n' + text.slice(end), output);
   }
 
   function analyzeTranslationQuality(sourceText, translatedText, targetLanguage, contract, preservedExpressions, outputValidation, namesOnly = false) {

@@ -6,7 +6,7 @@ import { inlineQualityCompleted, summarizeQuality } from './model-quality-observ
 const require = createRequire(import.meta.url);
 const inlineTemplate = require('../../extension/inline-template.js');
 const { parseCompletedResponse } = require('../../extension/openai-response.js');
-const PRESERVED_EXPRESSION_FIELDS = ['source', 'meaning', 'sourceStart', 'sourceEnd', 'outputStart', 'outputEnd', 'meaningStart', 'meaningEnd'];
+const PRESERVED_EXPRESSION_FIELDS = ['source', 'meaning'];
 
 export function resolveQualityOutput(path) {
   const target = resolve(path);
@@ -222,7 +222,7 @@ function assertSchema(schema, count, boundsRequired) {
       !sameKeys(expressions.items.properties, fields) || !Array.isArray(expressions.items.required) ||
       expressions.items.required.length !== fields.length || fields.some((field, index) =>
         expressions.items.required[index] !== field || !sameKeys(expressions.items.properties[field], ['type']) ||
-        expressions.items.properties[field].type !== (index < 2 ? 'string' : 'integer'))) {
+        expressions.items.properties[field].type !== 'string')) {
     fail('Inline preserved expression schema is invalid.');
   }
 }
@@ -335,14 +335,14 @@ export function adaptQualityRequest(body, profile) {
       reject('Original inline schema fields are invalid.');
     }
     const expressions = item.properties.preservedExpressions;
-    const fields = ['source', 'meaning', 'sourceStart', 'sourceEnd', 'outputStart', 'outputEnd', 'meaningStart', 'meaningEnd'];
+    const fields = ['source', 'meaning'];
     if (!keys(expressions, ['type', 'items']) || expressions.type !== 'array' ||
         !keys(expressions.items, ['type', 'additionalProperties', 'properties', 'required']) ||
         expressions.items.type !== 'object' || expressions.items.additionalProperties !== false ||
         !keys(expressions.items.properties, fields) || !Array.isArray(expressions.items.required) ||
         expressions.items.required.length !== fields.length || fields.some((field, index) =>
           expressions.items.required[index] !== field || !keys(expressions.items.properties[field], ['type']) ||
-          expressions.items.properties[field].type !== (index < 2 ? 'string' : 'integer'))) {
+          expressions.items.properties[field].type !== 'string')) {
       reject('Original inline preserved expression schema is invalid.');
     }
   }
@@ -443,8 +443,7 @@ export function validateQualityOutput(outputText, inputRecords, { structure = tr
     }
     for (const expression of item.preservedExpressions) {
       if (!sameKeys(expression, PRESERVED_EXPRESSION_FIELDS) ||
-          PRESERVED_EXPRESSION_FIELDS.some((field, index) => index < 2
-            ? typeof expression[field] !== 'string' : !Number.isInteger(expression[field]))) {
+          PRESERVED_EXPRESSION_FIELDS.some(field => typeof expression[field] !== 'string')) {
         fail('Model output has an invalid preserved expression.');
       }
     }

@@ -4,6 +4,7 @@ const { PROFILES, adaptQualityRequest, buildQualityPlan, validateQualityOutput, 
   require('./integration/model-quality.mjs');
 const { execute } = require('../extension/inline-model-execution.js');
 const { createReasoningFixture } = require('./inline-block.test.js');
+const { activeVoiceFixture } = require('./language-example-fixture.js');
 
 const PROFILE_KEYS = [
   'deepseek', 'gpt-6-luna', 'solar-pro4', 'mimo-v2.6-flash', 'claude-haiku-5.5', 'minimax-m3.1-flash',
@@ -50,11 +51,8 @@ function originalBody(records = [plainRecord()]) {
               type: 'object', additionalProperties: false,
               properties: { id: { type: 'string' }, template: { type: 'string' }, preservedExpressions: {
                 type: 'array', items: { type: 'object', additionalProperties: false,
-                  properties: { source: { type: 'string' }, meaning: { type: 'string' },
-                    sourceStart: { type: 'integer' }, sourceEnd: { type: 'integer' },
-                    outputStart: { type: 'integer' }, outputEnd: { type: 'integer' },
-                    meaningStart: { type: 'integer' }, meaningEnd: { type: 'integer' } },
-                  required: ['source', 'meaning', 'sourceStart', 'sourceEnd', 'outputStart', 'outputEnd', 'meaningStart', 'meaningEnd'] },
+                  properties: { source: { type: 'string' }, meaning: { type: 'string' } },
+                  required: ['source', 'meaning'] },
               }, namesOnly: { type: 'boolean' } },
               required: ['id', 'template', 'preservedExpressions', 'namesOnly'],
             },
@@ -210,15 +208,30 @@ exports.tests = [{
     ]) assert.throws(() => validateQualityOutput(invalid, [reasoningRecord], { structure: false }));
   },
 }, {
+  name: 'accepts the request and preserved expressions that Inline model execution produces',
+  async fn() {
+    const { source, template, preservedExpressions } = activeVoiceFixture();
+    const record = plainRecord('voice');
+    record.template = source;
+    const answer = response([{ id: 'voice', template, preservedExpressions }]);
+    const [result] = await execute([record], { targetLanguage: 'Korean', tone: 'technical', reasoningEffort: 'none' },
+      async ({ instructions, input, textFormat, maxOutputTokens }) => {
+        const body = { ...originalBody([record]), instructions, input, max_output_tokens: maxOutputTokens, text: { format: textFormat } };
+        for (const profile of PROFILES) assert.equal(validateQualityRequest(adaptQualityRequest(body, profile), profile.key), true);
+        return answer;
+      });
+    assert.equal(result.disposition, 'apply');
+    assert.equal(validateQualityOutput(answer, [record]).translations.length, 1);
+  },
+}, {
   name: 'checks every preserved expression field even in compatibility mode',
   fn() {
     const record = plainRecord('first');
-    const valid = { source: 'source', meaning: 'meaning', sourceStart: 0, sourceEnd: 1,
-      outputStart: 0, outputEnd: 1, meaningStart: 1, meaningEnd: 2 };
+    const valid = { source: 'source', meaning: 'meaning' };
     const { meaning, ...missing } = valid;
     const output = expression => response([{ id: record.id, template: '번역', preservedExpressions: [expression] }]);
     assert.equal(validateQualityOutput(output({ ...missing, meaning }), [record], { structure: false }).translations.length, 1);
-    for (const expression of [missing, { ...valid, meaning: 1 }, { ...valid, sourceEnd: 1.5 }, { ...valid, extra: true }, null]) {
+    for (const expression of [missing, { ...valid, meaning: 1 }, { ...valid, sourceStart: 0 }, { ...valid, extra: true }, null]) {
       assert.throws(() => validateQualityOutput(output(expression), [record], { structure: false }), /invalid/);
     }
   },

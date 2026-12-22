@@ -4,7 +4,7 @@ const { execute, assessTranslationQuality } = require('../extension/inline-model
 const codec = require('../extension/inline-block.js');
 const inlineTemplate = require('../extension/inline-template.js');
 const { createReasoningFixture, createTestDocument, LINGUISTIC_SLASH_PROSE } = require('./inline-block.test');
-const { activeVoiceFixture, preservedExpression } = require('./language-example-fixture.js');
+const { activeVoiceFixture } = require('./language-example-fixture.js');
 
 const SETTINGS = { model: 'gpt-5.4-mini', reasoningEffort: 'none', targetLanguage: 'Korean', tone: 'technical' };
 function plainRecord(id = 'b1', template = 'This is source prose.') {
@@ -99,7 +99,7 @@ exports.tests = [
         const template = templates[requests.length];
         requests.push(request);
         return response([{ id: 'phase', template, preservedExpressions: [
-          preservedExpression(source, template, 'Phase A', 'A 단계'),
+          { source: 'Phase A', meaning: 'A 단계' },
         ] }]);
       });
       assert.equal(requests.length, 2);
@@ -128,12 +128,12 @@ exports.tests = [
       const output = source.replace('Before:', '이전:') + `(${meaning})`;
       for (const partial of [raw.slice(1), raw.slice(0, -1)]) {
         assert.deepEqual(assessTranslationQuality(source, output, 'ko', serialized.contract,
-          [preservedExpression(source, output, partial, meaning)]).codes, ['quality.english_residue']);
+          [{ source: partial, meaning }]).codes, ['quality.english_residue']);
       }
       const englishMeaning = `마야가 ${sentence}`;
       const outputWithEnglish = output.replace(meaning, englishMeaning);
       assert.deepEqual(assessTranslationQuality(source, outputWithEnglish, 'ko', serialized.contract,
-        [preservedExpression(source, outputWithEnglish, raw, englishMeaning)]).codes, ['quality.english_residue']);
+        [{ source: raw, meaning: englishMeaning }]).codes, ['quality.english_residue']);
       const record = { id: 'unsafe-emphasis', template: source, atoms: serialized.atoms,
         contract: serialized.contract, repair: null };
       const { openToken, closeToken } = serialized.contract.entries[0];
@@ -143,11 +143,11 @@ exports.tests = [
         [output.replace(openToken, `${openToken}⟦UNKNOWN:OPEN:W9⟧`), 'structure.token_unknown'],
       ]) {
         assert.deepEqual(assessTranslationQuality(source, template, 'ko', serialized.contract,
-          [preservedExpression(source, template, sentence, meaning)]).codes, ['quality.english_residue']);
+          [{ source: sentence, meaning }]).codes, ['quality.english_residue']);
         const requests = [];
         const [result] = await execute([record], SETTINGS, async request => {
           requests.push(request);
-          return response([{ id: record.id, template, preservedExpressions: [preservedExpression(source, template, sentence, meaning)] }]);
+          return response([{ id: record.id, template, preservedExpressions: [{ source: sentence, meaning }] }]);
         });
         assert.equal(result.disposition, 'reject');
         assert.equal(result.terminalCode, code);
@@ -162,7 +162,7 @@ exports.tests = [
         const protectedOutput = protectedSource.replace('Before:', '이전:') + `(${meaning})`;
         const original = protectedSource.slice('Before: "'.length, -1);
         assert.deepEqual(assessTranslationQuality(protectedSource, protectedOutput, 'ko', protectedRecord.contract,
-          [preservedExpression(protectedSource, protectedOutput, original, meaning)]).codes, ['quality.english_residue']);
+          [{ source: original, meaning }]).codes, ['quality.english_residue']);
       }
     },
   },
@@ -182,7 +182,7 @@ exports.tests = [
       const template = serialized.template.replace('Before:', '이전:') + `(${meaning})`;
       const [result] = await execute([{ id: 'invalid-source', template: source, atoms: serialized.atoms,
         contract: serialized.contract, repair: null }], SETTINGS, async () =>
-        response([{ id: 'invalid-source', template, preservedExpressions: [preservedExpression(source, template, sentence, meaning)] }]));
+        response([{ id: 'invalid-source', template, preservedExpressions: [{ source: sentence, meaning }] }]));
       assert.equal(result.disposition, 'apply_with_warning');
       assert.equal(result.terminalCode, 'quality.english_residue');
       assert.equal(result.attemptCount, 2);
@@ -216,7 +216,7 @@ exports.tests = [
           const [result] = await execute([record], SETTINGS, async request => {
             requests.push(request);
             const template = repair && requests.length === 1 ? initial : corrected;
-            return response([{ id: record.id, template, preservedExpressions: [preservedExpression(source, template, raw, meaning)] }]);
+            return response([{ id: record.id, template, preservedExpressions: [{ source: raw, meaning }] }]);
           });
           assert.equal(result.disposition, 'apply', `${placement}: ${repair}`);
           assert.equal(result.attemptCount, repair ? 2 : 1);
@@ -251,7 +251,7 @@ exports.tests = [
           for (const splitSource of [true, false]) {
             const source = `Use ${splitSource ? complete : original}`;
             const output = `${splitSource ? original : complete}(${meaning})`;
-            const metadata = [preservedExpression(source, output, original, meaning)];
+            const metadata = [{ source: original, meaning }];
             assert.deepEqual(assessTranslationQuality(source, output, 'ko', null, metadata).codes,
               ['quality.english_residue'], `${word}: ${original}: ${splitSource ? 'source' : 'output'}`);
           }
@@ -259,7 +259,7 @@ exports.tests = [
         const source = `Use ${full}`;
         const output = `${full}(${meaning})`;
         assert.equal(assessTranslationQuality(source, output, 'ko', null,
-          [preservedExpression(source, output, full, meaning)]).status, 'complete', word);
+          [{ source: full, meaning }]).status, 'complete', word);
       }
     },
   },
@@ -275,8 +275,7 @@ exports.tests = [
       const [result] = await execute([record], SETTINGS, async request => {
         requests.push(request);
         const template = requests.length === 1 ? initial : corrected;
-        return response([{ id: record.id, template, preservedExpressions: fixture.preservedExpressions.map(item =>
-          preservedExpression(source, template, item.source, item.meaning)) }]);
+        return response([{ id: record.id, template, preservedExpressions: fixture.preservedExpressions }]);
       });
       assert.equal(requests.length, 2);
       const repair = JSON.parse(requests[1].input).records[0];
@@ -301,28 +300,25 @@ exports.tests = [
       const source = fixture.source;
       const initial = fixture.template.replace('능동태를 쓰세요.', 'Prefer active voice.');
       const corrected = `수정한 예문: ${fixture.template}`;
-      const fresh = fixture.preservedExpressions.map(item => preservedExpression(source, corrected, item.source, item.meaning));
+      const fresh = fixture.preservedExpressions;
       const first = fresh[0];
-      const stale = fixture.preservedExpressions.map(item => preservedExpression(source, initial, item.source, item.meaning));
-      const overlap = preservedExpression(source, corrected, 'report was written', first.meaning);
+      const stale = fixture.preservedExpressions;
+      const overlap = { source: 'report was written', meaning: first.meaning };
       const meaningWithEnglish = corrected.replace(first.meaning, '마야가 The report was written by Maya.');
       const cases = [
         ['fresh', corrected, fresh, 'apply'],
-        ['stale offsets', corrected, stale],
-        ['source mismatch', corrected, [{ ...first, sourceStart: first.sourceStart + 1 }, fresh[1]]],
         ['wrong original', corrected, [{ ...first, source: 'The report is written by Maya.' }, fresh[1]]],
         ['missing meaning', corrected.replaceAll(first.meaning, ''), fresh],
-        ['wrong output range', corrected, [{ ...first, outputEnd: first.outputEnd - 1 }, fresh[1]]],
         ['duplicate', corrected, [...fresh, first]],
         ['overlap', corrected, [...fresh, overlap]],
-        ['ambiguous field', corrected, [{ ...first, alternativeOutputStart: first.outputStart }, fresh[1]]],
+        ['ambiguous field', corrected, [{ ...first, outputStart: 15 }, fresh[1]]],
         ['missing metadata', corrected, undefined],
         ['missing occurrence', corrected, [first]],
         ['other occurrence', `${corrected} The report was written by Maya.`, fresh],
         ['remaining explanation', `${corrected} Prefer active voice.`, fresh],
         ['English in meaning', meaningWithEnglish, [
-          preservedExpression(source, meaningWithEnglish, first.source, '마야가 The report was written by Maya.'),
-          preservedExpression(source, meaningWithEnglish, fresh[1].source, fresh[1].meaning),
+          { source: first.source, meaning: '마야가 The report was written by Maya.' },
+          { source: fresh[1].source, meaning: fresh[1].meaning },
         ]],
       ];
       for (const [label, template, preservedExpressions, expected = 'apply_with_warning'] of cases) {
@@ -359,8 +355,7 @@ exports.tests = [
         const [result] = await execute([record], SETTINGS, async request => {
           requests.push(request);
           const output = requests.length === 1 ? initial : template;
-          return response([{ id: record.id, template: output, preservedExpressions: fixture.preservedExpressions.map(item =>
-            preservedExpression(record.template, output, item.source, item.meaning)) }]);
+          return response([{ id: record.id, template: output, preservedExpressions: fixture.preservedExpressions }]);
         });
         assert.equal(requests.length, 2);
         assert.equal(result.attemptCount, 2);
@@ -371,21 +366,20 @@ exports.tests = [
     },
   },
   {
-    name: 'uses UTF-16 template bounds and preserves protected content and target-language rejection',
+    name: 'keeps surrogate pairs and line breaks whole and preserves protected content and target-language rejection',
     async fn() {
       const source = '😀Use active voice.';
       const output = '😀Use active voice.(능동태를 쓰세요.)';
-      const metadata = [preservedExpression(source, output, 'Use active voice.', '능동태를 쓰세요.')];
-      assert.equal(metadata[0].sourceStart, 2);
+      const metadata = [{ source: 'Use active voice.', meaning: '능동태를 쓰세요.' }];
       assert.equal(assessTranslationQuality(source, output, 'ko', null, metadata).status, 'complete');
       for (const [original, translated, declared] of [
         ['Use active voice.\r\n', 'Use active voice.\r\n(능동태를 쓰세요.)', 'Use active voice.\r'],
         ['Use active voice.', 'Use active voice.(능동태를 쓰세요.)', 'se active voice.'],
       ]) {
         assert.deepEqual(assessTranslationQuality(original, translated, 'ko', null,
-          [preservedExpression(original, translated, declared, '능동태를 쓰세요.')]).codes, ['quality.english_residue']);
+          [{ source: declared, meaning: '능동태를 쓰세요.' }]).codes, ['quality.english_residue']);
       }
-      const split = { ...metadata[0], source: '\uDE00Use active voice.', sourceStart: 1, outputStart: 1 };
+      const split = { ...metadata[0], source: '\uDE00Use active voice.' };
       assert.deepEqual(assessTranslationQuality(source, output, 'ko', null, [split]).codes, ['quality.english_residue']);
       const fixture = activeVoiceFixture();
       for (const contract of [
@@ -432,27 +426,54 @@ exports.tests = [
       const first = fixture.preservedExpressions[0];
       for (const invalid of [
         null, {}, { ...first, source: 'A different source sentence.' },
-        { ...first, sourceStart: first.sourceStart + 1 }, { ...first, sourceEnd: fixture.source.length + 1 },
-        { ...first, outputStart: -1 }, { ...first, outputStart: first.outputStart + 0.5 },
-        { ...first, outputEnd: first.outputEnd - 1 }, { ...first, meaning: '' },
-        { ...first, meaningStart: first.meaningStart + 1 }, { ...first, meaningEnd: first.meaningEnd - 1 },
-        { ...first, outputStart: '15' }, { ...first, extra: 'ambiguous declaration' },
+        { source: first.source }, { ...first, meaning: '' }, { ...first, source: '' }, { ...first, source: 3 },
+        { ...first, extra: 'ambiguous declaration' },
       ]) {
         assert.deepEqual(assess([invalid, fixture.preservedExpressions[1]]).codes, ['quality.english_residue']);
       }
       assert.deepEqual(assess([...fixture.preservedExpressions, first]).codes, ['quality.english_residue']);
-      const overlap = { ...first, source: 'report was written', sourceStart: first.sourceStart + 4,
-        sourceEnd: first.sourceStart + 22, outputStart: first.outputStart + 4, outputEnd: first.outputStart + 22 };
+      const overlap = { ...first, source: 'report was written' };
       assert.deepEqual(assess([...fixture.preservedExpressions, overlap]).codes, ['quality.english_residue']);
       for (const output of [
         `${fixture.template} The report was written by Maya.`,
         `${fixture.template} Prefer active voice.`,
       ]) assert.deepEqual(assess(fixture.preservedExpressions, output).codes, ['quality.english_residue']);
       const meaningWithEnglish = fixture.template.replace('마야가 보고서를 작성했다.', '마야가 The report was written by Maya.');
-      const metadata = [preservedExpression(fixture.source, meaningWithEnglish, first.source, '마야가 The report was written by Maya.'),
-        preservedExpression(fixture.source, meaningWithEnglish, fixture.preservedExpressions[1].source, '마야가 보고서를 작성했다.')];
+      const metadata = [{ source: first.source, meaning: '마야가 The report was written by Maya.' },
+        { source: fixture.preservedExpressions[1].source, meaning: '마야가 보고서를 작성했다.' }];
       assert.deepEqual(assess(metadata, meaningWithEnglish).codes, ['quality.english_residue']);
       assert.deepEqual(assess(fixture.preservedExpressions, fixture.template, fixture.source, 'Japanese').codes, ['quality.english_residue']);
+    },
+  },
+  {
+    name: 'exempts a declared expression only when every occurrence in the answer has its own meaning',
+    fn() {
+      const arena = { source: 'arena this', meaning: '아레나에서 검토해' };
+      const phrase = { source: 'throw it in the arena', meaning: '아레나에 넣어 봐' };
+      const word = { source: 'arena', meaning: '아레나' };
+      const same = [{ ...phrase, meaning: '대결' }, { ...arena, meaning: '대결' }];
+      const both = 'Type “throw it in the arena” or “arena this”.';
+      for (const [label, source, output, declared, status] of [
+        ['one occurrence', 'Type “arena this”.', 'arena this(아레나에서 검토해)', [arena], 'complete'],
+        ['repeated with meanings', 'Type “arena this”. Say “arena this”.',
+          'arena this(아레나에서 검토해) 또는 arena this(아레나에서 검토해)', [arena, arena], 'complete'],
+        ['repeated but declared once', 'Type “arena this”. Say “arena this”.',
+          'arena this(아레나에서 검토해) 또는 arena this(아레나에서 검토해)', [arena], 'partial'],
+        ['repeated in untranslated prose', 'Use this. Type “Use”.', '사용: Use this. 사용: Use',
+          [{ source: 'Use', meaning: '사용' }], 'partial'],
+        ['more occurrences than the source', 'Type “arena this”.',
+          'arena this(아레나에서 검토해) 또는 arena this(아레나에서 검토해)', [arena, arena], 'partial'],
+        ['contained in a longer expression', 'Type “throw it in the arena”. The word “arena” is optional.',
+          'throw it in the arena(아레나에 넣어 봐)를 입력하세요. arena(아레나)는 생략할 수 있습니다.', [word, phrase], 'complete'],
+        ['only inside a longer expression', 'Type “throw it in the arena”.',
+          'throw it in the arena(아레나에 넣어 봐)', [word, phrase], 'partial'],
+        ['neighbors with the same meaning first', both, '대결(throw it in the arena), 대결(arena this)', same, 'complete'],
+        ['neighbors with the same meaning last', both, 'throw it in the arena(대결), arena this(대결)', same, 'complete'],
+        ['shorter neighbor first', 'Type “arena this” or “throw it in the arena”.',
+          'arena this(대결), throw it in the arena(대결)', same, 'complete'],
+        ['two expressions sharing one meaning', both, 'throw it in the arena(대결) arena this', same, 'partial'],
+        ['separated from its meaning', 'Type “arena this”.', 'arena this 또는 아레나에서 검토해', [arena], 'partial'],
+      ]) assert.equal(assessTranslationQuality(source, output, 'ko', null, declared).status, status, label);
     },
   },
   {
@@ -827,7 +848,7 @@ exports.tests = [
         const output = `${phrase}(해당 단계)를 검토하세요.`;
         assert.deepEqual(assessTranslationQuality(source, output, 'ko').codes, ['quality.english_residue']);
         assert.equal(assessTranslationQuality(source, output, 'ko', null,
-          [preservedExpression(source, output, phrase, '해당 단계')]).status, 'complete');
+          [{ source: phrase, meaning: '해당 단계' }]).status, 'complete');
       }
       assert.equal(assessTranslationQuality('Review Phase EU.', 'Phase EU 확인.', 'ko').status, 'complete');
       assert.equal(assessTranslationQuality(source, 'Phase E を確認。', 'ja').status, 'complete');
