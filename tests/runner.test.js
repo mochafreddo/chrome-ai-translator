@@ -61,13 +61,15 @@ exports.tests = [{
     }
   },
 }, {
-  name: 'ends a suite that keeps running past the time limit',
+  name: 'fails a suite that runs past the time limit even when it handles termination',
   fn() {
-    const result = runSuites({ endless: 'setInterval(() => {}, 1000); await new Promise(() => {});', healthy: '' },
-      { timeoutMs: 2000 });
+    const result = runSuites({
+      endless: `const timer = setInterval(() => {}, 1000); process.on('SIGTERM', () => clearInterval(timer));`,
+      healthy: '',
+    }, { timeoutMs: 2000 });
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /FAIL endless - ended by SIGTERM/);
-    assert.equal(result.stdout, 'PASS healthy - runs\n');
+    assert.match(result.stderr, /FAIL endless - ended by SIGKILL/);
+    assert.equal(result.stdout, 'PASS endless - runs\nPASS healthy - runs\n');
   },
 }, {
   name: 'exits unsuccessfully when a selected test never settles',

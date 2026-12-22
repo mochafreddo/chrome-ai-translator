@@ -52,7 +52,7 @@ const SUITE_TIMEOUT_MS = 120000;
 function runSuiteProcess(file) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [...process.execArgv, __filename, '--suite', file],
-      { stdio: ['ignore', 'pipe', 'pipe'], timeout: SUITE_TIMEOUT_MS });
+      { stdio: ['ignore', 'pipe', 'pipe'], timeout: SUITE_TIMEOUT_MS, killSignal: 'SIGKILL' });
     const output = [];
     child.stdout.on('data', (chunk) => output.push([process.stdout, chunk]));
     child.stderr.on('data', (chunk) => output.push([process.stderr, chunk]));
