@@ -1,8 +1,8 @@
-function keepsExamples(text, expressions, keyNoun) {
+function keepsExamples(text, expressions, meaning) {
   const explanation = expressions.reduce((rest, expression) => rest.replaceAll(expression, ''), text);
   return !/[A-Za-z]/.test(explanation.replaceAll('Maya', '')) && expressions.every((expression) => {
-    const meaningAfter = new RegExp(`${expression}[.!?]?["”'’]?[.,]?\\s*[([—–:=→/-]\\s*["“'‘]?(?:Maya|[^A-Za-z()[\\]"“”])*${keyNoun}`);
-    const meaningBefore = new RegExp(`${keyNoun}[^()[\\].!?]*[.!?]?["”'’]?\\s*\\(\\s*["“'‘]?${expression}`);
+    const meaningAfter = new RegExp(`${expression}\\.?["”'’]?[.,]?\\s*[([—–:=→/-]\\s*["“'‘]?(?:Maya|[^A-Za-z()[\\]"“”])*${meaning}`);
+    const meaningBefore = new RegExp(`${meaning}[^()[\\].!?]*[.!?]?["”'’]?\\s*\\(\\s*["“'‘]?${expression}`);
     return text.split(expression).length === 2 && (meaningAfter.test(text) || meaningBefore.test(text));
   });
 }
@@ -36,16 +36,17 @@ export const PROMPT_SAMPLES = Object.freeze({
   active_voice: {
     html: 'Prefer active voice. Before: "The report was written by Maya." After: "Maya wrote the report."',
     isKept: (text) => /능동/.test(text) &&
-      keepsExamples(text, ['The report was written by Maya', 'Maya wrote the report'], '보고서'),
+      keepsExamples(text, ['The report was written by Maya', 'Maya wrote the report'], '보고서[^()[\\].!?"“”]*(?:작성|썼|쓴|쓰)'),
   },
   word_choice: {
     html: 'Choose short words. Write "We use this tool", not "We utilize this tool".',
-    isKept: (text) => /짧은|간결|간단|단순|쉬운/.test(text) &&
-      keepsExamples(text, ['We use this tool', 'We utilize this tool'], '(?:도구|툴)'),
+    isKept: (text) => /짧|간결|간단|단순|쉬운/.test(text) &&
+      keepsExamples(text, ['We use this tool', 'We utilize this tool'], '(?:도구|툴)[^()[\\].!?"“”]*(?:사용|활용|이용|쓰|씁|써|쓴)'),
   },
   quotation: {
     html: 'The manager said, "We will finish the report on Friday." Then the meeting ended.',
-    isKept: (text) => !/[A-Za-z]/.test(text) && /보고서/.test(text) && /금요일/.test(text) &&
+    isKept: (text) => !/[A-Za-z]/.test(text) && /금요일/.test(text) &&
+      /보고서[^.!?]*(?:끝낼|끝내|마무리|완료|완성|마칠|마치)/.test(text) &&
       /회의|미팅/.test(text),
   },
 });

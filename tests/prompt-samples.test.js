@@ -23,6 +23,7 @@ const HANDWRITTEN_GOOD_ANSWERS = [
   ['word_choice', '쉬운 단어를 고르세요. “우리는 이 도구를 활용합니다”(“We utilize this tool”) 대신 “우리는 이 도구를 씁니다”(“We use this tool”)라고 쓰세요.'],
   ['word_choice', '단순한 단어를 고르세요. "We use this tool"(우리는 이 툴을 씁니다)이라고 쓰고, 이렇게 쓰지 마세요: "We utilize this tool". (우리는 이 툴을 활용합니다)'],
   ['quotation', '관리자는 "금요일에 보고서를 마무리하겠습니다."라고 말했습니다. 그러고 나서 회의가 끝났습니다.'],
+  ['word_choice', '단어는 짧을수록 좋습니다. "We use this tool"(우리는 이 도구를 씁니다)이라고 쓰고, "We utilize this tool"(우리는 이 도구를 이용합니다)이라고 쓰지 마세요.'],
   ['quotation', '매니저는 “우리는 금요일에 보고서를 끝낼 것입니다.”라고 말했습니다. 그런 다음 미팅이 끝났습니다.'],
 ];
 
@@ -61,6 +62,11 @@ const HANDWRITTEN_BAD_ANSWERS = [
   ['word_choice', '짧은 단어를 고르세요. "We use this tool" - 이 도구를 씁니다. 다음 표현은 피하세요 ("We utilize this tool").'],
   ['quotation', '관리자는 "We will finish the report on Friday."(금요일에 보고서를 마무리하겠습니다.)라고 말했습니다. 그러고 나서 회의가 끝났습니다.'],
   ['quotation', '관리자는 "금요일에 보고서를 마무리하겠습니다."라고 말했습니다.'],
+  ['quotation', '금요일에 보고서 관련 회의가 끝났습니다.'],
+  ['quotation', '관리자는 "금요일에 보고서를 시작하겠습니다."라고 말했습니다. 그러고 나서 회의가 끝났습니다.'],
+  ['active_voice', '능동태를 선호하세요. 이전: "The report was written by Maya."(보고서) 이후: "Maya wrote the report."(보고서)'],
+  ['active_voice', '능동태를 선호하세요. 이전: "The report was written by Maya?"(보고서는 Maya가 작성했습니다.) 이후: "Maya wrote the report."(Maya가 보고서를 작성했습니다.)'],
+  ['word_choice', '짧은 단어를 고르세요. "We use this tool"(도구)이라고 쓰고, "We utilize this tool"(도구)이라고 쓰지 마세요.'],
 ];
 
 exports.name = 'prompt samples';
