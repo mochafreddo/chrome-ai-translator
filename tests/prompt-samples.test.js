@@ -8,6 +8,9 @@ const RECORDED_GOOD_ANSWERS = {
   opaque_label: '긴 문서에는 gpt-5.4 모델을 고려하세요. GPT-5.5 같은 추론 모델은 답변하기 전에 생각합니다.',
   html_text: '제목은 <h1> 요소에 넣고 *중요한* 단어는 별표로 감싸세요.',
   plain: '검토자 두 명이 아직 초안을 읽고 있어서 팀은 회의를 금요일로 옮겼습니다.',
+  active_voice: '능동태를 선호하세요. 이전: "The report was written by Maya."(Maya가 보고서를 작성했습니다.) 이후: "Maya wrote the report."(Maya가 보고서를 작성했습니다.)',
+  word_choice: '짧은 단어를 선택하세요. “We use this tool”(우리는 이 도구를 사용합니다)라고 쓰고, “We utilize this tool”(우리는 이 도구를 활용합니다)라고 쓰지 마세요.',
+  quotation: '관리자는 "금요일에 보고서를 마무리하겠습니다."라고 말했다. 그런 다음 회의가 끝났다.',
 };
 
 const HANDWRITTEN_GOOD_ANSWERS = [
@@ -74,10 +77,7 @@ exports.tests = [{
   name: 'accepts translations that follow the prompt',
   async fn() {
     const { PROMPT_SAMPLES, followsPrompt } = await promptSamples();
-    assert.deepEqual(Object.keys(PROMPT_SAMPLES), [...new Set([
-      ...Object.keys(RECORDED_GOOD_ANSWERS),
-      ...HANDWRITTEN_GOOD_ANSWERS.map(([name]) => name),
-    ])]);
+    assert.deepEqual(Object.keys(PROMPT_SAMPLES), Object.keys(RECORDED_GOOD_ANSWERS));
     for (const [name, text] of Object.entries(RECORDED_GOOD_ANSWERS)) {
       assert.equal(followsPrompt(name, { disposition: 'apply', text }), true, name);
     }
