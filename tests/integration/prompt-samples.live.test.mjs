@@ -139,7 +139,7 @@ async function compareVersions(versions, budget, budgetUsd) {
       console.log(`  ${name}: ` +
         versions.map(({ label }, index) => `${label} ${totals[index].kept[name]}/${totals[index].runs}`).join(', '));
     }
-    console.log(`  spent at most USD ${budget.spentUsd().toFixed(4)} of ${budgetUsd}`);
+    console.log(`  spent at most USD ${budget.spentUsd()} of ${budgetUsd}`);
   }
 }
 

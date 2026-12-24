@@ -60,7 +60,7 @@ export function createRunBudget(limitUsd) {
     spentUsd: () => spentNano / NANO,
     worstRunUsd: (model) => worstRunNano(model) / NANO,
     canStartRun: (model) => spentNano + worstRunNano(model) <= limitNano,
-    // A run that broke off cannot say how many requests it sent, so it is charged as a full one.
+    // A run that broke off cannot say how many requests it sent, so it is charged as if it sent them all.
     settleRun(model, { sent = REQUESTS_PER_RUN, usages }) {
       const reported = usages.filter(({ inputTokens, outputTokens }) =>
         Number.isInteger(inputTokens) && Number.isInteger(outputTokens));

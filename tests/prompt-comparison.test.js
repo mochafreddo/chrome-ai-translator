@@ -55,12 +55,15 @@ exports.tests = [{
     assert.equal(budget.spentUsd(), 0.006594);
   },
 }, {
-  name: 'charges a whole run when nobody knows how many requests it sent',
+  name: 'assumes every request was sent when nobody knows how many were',
   async fn() {
     const { createRunBudget } = await promptComparison();
     const budget = createRunBudget(0.1);
     budget.settleRun(MODEL, { usages: [] });
     assert.equal(budget.spentUsd(), 0.055296);
+    const partlyReported = createRunBudget(0.1);
+    partlyReported.settleRun(MODEL, { usages: Array(9).fill({ inputTokens: 1200, outputTokens: 80 }) });
+    assert.equal(partlyReported.spentUsd(), 0.029358);
   },
 }, {
   name: 'refuses a request the worst case does not cover before sending it',
