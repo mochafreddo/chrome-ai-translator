@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const vm = require('node:vm');
@@ -16,6 +17,23 @@ function withEnvFile(contents, fn) {
   fs.writeFileSync(envPath, contents);
   try {
     return fn(envPath);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function withLinkedWorktree(fn) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-ai-translator-worktree-')));
+  const main = path.join(dir, 'main');
+  const linked = path.join(dir, 'linked');
+  const git = (...args) => execFileSync('git', ['-C', main, '-c', 'user.name=Synthetic',
+    '-c', 'user.email=synthetic@example.invalid', ...args], { stdio: 'ignore' });
+  fs.mkdirSync(main);
+  try {
+    git('init');
+    git('commit', '--allow-empty', '-m', 'base');
+    git('worktree', 'add', '--detach', linked);
+    return await fn(path.join(main, '.env.local'), path.join(linked, '.env.local'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -167,6 +185,41 @@ exports.tests = [
       const { apiKeyName } = await liveKey();
       const missing = path.join(os.tmpdir(), 'chrome-ai-translator-no-such-dir', '.env.local');
       assert.throws(() => apiKeyName(missing), new RegExp(path.basename(missing)));
+    },
+  },
+  {
+    name: 'reads the main checkout key when a linked worktree has no key file',
+    async fn() {
+      const { apiKeyName, withApiKey } = await liveKey();
+      await withLinkedWorktree(async (mainEnv, linkedEnv) => {
+        assert.throws(() => apiKeyName(linkedEnv), (error) =>
+          error.message.includes(linkedEnv) && error.message.includes(mainEnv));
+        fs.writeFileSync(mainEnv, `OPENAI_API_KEY=${OPENAI_SHAPED}\n`);
+        assert.equal(apiKeyName(linkedEnv), 'OPENAI_API_KEY');
+        const log = console.log;
+        const printed = [];
+        console.log = (line) => printed.push(line);
+        try {
+          await withApiKey(withApiKeyArgs(fakePage(), linkedEnv), async () => {});
+        } finally {
+          console.log = log;
+        }
+        assert.equal(printed.length, 1);
+        assert.ok(printed[0].includes(mainEnv), printed[0]);
+      });
+    },
+  },
+  {
+    name: 'keeps to the key file of the linked worktree when it has one',
+    async fn() {
+      const { apiKeyName } = await liveKey();
+      await withLinkedWorktree(async (mainEnv, linkedEnv) => {
+        fs.writeFileSync(mainEnv, `OPENAI_API_KEY=${OPENAI_SHAPED}\n`);
+        fs.writeFileSync(linkedEnv, `OPENAI_KEY=${OPENAI_SHAPED}\n`);
+        assert.equal(apiKeyName(linkedEnv), 'OPENAI_KEY');
+        fs.writeFileSync(linkedEnv, 'OPENAI_KEY=\n');
+        assert.throws(() => apiKeyName(linkedEnv), (error) => error.message.includes(linkedEnv));
+      });
     },
   },
   {

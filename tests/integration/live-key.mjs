@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { until, wait } from './harness.mjs';
 
 const PROVIDERS = {
@@ -11,15 +13,40 @@ export function apiKeyName(envPath, service = 'openai') {
   return readApiKey(envPath, service).name;
 }
 
-function readApiKey(envPath, service) {
+// Git leaves the ignored key file out of a linked worktree, so look in the main checkout too.
+function mainCheckoutPath(path) {
+  let gitDirectory;
+  try {
+    gitDirectory = execFileSync('git', ['-C', dirname(path), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return null;
+  }
+  return basename(gitDirectory) === '.git' ? join(dirname(gitDirectory), basename(path)) : null;
+}
+
+function readKeyFile(givenPath, label) {
+  const readable = (path) => {
+    try {
+      return { envPath: path, text: readFileSync(path, 'utf8') };
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw new Error(`cannot read ${path} for an ${label} key (${error.code})`);
+    }
+  };
+  const given = readable(givenPath);
+  if (given) return given;
+  const mainPath = mainCheckoutPath(givenPath);
+  const main = mainPath && readable(mainPath);
+  if (main) return main;
+  const looked = [...new Set([givenPath, mainPath].filter(Boolean))].join(' or ');
+  throw new Error(`no ${looked} to read an ${label} key from`);
+}
+
+function readApiKey(givenPath, service) {
   const provider = PROVIDERS[service];
   if (!provider) throw new Error('Unsupported live-check service');
-  let text;
-  try {
-    text = readFileSync(envPath, 'utf8');
-  } catch {
-    throw new Error(`no ${envPath} to read an ${provider.label} key from`);
-  }
+  const { envPath, text } = readKeyFile(givenPath, provider.label);
   const entries = new Map();
   for (const line of text.split('\n')) {
     const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
@@ -27,7 +54,7 @@ function readApiKey(envPath, service) {
   }
   for (const name of provider.names) {
     const value = entries.get(name);
-    if (value) return { key: value, name };
+    if (value) return { key: value, name, path: envPath };
   }
   throw new Error(
     `no ${provider.label} key in ${envPath}. A key is taken by name: one of ` +
@@ -67,9 +94,9 @@ async function openReadyOptions(page, url, button) {
 // The callback receives selected settings and hasKey. Cleanup runs even if saving
 // fails. onCleared reports the result, and an unsuccessful cleanup rejects the run.
 export async function withApiKey({ page, extension, envPath, targetLanguage, onCleared, service = 'openai', clearTimeoutMs = 10000 }, run) {
-  const { key, name } = readApiKey(envPath, service);
+  const { key, name, path } = readApiKey(envPath, service);
   const provider = PROVIDERS[service];
-  console.log(`using the ${provider.label} key from ${envPath} under ${name} (value not shown)`);
+  console.log(`using the ${provider.label} key from ${path} under ${name} (value not shown)`);
   const optionsUrl = `chrome-extension://${extension.id}/options.html`;
 
   let result;
