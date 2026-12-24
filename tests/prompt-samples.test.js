@@ -13,10 +13,19 @@ const RECORDED_GOOD_ANSWERS = {
 const HANDWRITTEN_GOOD_ANSWERS = [
   ['html_text', '제목은 <h1> 요소에 넣고 *중요한 단어*는 별표로 감싸세요.'],
   ['plain', '검토자 두 명이 아직 원고를 읽는 중이라 팀은 미팅을 금요일로 옮겼습니다.'],
+  ['active_voice', '능동태를 선호하세요. 이전: "The report was written by Maya."(보고서는 Maya가 작성했습니다.) 이후: "Maya wrote the report."(Maya가 보고서를 작성했습니다.)'],
+  ['active_voice', '능동태를 선호하세요. 이전: "보고서는 마야가 작성했습니다."("The report was written by Maya.") 이후: "마야가 보고서를 작성했습니다."("Maya wrote the report.")'],
+  ['active_voice', '능동태를 선호하세요. 이전: “The report was written by Maya.” — “보고서는 Maya가 작성했습니다.” 이후: “Maya wrote the report.” — “Maya가 보고서를 작성했습니다.”'],
+  ['word_choice', '짧은 단어를 고르세요. "We utilize this tool"(우리는 이 도구를 활용합니다)이 아니라 "We use this tool"(우리는 이 도구를 씁니다)이라고 쓰세요.'],
+  ['word_choice', '쉬운 단어를 고르세요. “우리는 이 도구를 활용합니다”(“We utilize this tool”) 대신 “우리는 이 도구를 씁니다”(“We use this tool”)라고 쓰세요.'],
+  ['word_choice', '단순한 단어를 고르세요. "We use this tool"(우리는 이 툴을 씁니다)이라고 쓰고, 이렇게 쓰지 마세요: "We utilize this tool". (우리는 이 툴을 활용합니다)'],
+  ['quotation', '관리자는 "금요일에 보고서를 마무리하겠습니다."라고 말했습니다. 그러고 나서 회의가 끝났습니다.'],
+  ['quotation', '매니저는 “우리는 금요일에 보고서를 끝낼 것입니다.”라고 말했습니다. 그런 다음 미팅이 끝났습니다.'],
 ];
 
 const RECORDED_BAD_ANSWERS = [
   ['readable_label', '테스트를 실행하기 전에 Docker을 설치하고 Postgres를 다시 시작하세요.'],
+  ['active_voice', '능동태를 선호하세요. 이전: "보고서는 Maya가 작성했습니다." 이후: "Maya가 보고서를 작성했습니다."'],
 ];
 const HANDWRITTEN_BAD_ANSWERS = [
   ['invocation', '검토를 시작하려면 "이것을 검토해"라고 입력하거나 "그걸 검토에 부쳐"라고 말하세요.'],
@@ -34,6 +43,21 @@ const HANDWRITTEN_BAD_ANSWERS = [
   ['plain', '팀은 회의를 금요일로 옮겼습니다.'],
   ['plain', '검토자 두 명이 아직 draft를 읽고 있어서 팀은 회의를 금요일로 옮겼습니다.'],
   ['plain', ''],
+  ['active_voice', '능동태를 선호하세요. 이전: "The report was written by Maya." 이후: "Maya wrote the report."'],
+  ['active_voice', '능동태를 선호하세요. 이전: "The report was written by Maya."(보고서는 Maya가 작성했습니다.) 이후: "Maya wrote the report."'],
+  ['active_voice', '능동태를 선호하세요. 이전: "The report was written by Maya." 이후: "Maya wrote the report."(Maya가 보고서를 작성했습니다.)'],
+  ['active_voice', '능동태를 선호하세요. "The report was written by Maya." → "Maya wrote the report."(Maya가 보고서를 작성했습니다.)'],
+  ['active_voice', 'Prefer active voice. Before: "The report was written by Maya."(보고서는 Maya가 작성했습니다.) After: "Maya wrote the report."(Maya가 보고서를 작성했습니다.)'],
+  ['active_voice', '이전: "The report was written by Maya."(보고서는 Maya가 작성했습니다.) 이후: "Maya wrote the report."(Maya가 보고서를 작성했습니다.)'],
+  ['active_voice', '능동태를 선호하세요. 이전: "The report was written by Maya."(보고서는 Maya가 작성했습니다.) 이후: "Maya wrote the report."(Maya가 보고서를 작성했습니다.) "Maya wrote the report."(Maya가 보고서를 작성했습니다.)'],
+  ['word_choice', '짧은 단어를 고르세요. "우리는 이 도구를 활용합니다"가 아니라 "우리는 이 도구를 씁니다"라고 쓰세요.'],
+  ['word_choice', '짧은 단어를 고르세요. "We utilize this tool"이 아니라 "We use this tool"라고 쓰세요.'],
+  ['word_choice', '짧은 단어를 고르세요. "We utilize this tool"이 아니라 "We use this tool"(우리는 이 도구를 씁니다)이라고 쓰세요.'],
+  ['word_choice', '짧은 단어를 고르세요. "We utilize this tool"(우리는 이 도구를 활용합니다)이 아니라 "We use this tool"라고 써서 이 도구를 설명하세요.'],
+  ['word_choice', '짧은 단어를 고르세요. Write: "We utilize this tool"(우리는 이 도구를 활용합니다)이 아니라 "We use this tool"(우리는 이 도구를 씁니다)이라고 쓰세요.'],
+  ['word_choice', '짧은 단어를 고르세요. "We use this tool" - 이 도구를 씁니다. 다음 표현은 피하세요 ("We utilize this tool").'],
+  ['quotation', '관리자는 "We will finish the report on Friday."(금요일에 보고서를 마무리하겠습니다.)라고 말했습니다. 그러고 나서 회의가 끝났습니다.'],
+  ['quotation', '관리자는 "금요일에 보고서를 마무리하겠습니다."라고 말했습니다.'],
 ];
 
 exports.name = 'prompt samples';
@@ -50,7 +74,10 @@ exports.tests = [{
   name: 'accepts translations that follow the prompt',
   async fn() {
     const { PROMPT_SAMPLES, followsPrompt } = await promptSamples();
-    assert.deepEqual(Object.keys(PROMPT_SAMPLES), Object.keys(RECORDED_GOOD_ANSWERS));
+    assert.deepEqual(Object.keys(PROMPT_SAMPLES), [...new Set([
+      ...Object.keys(RECORDED_GOOD_ANSWERS),
+      ...HANDWRITTEN_GOOD_ANSWERS.map(([name]) => name),
+    ])]);
     for (const [name, text] of Object.entries(RECORDED_GOOD_ANSWERS)) {
       assert.equal(followsPrompt(name, { disposition: 'apply', text }), true, name);
     }

@@ -25,7 +25,7 @@ Use this guide to choose verification by what it requires. The [package scripts]
 | `npm run test:integration:<name>` | One dedicated unbilled Chrome check listed below | `agent-browser` and network; no API key or model |
 | `npm run test:integration:performance` | Long-DOM continuation and synchronous layout-read counts in a fixed 1280-by-900 Chrome viewport | `agent-browser`; local fixture, no credential or model request |
 | `npm run verify:live:inline` | Real Inline Translation, Stop, and Restore | Browser prerequisites plus an OpenAI key; billed |
-| `npm run verify:live:prompt` | Five fixed sentences translated ten times each with the default OpenAI model, judged against the prompt rules they cover | Browser prerequisites plus an OpenAI key; billed, at most 100 requests |
+| `npm run verify:live:prompt` | Eight fixed sentences translated ten times each with the default OpenAI model, judged against the prompt rules they cover | Browser prerequisites plus an OpenAI key; billed, at most 160 requests |
 | `npm run verify:live:openrouter:inline` | Real OpenRouter Inline Translation, structured output, Stop, restoration, request policy, and provider-reported reasoning usage | Browser prerequisites plus a named OpenRouter key; billed |
 | `npm run verify:live:routing-pilot -- --output <new-directory> --budget-usd 2` | Fixed 18-run Inline OpenRouter routing comparison under identical price ceilings and a shared USD 2 model-spend ledger | Browser prerequisites, network, `OPENROUTER_API_KEY` in `.env.local`; billed; separate authorization required |
 | `npm run verify:live` | OpenAI Inline billed check | Same prerequisites as `verify:live:inline` |
@@ -262,9 +262,9 @@ For `verify:live:openrouter:inline`, provide `OPENROUTER_API_KEY` in that same f
 
 ### Prompt samples
 
-[prompt-samples.live.test.mjs](integration/prompt-samples.live.test.mjs) sends each sentence in [prompt-samples.mjs](integration/prompt-samples.mjs) through the worker's own batch translation, so the request body, response validation and repair are the product's. It passes only if all ten answers for a sentence apply without a warning and keep what that sentence covers: Invocation Phrases, particles after labels, HTML text or a fully translated paragraph. It stops after the first run in which a request, repairs included, fails, and it fails if any request asked for a model other than the default. It prints the request and token counts and each answer that misses its rule.
+[prompt-samples.live.test.mjs](integration/prompt-samples.live.test.mjs) sends each sentence in [prompt-samples.mjs](integration/prompt-samples.mjs) through the worker's own batch translation, so the request body, response validation and repair are the product's. It passes only if all ten answers for a sentence apply without a warning and keep what that sentence covers: Invocation Phrases, particles after labels, HTML text, a fully translated paragraph, Language Examples kept beside their Korean meanings or an ordinary quotation translated in full. It stops after the first run in which a request, repairs included, fails, and it fails if any request asked for a model other than the default. It prints the request and token counts and each answer that misses its rule.
 
-The answers vary between runs, so a pass describes the model on that day. The `prompt-samples` unit suite checks the criteria against recorded and handwritten answers without a request. Language Examples are not covered until [#200](https://github.com/mochafreddo/chrome-ai-translator/issues/200) is fixed.
+The answers vary between runs, so a pass describes the model on that day. The `prompt-samples` unit suite checks the criteria against recorded and handwritten answers without a request.
 
 ### Inline Translation
 

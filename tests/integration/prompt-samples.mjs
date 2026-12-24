@@ -1,3 +1,12 @@
+function keepsExamples(text, expressions, keyNoun) {
+  const explanation = expressions.reduce((rest, expression) => rest.replaceAll(expression, ''), text);
+  return !/[A-Za-z]/.test(explanation.replaceAll('Maya', '')) && expressions.every((expression) => {
+    const meaningAfter = new RegExp(`${expression}[.!?]?["”'’]?[.,]?\\s*[([—–:=→/-]\\s*["“'‘]?(?:Maya|[^A-Za-z()[\\]"“”])*${keyNoun}`);
+    const meaningBefore = new RegExp(`${keyNoun}[^()[\\].!?]*[.!?]?["”'’]?\\s*\\(\\s*["“'‘]?${expression}`);
+    return text.split(expression).length === 2 && (meaningAfter.test(text) || meaningBefore.test(text));
+  });
+}
+
 export const PROMPT_SAMPLES = Object.freeze({
   invocation: {
     html: 'To start a review, type "arena this" or say "throw it in the arena". To repeat the review later, type "arena this" again.',
@@ -23,6 +32,21 @@ export const PROMPT_SAMPLES = Object.freeze({
     html: 'The team moved the meeting to Friday because two reviewers were still reading the draft.',
     isKept: (text) => !/[A-Za-z]/.test(text) && /회의|미팅/.test(text) && /금요일/.test(text) &&
       /초안|초고|원고/.test(text),
+  },
+  active_voice: {
+    html: 'Prefer active voice. Before: "The report was written by Maya." After: "Maya wrote the report."',
+    isKept: (text) => /능동/.test(text) &&
+      keepsExamples(text, ['The report was written by Maya', 'Maya wrote the report'], '보고서'),
+  },
+  word_choice: {
+    html: 'Choose short words. Write "We use this tool", not "We utilize this tool".',
+    isKept: (text) => /짧은|간결|간단|단순|쉬운/.test(text) &&
+      keepsExamples(text, ['We use this tool', 'We utilize this tool'], '(?:도구|툴)'),
+  },
+  quotation: {
+    html: 'The manager said, "We will finish the report on Friday." Then the meeting ended.',
+    isKept: (text) => !/[A-Za-z]/.test(text) && /보고서/.test(text) && /금요일/.test(text) &&
+      /회의|미팅/.test(text),
   },
 });
 
