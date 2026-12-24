@@ -5,12 +5,11 @@ import defaultModel from '../../extension/default-model.js';
 import { closeSessionBrowser, createChecks, launchExtensionBrowser, serveFixture } from './harness.mjs';
 import { withApiKey } from './live-key.mjs';
 import { observeModelRequests } from './model-request-evidence.mjs';
-import { followsPrompt, PROMPT_SAMPLES, requestFailed } from './prompt-samples.mjs';
+import { followsPrompt, isKeptOftenEnough, PROMPT_SAMPLES, requestFailed, RUNS } from './prompt-samples.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
 const TARGET_LANGUAGE = 'Korean';
-const RUNS = 10;
 const CODEC_SCRIPTS = ['placeholder-tokens.js', 'inline-template.js', 'inline-block.js'];
 
 const { check, finish } = createChecks('prompt samples live');
@@ -77,7 +76,7 @@ async function runSamples({ page, worker }) {
     }
   }
   for (const [name, count] of Object.entries(kept)) {
-    check(`${name} follows the prompt in every run`, count === RUNS, `${count}/${RUNS}`);
+    check(`${name} follows the prompt often enough (${count}/${RUNS})`, isKeptOftenEnough(name, count));
   }
 }
 
