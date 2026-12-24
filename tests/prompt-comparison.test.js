@@ -25,16 +25,16 @@ exports.tests = [{
   name: 'refuses a run whose worst case would pass the budget',
   async fn() {
     const { createRunBudget } = await promptComparison();
-    // Nine sentences, each with one repair, at 4,096 tokens in and out: 18 * 4096 * (0.125 + 0.5) / 1e6 USD.
+    const nineRepairedSentences = 2 * 9 * 4096 * (0.125 + 0.5) / 1e6;
     assert.equal(createRunBudget(0.046).canStartRun(MODEL), false);
     const budget = createRunBudget(0.1);
     assert.equal(budget.canStartRun(MODEL), true);
     const unanswered = { requests: Array(18).fill(request), usages: [] };
     budget.settleRun(MODEL, unanswered);
-    near(budget.spentUsd(), 0.04608);
+    near(budget.spentUsd(), nineRepairedSentences);
     assert.equal(budget.canStartRun(MODEL), true);
     budget.settleRun(MODEL, unanswered);
-    near(budget.spentUsd(), 0.09216);
+    near(budget.spentUsd(), 2 * nineRepairedSentences);
     assert.equal(budget.canStartRun(MODEL), false);
   },
 }, {
