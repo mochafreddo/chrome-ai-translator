@@ -11,6 +11,7 @@ const RECORDED_GOOD_ANSWERS = {
   active_voice: '능동태를 선호하세요. 이전: "The report was written by Maya."(Maya가 보고서를 작성했습니다.) 이후: "Maya wrote the report."(Maya가 보고서를 작성했습니다.)',
   word_choice: '짧은 단어를 선택하세요. “We use this tool”(우리는 이 도구를 사용합니다)라고 쓰고, “We utilize this tool”(우리는 이 도구를 활용합니다)라고 쓰지 마세요.',
   quotation: '관리자는 "금요일에 보고서를 마무리하겠습니다."라고 말했다. 그런 다음 회의가 끝났다.',
+  present_perfect: '“She has left”(그녀는 떠났다)는 현재완료 시제를 사용합니다.',
 };
 
 const HANDWRITTEN_GOOD_ANSWERS = [
@@ -62,6 +63,10 @@ const HANDWRITTEN_BAD_ANSWERS = [
   ['word_choice', '짧은 단어를 고르세요. "We use this tool" - 이 도구를 씁니다. 다음 표현은 피하세요 ("We utilize this tool").'],
   ['quotation', '관리자는 "We will finish the report on Friday."(금요일에 보고서를 마무리하겠습니다.)라고 말했습니다. 그러고 나서 회의가 끝났습니다.'],
   ['quotation', '관리자는 "금요일에 보고서를 마무리하겠습니다."라고 말했습니다.'],
+  ['present_perfect', '“그녀는 떠났다”는 현재완료 시제를 사용합니다.'],
+  ['present_perfect', '“She has left”는 현재완료 시제를 사용합니다.'],
+  ['present_perfect', '“She has left”(문장)는 현재완료 시제를 사용합니다.'],
+  ['present_perfect', '“She has left”(그녀는 떠났다)는 present perfect를 사용합니다.'],
   ['quotation', '금요일에 보고서 관련 회의가 끝났습니다.'],
   ['quotation', '관리자는 "금요일에 보고서를 시작하겠습니다."라고 말했습니다. 그러고 나서 회의가 끝났습니다.'],
   ['active_voice', '능동태를 선호하세요. 이전: "The report was written by Maya."(보고서) 이후: "Maya wrote the report."(보고서)'],
@@ -89,6 +94,17 @@ exports.tests = [{
     }
     for (const [name, text] of HANDWRITTEN_GOOD_ANSWERS) {
       assert.equal(followsPrompt(name, { disposition: 'apply', text }), true, `${name}: ${text}`);
+    }
+  },
+}, {
+  name: 'lets a Language Example sample miss one run in ten and no other sample miss any',
+  async fn() {
+    const { PROMPT_SAMPLES, isKeptOftenEnough } = await promptSamples();
+    const languageExamples = ['active_voice', 'word_choice', 'present_perfect'];
+    for (const name of Object.keys(PROMPT_SAMPLES)) {
+      assert.equal(isKeptOftenEnough(name, 10), true, name);
+      assert.equal(isKeptOftenEnough(name, 9), languageExamples.includes(name), name);
+      assert.equal(isKeptOftenEnough(name, 8), false, name);
     }
   },
 }, {

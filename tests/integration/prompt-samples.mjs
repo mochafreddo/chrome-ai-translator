@@ -7,6 +7,8 @@ function keepsExamples(text, expressions, meaning) {
   });
 }
 
+export const RUNS = 10;
+
 export const PROMPT_SAMPLES = Object.freeze({
   invocation: {
     html: 'To start a review, type "arena this" or say "throw it in the arena". To repeat the review later, type "arena this" again.',
@@ -35,11 +37,13 @@ export const PROMPT_SAMPLES = Object.freeze({
   },
   active_voice: {
     html: 'Prefer active voice. Before: "The report was written by Maya." After: "Maya wrote the report."',
+    allowedMisses: 1,
     isKept: (text) => /능동/.test(text) &&
       keepsExamples(text, ['The report was written by Maya', 'Maya wrote the report'], '보고서[^()[\\].!?"“”]*(?:작성|썼|쓴|쓰)'),
   },
   word_choice: {
     html: 'Choose short words. Write "We use this tool", not "We utilize this tool".',
+    allowedMisses: 1,
     isKept: (text) => /짧|간결|간단|단순|쉬운/.test(text) &&
       keepsExamples(text, ['We use this tool', 'We utilize this tool'], '(?:도구|툴)[^()[\\].!?"“”]*(?:사용|활용|이용|쓰|씁|써|쓴)'),
   },
@@ -49,10 +53,20 @@ export const PROMPT_SAMPLES = Object.freeze({
       /보고서[^.!?]*(?:끝낼|끝내|마무리|완료|완성|마칠|마치)/.test(text) &&
       /회의|미팅/.test(text),
   },
+  present_perfect: {
+    html: 'The sentence "She has left" uses the present perfect.',
+    allowedMisses: 1,
+    isKept: (text) => /현재 ?완료/.test(text) &&
+      keepsExamples(text, ['She has left'], '(?:떠났|떠나|나갔|가 ?버렸)'),
+  },
 });
 
 export function followsPrompt(name, { disposition, text }) {
   return disposition === 'apply' && /[가-힣]/.test(text) && PROMPT_SAMPLES[name].isKept(text);
+}
+
+export function isKeptOftenEnough(name, kept) {
+  return kept >= RUNS - (PROMPT_SAMPLES[name].allowedMisses ?? 0);
 }
 
 export function requestFailed({ messageKey }) {
