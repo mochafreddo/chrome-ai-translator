@@ -1,7 +1,7 @@
 function keepsExamples(text, expressions, meaning) {
   const explanation = expressions.reduce((rest, expression) => rest.replaceAll(expression, ''), text);
   return !/[A-Za-z]/.test(explanation.replaceAll('Maya', '')) && expressions.every((expression) => {
-    const meaningAfter = new RegExp(`${expression}\\.?["”'’]?[.,]?\\s*[([—–:=→/-]\\s*["“'‘]?(?:Maya|[^A-Za-z()[\\]"“”])*${meaning}`);
+    const meaningAfter = new RegExp(`${expression}\\.?["”'’]?[.,]?\\s*[([—–:=→/-]\\s*["“'‘]?(?:Maya|[^A-Za-z()[\\]"“”.!?])*${meaning}`);
     const meaningBefore = new RegExp(`${meaning}[^()[\\].!?]*[.!?]?["”'’]?\\s*\\(\\s*["“'‘]?${expression}`);
     return text.split(expression).length === 2 && (meaningAfter.test(text) || meaningBefore.test(text));
   });
@@ -50,14 +50,14 @@ export const PROMPT_SAMPLES = Object.freeze({
   quotation: {
     html: 'The manager said, "We will finish the report on Friday." Then the meeting ended.',
     isKept: (text) => !/[A-Za-z]/.test(text) && /금요일/.test(text) &&
-      /보고서[^.!?]*(?:끝낼|끝내|마무리|완료|완성|마칠|마치)/.test(text) &&
-      /회의|미팅/.test(text),
+      /보고서(?:(?!회의|미팅)[^.!?])*(?:끝내|끝낼|끝냅|마무리|완료|완성|마치|마칠|마칩)/.test(text) &&
+      /(?:회의|미팅)[^.!?]*(?:끝났|끝나|마무리[되됐]|마쳤|종료)/.test(text),
   },
   present_perfect: {
     html: 'The sentence "She has left" uses the present perfect.',
     allowedMisses: 1,
     isKept: (text) => /현재 ?완료/.test(text) &&
-      keepsExamples(text, ['She has left'], '(?:떠났|떠나|나갔|가 ?버렸)'),
+      keepsExamples(text, ['She has left'], '(?:떠났|떠난|떠나(?!지)|나갔|가 ?버렸)'),
   },
 });
 

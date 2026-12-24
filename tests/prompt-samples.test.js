@@ -25,6 +25,8 @@ const HANDWRITTEN_GOOD_ANSWERS = [
   ['word_choice', '단순한 단어를 고르세요. "We use this tool"(우리는 이 툴을 씁니다)이라고 쓰고, 이렇게 쓰지 마세요: "We utilize this tool". (우리는 이 툴을 활용합니다)'],
   ['quotation', '관리자는 "금요일에 보고서를 마무리하겠습니다."라고 말했습니다. 그러고 나서 회의가 끝났습니다.'],
   ['word_choice', '단어는 짧을수록 좋습니다. "We use this tool"(우리는 이 도구를 씁니다)이라고 쓰고, "We utilize this tool"(우리는 이 도구를 이용합니다)이라고 쓰지 마세요.'],
+  ['quotation', '관리자는 “금요일에 보고서를 끝냅니다.”라고 말했습니다. 그러고 나서 회의가 끝났습니다.'],
+  ['present_perfect', '“She has left”(그녀는 떠난 상태다)는 현재완료 시제를 쓴다.'],
   ['quotation', '매니저는 “우리는 금요일에 보고서를 끝낼 것입니다.”라고 말했습니다. 그런 다음 미팅이 끝났습니다.'],
 ];
 
@@ -66,8 +68,12 @@ const HANDWRITTEN_BAD_ANSWERS = [
   ['present_perfect', '“그녀는 떠났다”는 현재완료 시제를 사용합니다.'],
   ['present_perfect', '“She has left”는 현재완료 시제를 사용합니다.'],
   ['present_perfect', '“She has left”(문장)는 현재완료 시제를 사용합니다.'],
+  ['present_perfect', '“She has left” — 이 문장은 현재완료 시제를 사용한다. 그녀는 떠났다.'],
+  ['present_perfect', '“She has left”(그녀는 떠나지 않았다)는 현재완료 시제를 사용합니다.'],
   ['present_perfect', '“She has left”(그녀는 떠났다)는 present perfect를 사용합니다.'],
   ['quotation', '금요일에 보고서 관련 회의가 끝났습니다.'],
+  ['quotation', '관리자는 금요일에 보고서 검토 회의를 마치겠다고 말했다.'],
+  ['quotation', '관리자는 회의에서 "금요일에 보고서를 마무리하겠습니다."라고 말했습니다.'],
   ['quotation', '관리자는 "금요일에 보고서를 시작하겠습니다."라고 말했습니다. 그러고 나서 회의가 끝났습니다.'],
   ['active_voice', '능동태를 선호하세요. 이전: "The report was written by Maya."(보고서) 이후: "Maya wrote the report."(보고서)'],
   ['active_voice', '능동태를 선호하세요. 이전: "The report was written by Maya?"(보고서는 Maya가 작성했습니다.) 이후: "Maya wrote the report."(Maya가 보고서를 작성했습니다.)'],
