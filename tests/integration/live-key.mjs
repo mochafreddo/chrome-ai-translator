@@ -1,7 +1,7 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { until, wait } from './harness.mjs';
+import { repositoryGit } from './repository-git.mjs';
 
 const PROVIDERS = {
   openai: { label: 'OpenAI', keyField: 'apiKey', names: ['OPENAI_API_KEY', 'OPENAI_KEY', 'OPENAI_SECRET_KEY'] },
@@ -17,8 +17,7 @@ export function apiKeyName(envPath, service = 'openai') {
 function mainCheckoutPath(path) {
   let gitDirectory;
   try {
-    gitDirectory = execFileSync('git', ['-C', dirname(path), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    gitDirectory = repositoryGit(dirname(path), 'rev-parse', '--path-format=absolute', '--git-common-dir');
   } catch {
     return null;
   }
@@ -63,8 +62,13 @@ function readApiKey(givenPath, service) {
   );
 }
 
+function reportKeySource(service, { name, path }) {
+  console.log(`using the ${PROVIDERS[service].label} key from ${path} under ${name} (value not shown)`);
+}
+
 export async function withOpenRouterTransport({ envPath, fetchImpl = globalThis.fetch }, run) {
-  const { key } = readApiKey(envPath, 'openrouter');
+  const { key, ...source } = readApiKey(envPath, 'openrouter');
+  reportKeySource('openrouter', source);
   let active = true;
   const transport = async ({ body, generationId } = {}) => {
     if (!active) throw new Error('OpenRouter transport is closed.');
@@ -94,9 +98,9 @@ async function openReadyOptions(page, url, button) {
 // The callback receives selected settings and hasKey. Cleanup runs even if saving
 // fails. onCleared reports the result, and an unsuccessful cleanup rejects the run.
 export async function withApiKey({ page, extension, envPath, targetLanguage, onCleared, service = 'openai', clearTimeoutMs = 10000 }, run) {
-  const { key, name, path } = readApiKey(envPath, service);
+  const { key, ...source } = readApiKey(envPath, service);
   const provider = PROVIDERS[service];
-  console.log(`using the ${provider.label} key from ${path} under ${name} (value not shown)`);
+  reportKeySource(service, source);
   const optionsUrl = `chrome-extension://${extension.id}/options.html`;
 
   let result;

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const vm = require('node:vm');
 const path = require('node:path');
+const { withGitFixture } = require('./git-fixture');
 
 const liveKey = () => import('./integration/live-key.mjs');
 
@@ -22,21 +23,30 @@ function withEnvFile(contents, fn) {
   }
 }
 
-async function withLinkedWorktree(fn) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-ai-translator-worktree-')));
-  const main = path.join(dir, 'main');
-  const linked = path.join(dir, 'linked');
-  const git = (...args) => execFileSync('git', ['-C', main, '-c', 'user.name=Synthetic',
-    '-c', 'user.email=synthetic@example.invalid', ...args], { stdio: 'ignore' });
-  fs.mkdirSync(main);
-  try {
+function withLinkedWorktree(fn) {
+  return withGitFixture('chrome-ai-translator-worktree-', async (directory) => {
+    const main = path.join(fs.realpathSync(directory), 'main');
+    const linked = path.join(fs.realpathSync(directory), 'linked');
+    const git = (...args) => execFileSync('git', ['-C', main, '-c', 'core.hooksPath=/dev/null',
+      '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', ...args], { stdio: 'ignore' });
+    fs.mkdirSync(main);
     git('init');
     git('commit', '--allow-empty', '-m', 'base');
     git('worktree', 'add', '--detach', linked);
-    return await fn(path.join(main, '.env.local'), path.join(linked, '.env.local'));
+    await fn(path.join(main, '.env.local'), path.join(linked, '.env.local'));
+  });
+}
+
+async function printedDuring(run) {
+  const log = console.log;
+  const printed = [];
+  console.log = (line) => printed.push(line);
+  try {
+    await run();
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    console.log = log;
   }
+  return printed;
 }
 
 function fakePage({ failSave = false, service = 'openai', remaining = {} } = {}) {
@@ -190,22 +200,35 @@ exports.tests = [
   {
     name: 'reads the main checkout key when a linked worktree has no key file',
     async fn() {
-      const { apiKeyName, withApiKey } = await liveKey();
+      const { apiKeyName, withApiKey, withOpenRouterTransport } = await liveKey();
       await withLinkedWorktree(async (mainEnv, linkedEnv) => {
         assert.throws(() => apiKeyName(linkedEnv), (error) =>
           error.message.includes(linkedEnv) && error.message.includes(mainEnv));
-        fs.writeFileSync(mainEnv, `OPENAI_API_KEY=${OPENAI_SHAPED}\n`);
+        fs.writeFileSync(mainEnv, `OPENAI_API_KEY=${OPENAI_SHAPED}\nOPENROUTER_API_KEY=${OPENROUTER_SHAPED}\n`);
         assert.equal(apiKeyName(linkedEnv), 'OPENAI_API_KEY');
-        const log = console.log;
-        const printed = [];
-        console.log = (line) => printed.push(line);
-        try {
-          await withApiKey(withApiKeyArgs(fakePage(), linkedEnv), async () => {});
-        } finally {
-          console.log = log;
+        for (const readsKey of [
+          () => withApiKey(withApiKeyArgs(fakePage(), linkedEnv), async () => {}),
+          () => withOpenRouterTransport({ envPath: linkedEnv }, async () => {}),
+        ]) {
+          const printed = await printedDuring(readsKey);
+          assert.equal(printed.length, 1);
+          assert.ok(printed[0].includes(mainEnv), printed[0]);
+          assert.ok(!printed[0].includes('sk-'), 'the key is printed');
         }
-        assert.equal(printed.length, 1);
-        assert.ok(printed[0].includes(mainEnv), printed[0]);
+      });
+    },
+  },
+  {
+    name: 'finds the main checkout from the given path, not from an inherited Git repository',
+    async fn() {
+      const { apiKeyName } = await liveKey();
+      await withLinkedWorktree(async (mainEnv, linkedEnv) => {
+        const other = path.join(path.dirname(path.dirname(mainEnv)), 'other');
+        execFileSync('git', ['init', other], { stdio: 'ignore' });
+        fs.writeFileSync(path.join(other, '.env.local'), `OPENAI_KEY=${OPENAI_SHAPED}\n`);
+        fs.writeFileSync(mainEnv, `OPENAI_API_KEY=${OPENAI_SHAPED}\n`);
+        Object.assign(process.env, { GIT_DIR: path.join(other, '.git'), GIT_WORK_TREE: other });
+        assert.equal(apiKeyName(linkedEnv), 'OPENAI_API_KEY');
       });
     },
   },

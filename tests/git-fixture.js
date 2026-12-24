@@ -11,13 +11,21 @@ function withGitFixture(prefix, run) {
   const isolated = { ...caller };
   for (const name of localNames) delete isolated[name];
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  try {
-    process.env = isolated;
-    return run(directory);
-  } finally {
+  const restore = () => {
     process.env = caller;
     fs.rmSync(directory, { recursive: true, force: true });
+  };
+  let result;
+  try {
+    process.env = isolated;
+    result = run(directory);
+  } catch (error) {
+    restore();
+    throw error;
   }
+  if (result instanceof Promise) return result.finally(restore);
+  restore();
+  return result;
 }
 
 module.exports = { withGitFixture };
