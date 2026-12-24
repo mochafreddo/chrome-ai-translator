@@ -1,14 +1,19 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import defaultModel from '../../extension/default-model.js';
-import { closeSessionBrowser, createChecks, launchExtensionBrowser, serveFixture } from './harness.mjs';
+import { closeSessionBrowser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
 import { withApiKey } from './live-key.mjs';
 import { observeModelRequests } from './model-request-evidence.mjs';
+import { createRunBudget, parseComparison } from './prompt-comparison.mjs';
 import { followsPrompt, isKeptOftenEnough, PROMPT_SAMPLES, requestFailed, RUNS } from './prompt-samples.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
+const EXTENSION = join(ROOT, 'extension');
 const TARGET_LANGUAGE = 'Korean';
 const CODEC_SCRIPTS = ['placeholder-tokens.js', 'inline-template.js', 'inline-block.js'];
 
@@ -59,67 +64,156 @@ function readTranslation(id, template) {
 
 const inPage = (fn, ...args) => `(${fn})(${args.map((arg) => JSON.stringify(arg)).join(', ')})`;
 
-async function runSamples({ page, worker }) {
-  const kept = Object.fromEntries(Object.keys(PROMPT_SAMPLES).map((name) => [name, 0]));
+const noneKept = () => Object.fromEntries(Object.keys(PROMPT_SAMPLES).map((name) => [name, 0]));
+
+async function translateSamples({ page, worker }) {
   const samples = Object.entries(PROMPT_SAMPLES).map(([name, { html }]) => [name, html]);
-  await page.evaluate(inPage(loadCodec, CODEC_SCRIPTS));
+  const records = await page.evaluate(inPage(prepareRecords, samples));
+  const results = await worker.evaluate(inPage(translateRecords, records), 200000);
+  const failed = results.filter(requestFailed)
+    .map(({ id, terminalCode, messageKey }) => `${id}: ${messageKey} ${terminalCode}`);
+  const answers = [];
+  for (const { id, disposition, template } of results) {
+    answers.push({ id, disposition, text: template ? await page.evaluate(inPage(readTranslation, id, template)) : '' });
+  }
+  return { failed, answers };
+}
+
+function countKept(kept, answers, run) {
+  for (const { id, disposition, text } of answers) {
+    if (followsPrompt(id, { disposition, text })) kept[id] += 1;
+    else console.log(`  ${id}, ${run}: ${disposition} ${JSON.stringify(text)}`);
+  }
+}
+
+async function judge(version) {
+  const kept = noneKept();
   for (let run = 1; run <= RUNS; run += 1) {
-    const records = await page.evaluate(inPage(prepareRecords, samples));
-    const results = await worker.evaluate(inPage(translateRecords, records), 200000);
-    const failed = results.filter(requestFailed);
-    if (!check(`run ${run} reaches the model`, !failed.length,
-      failed.map(({ id, terminalCode, messageKey }) => `${id}: ${messageKey} ${terminalCode}`).join(', '))) return;
-    for (const { id, disposition, template } of results) {
-      const text = template ? await page.evaluate(inPage(readTranslation, id, template)) : '';
-      if (followsPrompt(id, { disposition, text })) kept[id] += 1;
-      else console.log(`  ${id}, run ${run}: ${disposition} ${JSON.stringify(text)}`);
-    }
+    const { failed, answers } = await translateSamples(version);
+    if (!check(`run ${run} reaches the model`, !failed.length, failed.join(', '))) return;
+    countKept(kept, answers, `run ${run}`);
   }
   for (const [name, count] of Object.entries(kept)) {
     check(`${name} follows the prompt often enough (${count}/${RUNS})`, isKeptOftenEnough(name, count));
   }
 }
 
-async function main() {
+async function settleRun(version, budget) {
+  const { model, evidence, usages, settled } = version;
+  await until(() => evidence.completedRequests.size === evidence.requestIds.size, 5000, 50);
+  await evidence.settle();
+  budget.settleRun(model, {
+    requests: evidence.requests.slice(settled.requests), usages: usages.slice(settled.usages),
+  });
+  version.settled = { requests: evidence.requests.length, usages: usages.length };
+}
+
+async function compareVersions(versions, budget, budgetUsd) {
+  const totals = versions.map(() => ({ runs: 0, kept: noneKept() }));
+  async function translateAlternately() {
+    for (let run = 1; run <= RUNS; run += 1) {
+      for (const [index, version] of versions.entries()) {
+        const name = `${version.label} run ${run}`;
+        if (!check(`the budget covers ${name}`, budget.canStartRun(version.model))) return;
+        const { failed, answers } = await translateSamples(version);
+        await settleRun(version, budget);
+        if (!check(`${name} reaches the model`, !failed.length, failed.join(', '))) return;
+        totals[index].runs += 1;
+        countKept(totals[index].kept, answers, name);
+      }
+    }
+  }
+  try {
+    await translateAlternately();
+  } finally {
+    for (const name of Object.keys(PROMPT_SAMPLES)) {
+      console.log(`  ${name}: ` +
+        versions.map(({ label }, index) => `${label} ${totals[index].kept[name]}/${totals[index].runs}`).join(', '));
+    }
+    console.log(`  spent at most USD ${budget.spentUsd().toFixed(4)} of ${budgetUsd}`);
+  }
+}
+
+function defaultModelOf(extensionDir) {
+  return createRequire(import.meta.url)(join(extensionDir, 'default-model.js')).DEFAULT_MODEL;
+}
+
+async function withExtension({ extensionDir, url, label }, run) {
   const session = randomUUID();
-  const fixture = await serveFixture(join(HERE, 'fixtures', 'inline-translation.html'));
-  const usage = { requests: 0, inputTokens: 0, outputTokens: 0, models: new Set() };
+  const named = (name) => (label ? `${label}: ${name}` : name);
+  const model = defaultModelOf(extensionDir);
+  const usages = [];
   let ctx = null;
   try {
-    ctx = await launchExtensionBrowser({ session, url: fixture.url, extensionDir: join(ROOT, 'extension') });
-    const target = await ctx.findTarget(({ type, url }) => type === 'service_worker' &&
-      url.startsWith(`chrome-extension://${ctx.extension.id}/`));
-    if (!check('extension worker is available', Boolean(target))) return;
+    ctx = await launchExtensionBrowser({ session, url, extensionDir });
+    const target = await ctx.findTarget((candidate) => candidate.type === 'service_worker' &&
+      candidate.url.startsWith(`chrome-extension://${ctx.extension.id}/`));
+    if (!check(named('extension worker is available'), Boolean(target))) return;
     const worker = await ctx.attach(target.id, 'service_worker');
     const evidence = await observeModelRequests(ctx.cdp, worker.sessionId, {
-      onResponse: async ({ model, inputTokens, outputTokens }) => {
-        usage.requests += 1;
-        usage.inputTokens += inputTokens || 0;
-        usage.outputTokens += outputTokens || 0;
-        if (model) usage.models.add(model);
-      },
+      onResponse: async (response) => { usages.push(response); },
     });
     await withApiKey({
       page: ctx.page,
       extension: ctx.extension,
       envPath: join(ROOT, '.env.local'),
       targetLanguage: TARGET_LANGUAGE,
-      onCleared: (cleared) => check('the API key is cleared from the browser profile', cleared),
+      onCleared: (cleared) => check(named('the API key is cleared from the browser profile'), cleared),
     }, async (saved) => {
-      if (!check('options page saves an API key and the target language',
+      if (!check(named('options page saves an API key and the target language'),
         saved.hasKey === true && saved.targetLanguage === TARGET_LANGUAGE)) return;
-      await runSamples({ page: ctx.page, worker });
+      await ctx.page.evaluate(inPage(loadCodec, CODEC_SCRIPTS));
+      await run({ label, model, page: ctx.page, worker, evidence, usages, settled: { requests: 0, usages: 0 } });
     });
     await evidence.settle();
     evidence.close();
-    check('every request asks for the default model',
-      evidence.requests.length > 0 && evidence.requests.every(({ model }) => model === defaultModel.DEFAULT_MODEL),
-      [...new Set(evidence.requests.map(({ model }) => model))].join(', '));
-    console.log(`  ${usage.requests} requests to ${[...usage.models].join(', ') || 'no model'}: ` +
-      `${usage.inputTokens} input and ${usage.outputTokens} output tokens`);
+    check(named('every request asks for the default model'),
+      evidence.requests.length > 0 && evidence.requests.every((request) => request.model === model),
+      [...new Set(evidence.requests.map((request) => request.model))].join(', '));
+    const sum = (field) => usages.reduce((total, usage) => total + (usage[field] || 0), 0);
+    const answeredBy = new Set(usages.map((usage) => usage.model).filter(Boolean));
+    console.log(`  ${named(`${usages.length} requests to ${[...answeredBy].join(', ') || 'no model'}`)}: ` +
+      `${sum('inputTokens')} input and ${sum('outputTokens')} output tokens`);
   } finally {
     ctx?.cdp.close();
     await closeSessionBrowser(session);
+  }
+}
+
+async function withBaseExtension(base, run) {
+  const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
+  const commit = git('rev-parse', '--verify', '--end-of-options', `${base}^{commit}`);
+  const directory = mkdtempSync(join(tmpdir(), 'chrome-ai-translator-base-'));
+  try {
+    const archive = join(directory, 'extension.tar');
+    git('archive', '--output', archive, commit, 'extension');
+    execFileSync('tar', ['-xf', archive, '-C', directory]);
+    await run({ extensionDir: join(directory, 'extension'), label: `base ${commit.slice(0, 7)}` });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+async function main() {
+  const comparison = parseComparison(process.argv.slice(2));
+  const fixture = await serveFixture(join(HERE, 'fixtures', 'inline-translation.html'));
+  const { url } = fixture;
+  try {
+    if (!comparison) {
+      await withExtension({ extensionDir: EXTENSION, url }, judge);
+      return;
+    }
+    const { base, budgetUsd } = comparison;
+    const budget = createRunBudget(budgetUsd);
+    await withBaseExtension(base, async (baseVersion) => {
+      if (![baseVersion.extensionDir, EXTENSION].every((directory) => budget.canStartRun(defaultModelOf(directory)))) {
+        throw new Error(`USD ${budgetUsd} cannot cover the worst case of one run.`);
+      }
+      await withExtension({ ...baseVersion, url }, (before) =>
+        withExtension({ extensionDir: EXTENSION, label: 'current', url }, (after) =>
+          compareVersions([before, after], budget, budgetUsd)));
+    });
+  } finally {
     fixture.close();
   }
 }

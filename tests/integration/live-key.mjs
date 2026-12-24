@@ -31,7 +31,7 @@ function readKeyFile(givenPath, label) {
       return { envPath: path, text: readFileSync(path, 'utf8') };
     } catch (error) {
       if (error.code === 'ENOENT') return null;
-      throw new Error(`cannot read ${path} for an ${label} key (${error.code})`);
+      throw new Error(`cannot read ${path} for an ${label} key (${error.code})`, { cause: error });
     }
   };
   const given = readable(givenPath);
