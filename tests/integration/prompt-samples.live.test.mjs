@@ -8,8 +8,9 @@ import { dirname, join } from 'node:path';
 import { closeSessionBrowser, createChecks, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
 import { withApiKey } from './live-key.mjs';
 import { observeModelRequests } from './model-request-evidence.mjs';
-import { createRunBudget, parseComparison } from './prompt-comparison.mjs';
+import { createRunBudget, limitRequests, parseComparison, runLimit } from './prompt-comparison.mjs';
 import { followsPrompt, isKeptOftenEnough, PROMPT_SAMPLES, requestFailed, RUNS } from './prompt-samples.mjs';
+import { repositoryGit } from './repository-git.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
@@ -42,11 +43,13 @@ function prepareRecords(samples) {
   });
 }
 
-async function translateRecords(records) {
+async function translateRecords(records, limitRequests, limit) {
+  const send = (...args) => globalThis.fetch(...args);
+  const limiter = limit && limitRequests(send, limit);
   const worker = globalThis.createBackgroundWorker({
-    chrome, crypto: globalThis.crypto, fetch: (...args) => globalThis.fetch(...args),
+    chrome, crypto: globalThis.crypto, fetch: limiter ? limiter.fetch : send,
   });
-  return Promise.all(records.map(async (record) => {
+  const results = await Promise.all(records.map(async (record) => {
     try {
       const [{ disposition, template, terminalCode, messageKey }] = await worker.translateVisibleBlockBatch([record]);
       return { id: record.id, disposition, template, terminalCode, messageKey };
@@ -54,6 +57,7 @@ async function translateRecords(records) {
       return { id: record.id, terminalCode: String(error.code || error.name), messageKey: 'request_failed' };
     }
   }));
+  return { results, ...limiter?.report() };
 }
 
 function readTranslation(id, template) {
@@ -62,21 +66,23 @@ function readTranslation(id, template) {
   return applied.ok ? block.textContent : '';
 }
 
-const inPage = (fn, ...args) => `(${fn})(${args.map((arg) => JSON.stringify(arg)).join(', ')})`;
+const inPage = (fn, ...args) =>
+  `(${fn})(${args.map((arg) => (typeof arg === 'function' ? `(${arg})` : JSON.stringify(arg))).join(', ')})`;
 
 const noneKept = () => Object.fromEntries(Object.keys(PROMPT_SAMPLES).map((name) => [name, 0]));
 
-async function translateSamples({ page, worker }) {
+async function translateSamples({ page, worker }, limit = null) {
   const samples = Object.entries(PROMPT_SAMPLES).map(([name, { html }]) => [name, html]);
   const records = await page.evaluate(inPage(prepareRecords, samples));
-  const results = await worker.evaluate(inPage(translateRecords, records), 200000);
-  const failed = results.filter(requestFailed)
-    .map(({ id, terminalCode, messageKey }) => `${id}: ${messageKey} ${terminalCode}`);
+  const { results, sent, refusals = [] } = await worker.evaluate(
+    inPage(translateRecords, records, limitRequests, limit), 200000);
+  const failed = [...results.filter(requestFailed)
+    .map(({ id, terminalCode, messageKey }) => `${id}: ${messageKey} ${terminalCode}`), ...refusals];
   const answers = [];
   for (const { id, disposition, template } of results) {
     answers.push({ id, disposition, text: template ? await page.evaluate(inPage(readTranslation, id, template)) : '' });
   }
-  return { failed, answers };
+  return { failed, answers, sent };
 }
 
 function countKept(kept, answers, run) {
@@ -98,14 +104,18 @@ async function judge(version) {
   }
 }
 
-async function settleRun(version, budget) {
-  const { model, evidence, usages, settled } = version;
-  await until(() => evidence.completedRequests.size === evidence.requestIds.size, 5000, 50);
-  await evidence.settle();
-  budget.settleRun(model, {
-    requests: evidence.requests.slice(settled.requests), usages: usages.slice(settled.usages),
-  });
-  version.settled = { requests: evidence.requests.length, usages: usages.length };
+async function translateWithin(budget, version) {
+  const { model, usages } = version;
+  const settled = usages.length;
+  let translated;
+  try {
+    translated = await translateSamples(version, runLimit(model));
+    return translated;
+  } finally {
+    const sent = translated?.sent;
+    await until(() => usages.length - settled >= sent, 5000, 50);
+    budget.settleRun(model, { sent, usages: usages.slice(settled) });
+  }
 }
 
 async function compareVersions(versions, budget, budgetUsd) {
@@ -115,8 +125,7 @@ async function compareVersions(versions, budget, budgetUsd) {
       for (const [index, version] of versions.entries()) {
         const name = `${version.label} run ${run}`;
         if (!check(`the budget covers ${name}`, budget.canStartRun(version.model))) return;
-        const { failed, answers } = await translateSamples(version);
-        await settleRun(version, budget);
+        const { failed, answers } = await translateWithin(budget, version);
         if (!check(`${name} reaches the model`, !failed.length, failed.join(', '))) return;
         totals[index].runs += 1;
         countKept(totals[index].kept, answers, name);
@@ -163,13 +172,15 @@ async function withExtension({ extensionDir, url, label }, run) {
       if (!check(named('options page saves an API key and the target language'),
         saved.hasKey === true && saved.targetLanguage === TARGET_LANGUAGE)) return;
       await ctx.page.evaluate(inPage(loadCodec, CODEC_SCRIPTS));
-      await run({ label, model, page: ctx.page, worker, evidence, usages, settled: { requests: 0, usages: 0 } });
+      await run({ label, model, page: ctx.page, worker, usages });
     });
     await evidence.settle();
     evidence.close();
-    check(named('every request asks for the default model'),
-      evidence.requests.length > 0 && evidence.requests.every((request) => request.model === model),
-      [...new Set(evidence.requests.map((request) => request.model))].join(', '));
+    if (!label || evidence.requests.length) {
+      check(named('every request asks for the default model'),
+        evidence.requests.length > 0 && evidence.requests.every((request) => request.model === model),
+        [...new Set(evidence.requests.map((request) => request.model))].join(', '));
+    }
     const sum = (field) => usages.reduce((total, usage) => total + (usage[field] || 0), 0);
     const answeredBy = new Set(usages.map((usage) => usage.model).filter(Boolean));
     console.log(`  ${named(`${usages.length} requests to ${[...answeredBy].join(', ') || 'no model'}`)}: ` +
@@ -181,12 +192,11 @@ async function withExtension({ extensionDir, url, label }, run) {
 }
 
 async function withBaseExtension(base, run) {
-  const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
-  const commit = git('rev-parse', '--verify', '--end-of-options', `${base}^{commit}`);
+  const commit = repositoryGit(ROOT, 'rev-parse', '--verify', '--end-of-options', `${base}^{commit}`);
   const directory = mkdtempSync(join(tmpdir(), 'chrome-ai-translator-base-'));
   try {
     const archive = join(directory, 'extension.tar');
-    git('archive', '--output', archive, commit, 'extension');
+    repositoryGit(ROOT, 'archive', '--output', archive, commit, 'extension');
     execFileSync('tar', ['-xf', archive, '-C', directory]);
     await run({ extensionDir: join(directory, 'extension'), label: `base ${commit.slice(0, 7)}` });
   } finally {
@@ -206,8 +216,10 @@ async function main() {
     const { base, budgetUsd } = comparison;
     const budget = createRunBudget(budgetUsd);
     await withBaseExtension(base, async (baseVersion) => {
-      if (![baseVersion.extensionDir, EXTENSION].every((directory) => budget.canStartRun(defaultModelOf(directory)))) {
-        throw new Error(`USD ${budgetUsd} cannot cover the worst case of one run.`);
+      for (const model of [baseVersion.extensionDir, EXTENSION].map(defaultModelOf)) {
+        if (!budget.canStartRun(model)) {
+          throw new Error(`USD ${budgetUsd} cannot cover one run, which can cost USD ${budget.worstRunUsd(model)}.`);
+        }
       }
       await withExtension({ ...baseVersion, url }, (before) =>
         withExtension({ extensionDir: EXTENSION, label: 'current', url }, (after) =>

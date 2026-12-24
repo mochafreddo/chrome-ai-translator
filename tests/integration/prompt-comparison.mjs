@@ -1,9 +1,11 @@
 import { PROMPT_SAMPLES } from './prompt-samples.mjs';
 
-// USD per million tokens at https://developers.openai.com/api/docs/models/gpt-6-luna on 2026-12-24.
+// Billionths of a USD per token, from https://developers.openai.com/api/docs/models/gpt-6-luna on 2026-12-24.
 // Input is the cache-write rate, the most an input token can cost.
-const PRICES = Object.freeze({ 'gpt-6-luna': Object.freeze({ input: 0.125, output: 0.5 }) });
-const REQUEST_TOKENS = 4096;
+const PRICES = Object.freeze({ 'gpt-6-luna': Object.freeze({ input: 125, output: 500 }) });
+const NANO = 1e9;
+// A token takes at least one byte, so the body's bytes bound its input tokens.
+const REQUEST_LIMIT = Object.freeze({ bodyBytes: 8192, outputTokens: 4096 });
 const REQUESTS_PER_RUN = Object.keys(PROMPT_SAMPLES).length * 2;
 
 export function parseComparison(args) {
@@ -17,26 +19,53 @@ export function parseComparison(args) {
   return { base, budgetUsd };
 }
 
+export const runLimit = (model) => ({ ...REQUEST_LIMIT, model, requests: REQUESTS_PER_RUN });
+
+// This also runs in the extension worker from its source text, so it can use nothing outside itself.
+export function limitRequests(send, limit) {
+  const refusals = [];
+  let sent = 0;
+  return {
+    async fetch(url, init) {
+      const { model, max_output_tokens: outputTokens } = JSON.parse(init.body);
+      const bodyBytes = new TextEncoder().encode(init.body).length;
+      let refusal = '';
+      if (sent === limit.requests) refusal = `more than ${limit.requests} requests`;
+      else if (model !== limit.model) refusal = `model ${model} instead of ${limit.model}`;
+      else if (!(outputTokens <= limit.outputTokens)) refusal = `${outputTokens} output tokens, over ${limit.outputTokens}`;
+      else if (bodyBytes > limit.bodyBytes) refusal = `a body of ${bodyBytes} bytes, over ${limit.bodyBytes}`;
+      if (refusal) {
+        refusals.push(refusal);
+        throw new Error(`Refused before sending: ${refusal}`);
+      }
+      sent += 1;
+      return send(url, init);
+    },
+    report: () => ({ sent, refusals }),
+  };
+}
+
 export function createRunBudget(limitUsd) {
-  let spentUsd = 0;
-  const costUsd = (model, { inputTokens, outputTokens }) => {
+  const limitNano = Math.round(limitUsd * NANO);
+  let spentNano = 0;
+  const costNano = (model, { inputTokens, outputTokens }) => {
     const price = PRICES[model];
     if (!price) throw new Error(`no price recorded for ${model}`);
-    return (inputTokens * price.input + outputTokens * price.output) / 1e6;
+    return inputTokens * price.input + outputTokens * price.output;
   };
-  const worstRequest = { inputTokens: REQUEST_TOKENS, outputTokens: REQUEST_TOKENS };
+  const worstRequestNano = (model) =>
+    costNano(model, { inputTokens: REQUEST_LIMIT.bodyBytes, outputTokens: REQUEST_LIMIT.outputTokens });
+  const worstRunNano = (model) => REQUESTS_PER_RUN * worstRequestNano(model);
   return {
-    spentUsd: () => spentUsd,
-    canStartRun: (model) => spentUsd + REQUESTS_PER_RUN * costUsd(model, worstRequest) <= limitUsd,
-    settleRun(model, { requests, usages }) {
+    spentUsd: () => spentNano / NANO,
+    worstRunUsd: (model) => worstRunNano(model) / NANO,
+    canStartRun: (model) => spentNano + worstRunNano(model) <= limitNano,
+    // A run that broke off cannot say how many requests it sent, so it is charged as a full one.
+    settleRun(model, { sent = REQUESTS_PER_RUN, usages }) {
       const reported = usages.filter(({ inputTokens, outputTokens }) =>
         Number.isInteger(inputTokens) && Number.isInteger(outputTokens));
-      for (const usage of reported) spentUsd += costUsd(model, usage);
-      spentUsd += (requests.length - reported.length) * costUsd(model, worstRequest);
-      if (requests.some(({ maxOutputTokens }) => !(maxOutputTokens <= REQUEST_TOKENS)) ||
-          reported.some(({ inputTokens }) => inputTokens > REQUEST_TOKENS)) {
-        throw new Error(`A request can pass the ${REQUEST_TOKENS} tokens that the budget assumes.`);
-      }
+      for (const usage of reported) spentNano += costNano(model, usage);
+      spentNano += (sent - reported.length) * worstRequestNano(model);
     },
   };
 }

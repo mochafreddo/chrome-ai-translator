@@ -3,8 +3,6 @@ const assert = require('node:assert/strict');
 const promptComparison = () => import('./integration/prompt-comparison.mjs');
 
 const MODEL = 'gpt-6-luna';
-const request = { maxOutputTokens: 4096 };
-const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
 
 exports.name = 'prompt comparison';
 exports.tests = [{
@@ -25,37 +23,70 @@ exports.tests = [{
   name: 'refuses a run whose worst case would pass the budget',
   async fn() {
     const { createRunBudget } = await promptComparison();
-    const nineRepairedSentences = 2 * 9 * 4096 * (0.125 + 0.5) / 1e6;
-    assert.equal(createRunBudget(0.046).canStartRun(MODEL), false);
-    const budget = createRunBudget(0.1);
+    const worstRun = 0.055296;
+    assert.equal(createRunBudget(0.055295).canStartRun(MODEL), false);
+    assert.equal(createRunBudget(worstRun).worstRunUsd(MODEL), worstRun);
+    const budget = createRunBudget(2 * worstRun);
     assert.equal(budget.canStartRun(MODEL), true);
-    const unanswered = { requests: Array(18).fill(request), usages: [] };
-    budget.settleRun(MODEL, unanswered);
-    near(budget.spentUsd(), nineRepairedSentences);
+    budget.settleRun(MODEL, { sent: 18, usages: [] });
+    assert.equal(budget.spentUsd(), worstRun);
     assert.equal(budget.canStartRun(MODEL), true);
-    budget.settleRun(MODEL, unanswered);
-    near(budget.spentUsd(), 2 * nineRepairedSentences);
+    budget.settleRun(MODEL, { sent: 1, usages: [{ inputTokens: 1, outputTokens: 0 }] });
     assert.equal(budget.canStartRun(MODEL), false);
+    assert.throws(() => budget.canStartRun('another-model'), /no price.*another-model/);
   },
 }, {
-  name: 'charges reported tokens, and the worst case for a request without them',
+  name: 'adds up spend without rounding a budget that fits exactly',
+  async fn() {
+    const { createRunBudget } = await promptComparison();
+    const budget = createRunBudget(0.057006);
+    budget.settleRun(MODEL, { sent: 9, usages: Array(9).fill({ inputTokens: 1200, outputTokens: 80 }) });
+    assert.equal(budget.spentUsd(), 0.00171);
+    assert.equal(budget.canStartRun(MODEL), true);
+  },
+}, {
+  name: 'charges reported tokens, and the worst case for a sent request without them',
   async fn() {
     const { createRunBudget } = await promptComparison();
     const budget = createRunBudget(0.1);
-    budget.settleRun(MODEL, { requests: [request, request, request], usages: [
+    budget.settleRun(MODEL, { sent: 4, usages: [
       { inputTokens: 1000, outputTokens: 100 }, { inputTokens: 2000, outputTokens: 50 }, { inputTokens: 1000, outputTokens: null },
     ] });
-    near(budget.spentUsd(), 0.000175 + 0.000275 + 0.00256);
+    assert.equal(budget.spentUsd(), 0.006594);
   },
 }, {
-  name: 'stops when a request is larger than the worst case assumes or its model has no price',
+  name: 'charges a whole run when nobody knows how many requests it sent',
   async fn() {
     const { createRunBudget } = await promptComparison();
-    const usage = { inputTokens: 1000, outputTokens: 100 };
-    for (const [requests, usages] of [[[{ maxOutputTokens: 4097 }], [usage]], [[{}], [usage]],
-      [[request], [{ ...usage, inputTokens: 4097 }]]]) {
-      assert.throws(() => createRunBudget(0.1).settleRun(MODEL, { requests, usages }), /4096 tokens/);
+    const budget = createRunBudget(0.1);
+    budget.settleRun(MODEL, { usages: [] });
+    assert.equal(budget.spentUsd(), 0.055296);
+  },
+}, {
+  name: 'refuses a request the worst case does not cover before sending it',
+  async fn() {
+    const { limitRequests, runLimit } = await promptComparison();
+    const body = { model: MODEL, max_output_tokens: 4096, input: '가' };
+    const ofBytes = (bytes) => ({ ...body, input: '가' + 'a'.repeat(bytes - Buffer.byteLength(JSON.stringify(body))) });
+    const limited = () => {
+      const sent = [];
+      return { sent, ...limitRequests(async (url, init) => { sent.push([url, init]); return 'answer'; }, runLimit(MODEL)) };
+    };
+    for (const [refused, reason] of [[{ ...body, model: 'another-model' }, /another-model/],
+      [{ ...body, max_output_tokens: 4097 }, /4097/], [{ ...body, max_output_tokens: undefined }, /undefined/],
+      [ofBytes(8193), /8193/]]) {
+      const run = limited();
+      await assert.rejects(run.fetch('url', { body: JSON.stringify(refused) }), reason);
+      assert.deepEqual(run.sent, []);
+      assert.equal(run.report().sent, 0);
+      assert.match(run.report().refusals.join(), reason);
     }
-    assert.throws(() => createRunBudget(0.1).canStartRun('another-model'), /no price.*another-model/);
+    const run = limited();
+    const init = { body: JSON.stringify(ofBytes(8192)) };
+    for (let request = 1; request <= 18; request += 1) assert.equal(await run.fetch('url', init), 'answer');
+    assert.deepEqual(run.sent[0], ['url', init]);
+    await assert.rejects(run.fetch('url', init), /18 requests/);
+    assert.equal(run.sent.length, 18);
+    assert.equal(run.report().sent, 18);
   },
 }];
