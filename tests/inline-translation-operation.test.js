@@ -1774,7 +1774,59 @@ exports.tests.push(...[false, true].map(restart => ({
     assert.equal(short.textContent, 'Read this guide');
     assert.equal(long.textContent, 'Read the full instructions');
   },
-})), ...[false, true].map(reset => ({
+})), {
+  name: 'Original text returns when the translation itself hid part of the block',
+  async fn() {
+    const cases = {
+      'a dropped emphasis moves a positional selector': ({ el, text }) => {
+        const words = el('span', text('these instructions.'));
+        const block = el('p', el('em', text('Read ')), words);
+        Object.defineProperty(words, 'computedStyle', {
+          get: () => ({ visibility: block.childNodes.find(node => node.nodeType === 1) === words ? 'hidden' : 'visible' }),
+        });
+        return { block, translate: template => template.replace(/⟦[^⟧]*⟧Read ⟦[^⟧]*⟧/, '읽으세요 ') };
+      },
+      'words enter an empty zero-size element': ({ el, text }) => {
+        const empty = el('span');
+        empty.computedStyle = { fontSize: '0px' };
+        return { block: el('p', text('Read these instructions.'), empty),
+          translate: template => template.replace('Read these instructions.', '읽으세요. ')
+            .replace(/(⟦[^⟧]*OPEN[^⟧]*⟧)/, '$1이 안내를') };
+      },
+      'a dropped emphasis empties a responsive label': ({ el, text }) => {
+        const shown = el('span', el('em', text('these instructions')));
+        shown.setAttribute('class', 'min-[901px]:hidden');
+        const alternative = el('span', text('Long alternative'));
+        alternative.setAttribute('class', 'hidden min-[901px]:inline');
+        alternative.computedStyle = { display: 'none' };
+        return { block: el('p', text('Read '), el('span', shown, alternative)),
+          translate: template => template.replace(/⟦[^⟧]*⟧these instructions⟦[^⟧]*⟧/, '').replace('Read ', '이 안내를 읽으세요 ') };
+      },
+    };
+    for (const [name, create] of Object.entries(cases)) {
+      const f = createOperationFixture();
+      const el = (tag, ...children) => {
+        const node = f.document.createElement(tag);
+        node.replaceChildren(...children);
+        return node;
+      };
+      const { block, translate } = create({ el, text: value => f.document.createTextNode(value) });
+      f.document.body.replaceChildren(block);
+      const original = block.textContent;
+      await f.control('authorize');
+      await f.control('start');
+      const [record] = f.pending[0].message.records;
+      f.pending[0].resolve({ ok: true, results: [{ id: record.id, disposition: 'apply', attemptCount: 1,
+        template: translate(record.template) }] });
+      await flushMicrotasks();
+      assert.equal(f.operation.getStatus().counts.translated, 1, name);
+      assert.notEqual(block.textContent, original, name);
+      await f.control('restore');
+      assert.equal(f.operation.getStatus().pendingRestoreCount || 0, 0, name);
+      assert.equal(block.textContent, original, name);
+    }
+  },
+}, ...[false, true].map(reset => ({
   name: `a responsive block hidden with its page region keeps its translation status until it shows again${
     reset ? ' when its label resets visibility' : ''}`,
   async fn() {

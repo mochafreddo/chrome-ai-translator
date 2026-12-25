@@ -1284,7 +1284,7 @@ exports.tests = [
     },
   },
   {
-    name: 'a translation hidden through a restart waits for Original text and is reused once shown',
+    name: 'a translation hidden through a restart is reused once shown and gives way to Original text while hidden',
     fn() {
       for (const computedStyle of [{ contentVisibility: 'hidden' }, { visibility: 'hidden' }, { visibility: 'collapse' },
         { fontSize: '0px' }]) {
@@ -1309,12 +1309,16 @@ exports.tests = [
         assert.equal(session.progress().counts.translated, 1, label);
         section.computedStyle = computedStyle;
         session.restore();
-        assert.equal(session.pendingRestoreCount, 1, label);
-        assert.equal(paragraph.textContent, '펼치는 글입니다.', label);
-        section.computedStyle = {};
-        session.restore();
         assert.equal(session.pendingRestoreCount, 0, label);
         assert.equal(paragraph.textContent, 'Expandable prose.', label);
+        section.computedStyle = {};
+        session.begin({});
+        scan(root, { session });
+        assert.equal(paragraph.textContent, '펼치는 글입니다.', label);
+        session.stop();
+        section.computedStyle = computedStyle;
+        session.begin({ targetLanguage: 'Japanese' });
+        assert.equal(paragraph.textContent, 'Expandable prose.', `${label} with new settings`);
       }
     },
   },

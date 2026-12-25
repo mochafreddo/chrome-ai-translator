@@ -515,6 +515,11 @@ exports.tests = [
           const codeChildren = [...code.childNodes];
           const contents = document.body.textContent;
           const result = applied ? codec.restoreBlock(parent.snapshot) : codec.applyTranslatedTemplate(parent.snapshot, translated);
+          if (applied && ['code-hidden', 'descendant-hidden'].includes(mutation)) {
+            assert.deepEqual(result, { ok: true }, mutation);
+            assert.equal(label.textContent, 'Step 1');
+            continue;
+          }
           assert.deepEqual(result, { ok: false, errorCode: 'block_changed' }, `${mutation}, applied=${applied}`);
           assert.deepEqual(block.childNodes, outer);
           assert.deepEqual(prose.childNodes, proseChildren);
@@ -648,8 +653,6 @@ exports.tests = [
         ({ button }) => button.setAttribute('type', ''),
         ({ button }) => button.setAttribute('role', 'checkbox'),
         ({ button }) => button.setAttribute('contenteditable', 'true'),
-        ({ button }) => button.setAttribute('hidden', ''),
-        ({ button }) => button.setAttribute('aria-hidden', 'true'),
         ({ button, element }) => button.appendChild(element('input')),
         ({ button, element, text }) => button.appendChild(element('a', text('link'))),
         ({ button }) => button.childNodes[0].setAttribute('tabindex', '0'),
@@ -659,9 +662,13 @@ exports.tests = [
         ({ button }) => button.childNodes[0].setAttribute('onkeydown', 'void 0'),
         ({ button }) => { button.childNodes[0].onclick = () => {}; },
         ({ button }) => button.childNodes[0].setAttribute('data-as', 'p'),
+      ];
+      const hidings = [
+        ({ button }) => button.setAttribute('hidden', ''),
+        ({ button }) => button.setAttribute('aria-hidden', 'true'),
         ({ button }) => button.childNodes[0].setAttribute('hidden', ''),
       ];
-      for (const change of changes) {
+      for (const change of [...changes, ...hidings]) {
         const unsafe = make();
         change(unsafe);
         assertReaderFacingUnsupported(codec.serializeBlock(unsafe.block));
@@ -674,6 +681,10 @@ exports.tests = [
           const before = [...fixture.block.childNodes];
           const result = applied ? codec.restoreBlock(serialized.snapshot) :
             codec.applyTranslatedTemplate(serialized.snapshot, serialized.template);
+          if (applied && hidings.includes(change)) {
+            assert.deepEqual(result, { ok: true });
+            continue;
+          }
           assert.deepEqual(result, { ok: false, errorCode: 'block_changed' });
           assert.deepEqual(fixture.block.childNodes, before);
         }
@@ -983,8 +994,9 @@ exports.tests = [
           const before = block.textContent;
           const result = stage === 'serialize' ? codec.serializeBlock(block) :
             stage === 'apply' ? codec.applyTranslatedTemplate(snapshot, '도입부.') : codec.restoreBlock(snapshot);
-          assert.equal(result.ok, false, `${stage} ${change}`);
-          assert.equal(block.textContent, before);
+          const restored = stage === 'restore' && change === 'hidden';
+          assert.equal(result.ok, restored, `${stage} ${change}`);
+          assert.equal(block.textContent, restored ? 'Introduction.Reply.' : before);
         }
       }
     },
@@ -1055,8 +1067,12 @@ exports.tests = [
           const contents = block.textContent;
           const result = applied ? codec.restoreBlock(parent.snapshot) :
             codec.applyTranslatedTemplate(parent.snapshot, '1단계');
-          const errorCode = applied && mutation === 'hidden' ? 'restore_hidden' : 'block_changed';
-          assert.deepEqual(result, { ok: false, errorCode }, `${mutation}, applied=${applied}`);
+          if (applied && mutation === 'hidden') {
+            assert.deepEqual(result, { ok: true });
+            assert.equal(wrapper.childNodes[0].nodeValue, 'Step 1');
+            continue;
+          }
+          assert.deepEqual(result, { ok: false, errorCode: 'block_changed' }, `${mutation}, applied=${applied}`);
           assert.deepEqual(block.childNodes, graph);
           assert.equal(block.textContent, contents);
         }
@@ -2708,48 +2724,208 @@ exports.tests = [
     },
   },
   {
-    name: 'hiding content kept as one unit defers Original text until it shows again',
+    name: 'restores the original at once while the block, an ancestor or its content is hidden',
     fn() {
-      for (const [tag, href] of [['code'], ['a', '/api']]) {
-        for (const place of ['unit', 'block']) {
-          for (const concealed of [{ visibility: 'hidden' }, { visibility: 'collapse' }, { fontSize: '0px' }]) {
-            const label = `${JSON.stringify(concealed)} on the ${place} with ${tag}`;
-            const { document, element, text } = createTestDocument();
-            const unit = element(tag, element('span', text('GPT-5.5')));
-            if (href) unit.setAttribute('href', href);
-            const block = element('p', element('em', text('Read')), text(' '), unit);
-            document.body.appendChild(block);
-            const serialized = codec.serializeBlock(block);
-            assert.equal(serialized.ok, true, label);
-            const translated = serialized.template.replace('Read', '읽기');
-            assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, translated).ok, true, label);
-            const target = place === 'unit' ? unit : block;
-            target.computedStyle = concealed;
-            assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: false, errorCode: 'restore_hidden' }, label);
-            target.computedStyle = {};
-            assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true }, label);
-            assert.equal(block.textContent, 'Read GPT-5.5', label);
-          }
+      const style = computedStyle => node => { node.computedStyle = computedStyle; };
+      const hidings = {
+        hidden: node => { node.hidden = true; node.setAttribute('hidden', ''); },
+        display: style({ display: 'none' }),
+        opacity: style({ opacity: '0' }),
+        'visibility: hidden': style({ visibility: 'hidden' }),
+        'visibility: collapse': style({ visibility: 'collapse' }),
+        'font-size': style({ fontSize: '0px' }),
+        'content-visibility': style({ contentVisibility: 'hidden', display: 'inline-block' }),
+        'empty inset': style({ clipPath: 'inset(50%)' }),
+        circle: style({ clipPath: 'circle(0px at 50% 50%)' }),
+      };
+      for (const [name, hide] of Object.entries(hidings)) {
+        for (const place of ['ancestor', 'block', 'emphasis', 'code', 'inside code', 'inside a protected link',
+          'button', 'decoration']) {
+          const { document, element, text } = createTestDocument();
+          const nodes = { emphasis: element('em', text('Read')), 'inside code': element('span', element('b', text('GPT-5.5'))),
+            'inside a protected link': element('span', text('GPT-4.1')), button: element('button', text('Continue')),
+            decoration: element('span', text('·')) };
+          nodes.code = element('code', nodes['inside code']);
+          const link = element('a', nodes['inside a protected link']);
+          link.setAttribute('href', '/api');
+          nodes.button.setAttribute('type', 'button');
+          nodes.decoration.setAttribute('aria-hidden', 'true');
+          nodes.block = element('p', nodes.emphasis, text(' the guide '), nodes.code, link, nodes.button, nodes.decoration);
+          nodes.ancestor = element('section', nodes.block);
+          document.body.appendChild(nodes.ancestor);
+          const original = [...nodes.block.childNodes];
+          const words = nodes.block.textContent;
+          const { snapshot, template } = codec.serializeBlock(nodes.block);
+          assert.equal(codec.applyTranslatedTemplate(snapshot, template.replace(' the guide ', ' 안내서 ')).ok, true);
+          assert.notEqual(nodes.block.textContent, words);
+          hide(nodes[place]);
+          assert.deepEqual(codec.restoreBlock(snapshot), { ok: true }, `${name} on ${place}`);
+          assert.equal(nodes.block.textContent, words);
+          assert.deepEqual(nodes.block.childNodes, original);
         }
       }
     },
   },
   {
-    name: 'an empty zero-size element does not turn a page change into a hidden restoration',
+    name: 'restores the original while an attribute hides a part whose attributes are limited',
     fn() {
-      const { document, element, text } = createTestDocument();
-      const empty = element('span');
-      empty.computedStyle = { fontSize: '0px' };
-      const button = element('button', text('Continue'));
-      button.setAttribute('type', 'button');
-      const block = element('p', text('Read '), empty, button);
-      document.body.appendChild(block);
-      const serialized = codec.serializeBlock(block);
-      assert.equal(serialized.ok, true);
-      const translated = serialized.template.replace('Read', '읽기');
-      assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, translated).ok, true);
-      button.setAttribute('type', 'submit');
-      assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: false, errorCode: 'block_changed' });
+      const skill = part => () => {
+        const { block, first } = createPrydwenSkillFixture();
+        return { block, target: first[part], source: 'Cast ' };
+      };
+      const label = hiddenClass => () => {
+        const { document, element, text } = createTestDocument();
+        const long = element('span', text('Documentation'));
+        const short = element('span', text('Docs'));
+        long.setAttribute('class', 'hidden md:inline');
+        short.setAttribute('class', 'md:hidden');
+        long.computedStyle = { display: 'none' };
+        const block = element('p', text('Read '), element('span', long, short));
+        document.body.appendChild(block);
+        return { block, target: [long, short].find(node => node.getAttribute('class') === hiddenClass), source: 'Read' };
+      };
+      const cases = {
+        'skill group': skill('node'), 'skill row': skill('group'), 'skill name': skill('label'), 'skill icon': skill('image'),
+        'recipe text': () => { const { block, prose } = createMiseRecipeFixture(); return { block, target: prose, source: 'Step 1' }; },
+        'cell wrapper': () => {
+          const { document, element, text } = createTestDocument();
+          const target = element('div', text('Whole cell prose.'));
+          const block = element('td', target);
+          document.body.appendChild(block);
+          return { block, target, source: 'Whole cell prose.' };
+        },
+        'hidden responsive label': label('hidden md:inline'), 'visible responsive label': label('md:hidden'),
+        'heading icon': () => {
+          const { document, element, text } = createTestDocument();
+          const target = element('svg', element('path'), text('·'));
+          target.setAttribute('aria-hidden', 'true');
+          const button = element('button', target);
+          for (const [name, value] of Object.entries({ type: 'button', 'data-anchor-id': 'setup', 'aria-label': 'Copy link' })) {
+            button.setAttribute(name, value);
+          }
+          const block = element('h2', text('Setup'), button);
+          block.setAttribute('id', 'setup');
+          document.body.appendChild(block);
+          return { block, target, source: 'Setup' };
+        },
+      };
+      for (const [name, create] of Object.entries(cases)) {
+        for (const [attribute, value] of [['hidden', ''], ['aria-hidden', 'true'], ['style', 'display: none']]) {
+          const { block, target, source } = create();
+          const original = block.textContent;
+          const { snapshot, template } = codec.serializeBlock(block);
+          assert.equal(codec.applyTranslatedTemplate(snapshot, template.replace(source, '번역문')).ok, true);
+          target.setAttribute(attribute, value);
+          if (attribute === 'style') target.computedStyle = { display: 'none' };
+          assert.deepEqual(codec.restoreBlock(snapshot), { ok: true }, `${attribute} on ${name}`);
+          assert.equal(block.textContent, original);
+        }
+      }
+    },
+  },
+  {
+    name: 'a responsive label is judged by the original content that a restore puts back',
+    fn() {
+      const create = () => {
+        const { document, element, text } = createTestDocument();
+        const emphasis = element('strong', text('Docs'));
+        const short = element('span', emphasis);
+        const long = element('span', text('Documentation'));
+        short.setAttribute('class', 'md:hidden');
+        long.setAttribute('class', 'hidden md:inline');
+        long.computedStyle = { display: 'none' };
+        const block = element('p', text('Read the '), element('span', short, long));
+        document.body.appendChild(block);
+        const { snapshot, template } = codec.serializeBlock(block);
+        return { block, emphasis, snapshot, template, original: block.textContent };
+      };
+      const dropEmphasis = template => template.replace(/⟦[^⟧]*⟧Docs⟦[^⟧]*⟧/, '문서');
+      for (const [name, value] of [[], ['onkeydown', 'void 0'], ['role', 'link'], ['tabindex', '-1'], ['aria-label', 'Docs']]) {
+        const { block, emphasis, original, snapshot, template } = create();
+        assert.equal(codec.applyTranslatedTemplate(snapshot, dropEmphasis(template)).ok, true);
+        assert.equal(emphasis.isConnected, false);
+        if (name) emphasis.setAttribute(name, value);
+        assert.deepEqual(codec.restoreBlock(snapshot), name ? { ok: false, errorCode: 'block_changed' } : { ok: true }, name);
+        assert.equal(block.textContent === original, !name);
+      }
+    },
+  },
+  {
+    name: 'a skill group the page laid out differently is not overwritten',
+    fn() {
+      for (const display of ['inline', 'block', 'grid']) {
+        const { block, first } = createPrydwenSkillFixture();
+        const { snapshot, template } = codec.serializeBlock(block);
+        assert.equal(codec.applyTranslatedTemplate(snapshot, template.replace('Cast ', '시전 ')).ok, true);
+        const contents = block.textContent;
+        first.group.computedStyle = { display };
+        assert.deepEqual(codec.restoreBlock(snapshot), { ok: false, errorCode: 'block_changed' }, display);
+        assert.equal(block.textContent, contents);
+      }
+    },
+  },
+  {
+    name: 'restores a table cell whose only DIV carried aria-hidden before translation',
+    fn() {
+      for (const tag of ['td', 'th']) {
+        const { document, element, text } = createTestDocument();
+        const wrapper = element('div', text('Read the full instructions.'));
+        wrapper.setAttribute('aria-hidden', 'false');
+        const cell = element(tag, wrapper);
+        document.body.appendChild(cell);
+        const { snapshot, template } = codec.serializeBlock(cell);
+        assert.equal(codec.applyTranslatedTemplate(snapshot, template.replace('Read the full instructions.', '설명을 모두 읽으세요.')).ok, true);
+        assert.deepEqual(codec.restoreBlock(snapshot), { ok: true });
+        assert.equal(cell.textContent, 'Read the full instructions.');
+      }
+    },
+  },
+  {
+    name: 'an emphasis the page made editable or interactive after translation dropped it is not put back',
+    fn() {
+      for (const [attribute, value] of [['contenteditable', 'true'], ['onclick', 'open()']]) {
+        for (const hidden of [false, true]) {
+          const { document, element, text } = createTestDocument();
+          const emphasis = element('em', text('carefully'));
+          const block = element('p', text('Read '), emphasis, text(' first.'));
+          document.body.appendChild(block);
+          const { snapshot } = codec.serializeBlock(block);
+          assert.equal(codec.applyTranslatedTemplate(snapshot, '먼저 꼼꼼히 읽으세요.').ok, true);
+          assert.equal(emphasis.isConnected, false);
+          if (hidden) block.computedStyle = { display: 'none' };
+          emphasis.setAttribute(attribute, value);
+          assert.deepEqual(codec.restoreBlock(snapshot), { ok: false, errorCode: 'block_changed' }, `${attribute}, hidden=${hidden}`);
+          assert.equal(block.textContent, '먼저 꼼꼼히 읽으세요.');
+        }
+      }
+    },
+  },
+  {
+    name: 'a page change is not overwritten whether the block is hidden or visible',
+    fn() {
+      for (const hidden of [false, true]) {
+        for (const [name, change] of Object.entries({
+          text: ({ block }) => { block.childNodes[0].nodeValue = 'Page edit '; },
+          structure: ({ block, button }) => block.insertBefore(button, block.childNodes[0]),
+          editor: ({ block }) => block.setAttribute('contenteditable', 'true'),
+          control: ({ button }) => button.setAttribute('type', 'submit'),
+        })) {
+          const { document, element, text } = createTestDocument();
+          const button = element('button', text('Continue'));
+          button.setAttribute('type', 'button');
+          const empty = element('span');
+          empty.computedStyle = { fontSize: '0px' };
+          const block = element('p', text('Read '), empty, button);
+          document.body.appendChild(block);
+          const { snapshot, template } = codec.serializeBlock(block);
+          assert.equal(codec.applyTranslatedTemplate(snapshot, template.replace('Read', '읽기')).ok, true);
+          if (hidden) block.computedStyle = { display: 'none' };
+          change({ block, button });
+          const contents = block.textContent;
+          assert.deepEqual(codec.restoreBlock(snapshot), { ok: false, errorCode: 'block_changed' }, `${name}, hidden=${hidden}`);
+          assert.equal(block.textContent, contents);
+        }
+      }
     },
   },
   {
@@ -2801,42 +2977,6 @@ exports.tests = [
       assert.equal(codec.isEffectivelyEditable(styledEditor), true);
       assert.equal(codec.isEffectivelyEditable(readOnly), false);
       assert.equal(codec.isInsideEditor(readOnly, document.body), true);
-    },
-  },
-  {
-    name: 'restoration waits only for the hidden states it recognizes today',
-    fn() {
-      const style = computedStyle => node => { node.computedStyle = computedStyle; };
-      for (const [label, hide, self, ancestor] of [
-        ['hidden', node => node.setAttribute('hidden', ''), 'restore_hidden', 'restore_hidden'],
-        ['aria-hidden', node => node.setAttribute('aria-hidden', 'TRUE'), 'restore_hidden', 'restore_hidden'],
-        ['display', style({ display: 'none' }), 'restore_hidden', 'restore_hidden'],
-        ['opacity', style({ opacity: '0' }), 'restore_hidden', 'restore_hidden'],
-        ['content-visibility', style({ contentVisibility: 'hidden' }), 'restore_hidden', 'restore_hidden'],
-        ['ineffective content-visibility', style({ contentVisibility: 'hidden', display: 'contents' }), 'restored', 'restored'],
-        ['visibility: hidden', style({ visibility: 'hidden' }), 'restore_hidden', 'restore_hidden'],
-        ['visibility: collapse', style({ visibility: 'collapse' }), 'restore_hidden', 'restore_hidden'],
-        ['font-size', style({ fontSize: '0px' }), 'restore_hidden', 'restore_hidden'],
-        ['empty inset', style({ clipPath: 'inset(50%)' }), 'restore_hidden', 'restore_hidden'],
-        ['rounded inset', style({ clipPath: 'inset(0px round 8px)' }), 'restored', 'restored'],
-        ['circle', style({ clipPath: 'circle(0px at 50% 50%)' }), 'restore_hidden', 'restored'],
-      ]) {
-        for (const [place, expected] of [['self', self], ['ancestor', ancestor]]) {
-          const { document, block, serialized } = createReasoningFixture();
-          const section = document.createElement('section');
-          document.body.appendChild(section);
-          section.appendChild(block);
-          assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, serialized.template).ok, true);
-          hide(place === 'self' ? block : section);
-          const result = codec.restoreBlock(serialized.snapshot);
-          assert.equal(result.ok ? 'restored' : result.errorCode, expected, `${label} on ${place}`);
-        }
-      }
-      const { document, block, serialized } = createReasoningFixture();
-      document.body.computedStyle = { visibility: 'hidden', fontSize: '0px' };
-      block.computedStyle = { visibility: 'visible', fontSize: '16px' };
-      assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, serialized.template).ok, true);
-      assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true });
     },
   },
   {
@@ -2899,30 +3039,6 @@ exports.tests = [
       assert.equal(codec.serializeBlock(block).ok, true);
       wrapper.computedStyle = { clipPath: 'inset(0px round 8px)' };
       assert.deepEqual(codec.serializeBlock(block), unsupportedBlock('hidden_content', 'DIV'));
-      const { strong, serialized } = createReasoningFixture();
-      assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, serialized.template).ok, true);
-      strong.computedStyle = { clipPath: 'inset(0px 5% 0px 0px)' };
-      assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: false, errorCode: 'restore_hidden' });
-      strong.computedStyle = {};
-      assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true });
-    },
-  },
-  {
-    name: 'restores the original once an emptying clip on the block or an ancestor is gone',
-    fn() {
-      for (const place of ['self', 'ancestor']) {
-        const { document, block, serialized } = createReasoningFixture();
-        const original = block.textContent;
-        const translated = serialized.template.replace('use internal reasoning tokens', '내부 추론 토큰을 사용합니다');
-        assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, translated).ok, true);
-        const clipped = place === 'self' ? block : document.body;
-        clipped.computedStyle = { clipPath: 'inset(50%)' };
-        assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: false, errorCode: 'restore_hidden' }, place);
-        assert.match(block.textContent, /내부 추론/, place);
-        clipped.computedStyle = { clipPath: 'none' };
-        assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true }, place);
-        assert.equal(block.textContent, original, place);
-      }
     },
   },
   {

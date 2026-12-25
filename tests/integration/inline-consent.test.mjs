@@ -158,6 +158,7 @@ async function main() {
   assert.deepEqual(scrollports, ['auto', 'scroll'].map(overflow => ({ overflow, partial: true, hidden: true })),
     'Each scrollport must partially expose the first line and hide the next paragraph');
   initial = await ctx.page.evaluate('document.querySelector("main").textContent');
+  const initialHtml = await ctx.page.evaluate('document.querySelector("main").innerHTML');
   const currentPanel = await ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
   const panel = await ctx.attach(currentPanel.id);
   assert.ok(await until(() => panel.evaluate("!document.getElementById('btnInlineTranslate').disabled"), 10000, 100),
@@ -248,9 +249,29 @@ async function main() {
   await panel.evaluate("document.getElementById('btnInlineTranslate').click()");
   assert.ok(await until(() => panel.evaluate("document.getElementById('inlineStatus').textContent.includes('translation on')"), 5000, 100),
     'Panel starts a new Operation');
+  const hiddenTranslations = await ctx.page.evaluate(`(() => {
+    const styles = ['display:none', 'visibility:hidden', 'visibility:collapse', 'opacity:0', 'font-size:0',
+      'content-visibility:hidden', 'clip-path:inset(50%)', 'clip-path:circle(0)'];
+    const translated = [...document.querySelectorAll('main p')].filter(p => p.textContent.startsWith('모의 응답입니다.'));
+    globalThis.hiddenForRestore = translated.map((p, index) => {
+      const target = index % 2 || p.parentElement.matches('main') ? p : p.parentElement;
+      const before = target.getAttribute('style');
+      target.setAttribute('style', (before ? before + ';' : '') + styles[index % styles.length]);
+      return { target, before };
+    });
+    return translated.length;
+  })()`);
+  assert.ok(hiddenTranslations >= 8, 'Every hiding style covers a translated paragraph');
   await panel.evaluate("document.getElementById('btnInlineRestore').click()");
   assert.ok(await until(() => ctx.page.evaluate('document.querySelector("main").textContent')
-    .then(text => text === initial), 5000, 100), 'Original text restores the article');
+    .then(text => text === initial), 5000, 100), 'Original text restores the article while translated paragraphs are hidden');
+  assert.equal(await panel.evaluate("document.getElementById('inlineStatus').textContent.includes('awaiting')"), false,
+    'No hidden paragraph is left waiting');
+  await ctx.page.evaluate(`for (const { target, before } of globalThis.hiddenForRestore.reverse()) {
+    if (before === null) target.removeAttribute('style'); else target.setAttribute('style', before);
+  }`);
+  assert.equal(await ctx.page.evaluate('document.querySelector("main").innerHTML'), initialHtml, 'The restored HTML matches the original');
+  console.log('PASS inline consent - Original text returns while translated paragraphs are hidden');
   assert.equal(await worker.evaluate(`globalThis.endedOperations.length === 2 &&
     globalThis.endedOperations.every(Number.isSafeInteger) &&
     globalThis.endedOperations[0] < globalThis.endedOperations[1]`), true,
