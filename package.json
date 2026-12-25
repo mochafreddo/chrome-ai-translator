@@ -1,4 +1,5 @@
 {
+  "name": "chrome-ai-translator",
   "private": true,
   "scripts": {
     "lint": "eslint extension scripts tests eslint.config.mjs --max-warnings 0",
