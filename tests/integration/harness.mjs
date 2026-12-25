@@ -27,12 +27,15 @@ export const createBrowserSessionId = prefix => `${prefix}-${randomUUID().slice(
 
 export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Polls until the predicate holds. Returns false on timeout rather than throwing, so a
-// caller can report the state it settled in instead of a stack trace.
+// Polls until the predicate returns something truthy, and returns that. Returns false on
+// timeout rather than throwing, so a caller can report the state it settled in instead of a
+// stack trace. Use the returned target instead of looking it up again: Chrome can report an
+// empty URL for a moment while a new tab opens.
 export async function until(predicate, timeoutMs, stepMs = 1000) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    if (await predicate()) return true;
+    const found = await predicate();
+    if (found) return found;
     if (Date.now() >= deadline) return false;
     await wait(stepMs);
   }

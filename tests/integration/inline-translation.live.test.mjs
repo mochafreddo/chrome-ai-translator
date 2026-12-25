@@ -104,8 +104,7 @@ async function main() {
         triggered.__error || (triggered.__timeout ? 'no response' : ''));
 
       const panelUrl = `chrome-extension://${ctx.extension.id}/sidepanel.html`;
-      await until(() => ctx.findTarget(target => target.url === panelUrl), 10000, 100);
-      const panelTarget = await ctx.findTarget((target) => target.url === panelUrl);
+      const panelTarget = await until(() => ctx.findTarget(target => target.url === panelUrl), 10000, 100);
       if (!check('side panel is open to drive the controls from', Boolean(panelTarget))) return;
       const panel = await ctx.attach(panelTarget.id);
       if (!check('Inline controls finish initialization', await until(

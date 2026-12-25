@@ -119,8 +119,7 @@ async function main() {
   const tabTarget = targets.targetInfos.find(target => target.url === fixture.url);
   const triggered = await ctx.cdp.send('Extensions.triggerAction', { id: ctx.extension.id, targetId: tabTarget.targetId });
   if (!check('toolbar opens translation entry', !triggered.__error && !triggered.__timeout)) return;
-  await until(() => ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`), 10000, 200);
-  const panelTarget = await ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
+  const panelTarget = await until(() => ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`), 10000, 200);
   if (!check('side panel is available', Boolean(panelTarget))) return;
   const panel = await ctx.attach(panelTarget.id);
   {
