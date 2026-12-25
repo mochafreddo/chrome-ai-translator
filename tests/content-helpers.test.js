@@ -338,10 +338,12 @@ exports.tests = [
 exports.tests.push(
   ...[
     ['hidden attribute', node => node.setAttribute('hidden', '')],
+    ['aria-hidden', node => node.setAttribute('aria-hidden', 'true')],
     ['editable', node => node.setAttribute('contenteditable', 'true')],
     ['navigation', node => node.setAttribute('role', 'navigation')],
     ['action', node => node.setAttribute('onclick', 'pageAction()')],
     ['computed hidden', node => { node.computedStyle = { visibility: 'hidden' }; }],
+    ['transparent', node => { node.computedStyle = { opacity: '0' }; }],
   ].map(([reason, exclude]) => ({
     name: `Inline Start excludes ${reason} article ancestors before reading their text`,
     async fn() {

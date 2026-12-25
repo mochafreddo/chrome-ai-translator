@@ -2860,6 +2860,7 @@ exports.tests = [
       for (const value of ['true', '', 'plaintext-only']) {
         editor.setAttribute('contenteditable', value);
         assert.deepEqual([codec.isEffectivelyEditable(block), codec.isInsideEditor(block, root)], [true, true], value);
+        assert.deepEqual(codec.serializeBlock(block), unsupportedBlock('editable_content', 'P'), value);
       }
       island.setAttribute('contenteditable', 'FALSE');
       assert.equal(codec.isEffectivelyEditable(block), false);
