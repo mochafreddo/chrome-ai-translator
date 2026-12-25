@@ -136,4 +136,66 @@ exports.tests = [{
       }
     }
   },
+}, {
+  name: 'a percentage inset that hides all of a paragraph keeps it out of requests and counts',
+  fn() {
+    const rect = (left, top, right, bottom) => ({ left, top, right, bottom, width: right - left, height: bottom - top });
+    const fixture = (own, ancestor, fragments = [rect(10, 20, 60, 40)]) => {
+      const { document, element, text } = createTestDocument();
+      const paragraph = element('p', text('Short prose.'));
+      paragraph.computedStyle = own;
+      paragraph.rect = rect(10, 20, 410, 40);
+      const box = element('section', paragraph);
+      box.computedStyle = ancestor;
+      box.rect = rect(10, 20, 410, 220);
+      document.body.appendChild(box);
+      document.documentElement = { clientWidth: 500, clientHeight: 300 };
+      let rangeReads = 0;
+      document.createRange = () => ({
+        selectNodeContents() {},
+        getBoundingClientRect: () => fragments[0],
+        getClientRects() { rangeReads += 1; return fragments; },
+      });
+      const session = createInlineTranslationSession();
+      session.begin({});
+      const viewport = createInlineViewport({ session, platform: {
+        document, HTMLElement: box.constructor,
+        window: { innerWidth: 500, innerHeight: 300, getComputedStyle: document.defaultView.getComputedStyle,
+          addEventListener() {}, removeEventListener() {} },
+        MutationObserver: class { observe() {} disconnect() {} },
+      } });
+      session.selectRoot(document.body, viewport.isEligibleElement);
+      viewport.start(document.body);
+      const { pending, unsupported } = session.progress().counts;
+      return { session, paragraph, box, pending, unsupported, get rangeReads() { return rangeReads; } };
+    };
+    for (const [own, ancestor, pending, fragments] of [
+      ['inset(0px 0px 0px 90%)', 'none', 0],
+      ['none', 'inset(0px 0px 0px 90%)', 0],
+      ['none', 'inset(50% 0px 0px)', 0],
+      ['inset(0px 90% 0px 0px)', 'inset(0px 0px 0px 11%)', 0],
+      ['inset(0px round 8px)', 'none', 1],
+      ['inset(0px 5% 0px 0px)', 'inset(0px round 8px)', 1],
+      ['inset(0px 0px 0px 10%)', 'none', 1],
+      ['inset(0px 0px 0px 90%)', 'none', 1, [rect(10, 20, 60, 30), rect(380, 30, 400, 40)]],
+      ['inset(0px)', 'none', 0, [rect(420, 20, 470, 40)]],
+      ['inset(0px -20%)', 'none', 1, [rect(420, 20, 470, 40)]],
+    ]) {
+      const label = `${own} in ${ancestor}`;
+      const f = fixture({ clipPath: own }, { clipPath: ancestor }, fragments);
+      assert.deepEqual([f.pending, f.unsupported], [pending, 0], label);
+      if (pending) assert.deepEqual(f.session.takeBatch().map(({ template }) => template), ['Short prose.'], label);
+    }
+    const boxless = fixture({}, { clipPath: 'inset(0px 0px 0px 90%)', display: 'contents' });
+    assert.equal(boxless.pending, 1);
+    assert.equal(boxless.rangeReads, 0);
+    assert.equal(fixture({}, { clipPath: 'none' }).rangeReads, 0);
+    for (const place of ['paragraph', 'box']) {
+      const queued = fixture({}, {});
+      queued[place].computedStyle = { clipPath: 'inset(0px 0px 0px 90%)' };
+      assert.deepEqual(queued.session.takeBatch(), [], `${place} clipped before submission`);
+    }
+    const fixed = fixture({ position: 'fixed' }, { clipPath: 'inset(0px 0px 0px 90%)' });
+    assert.equal(fixed.pending, 0, 'a clip-path also covers positioned descendants');
+  },
 }];

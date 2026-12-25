@@ -34,8 +34,8 @@
     let orderNextSweep = false;
     let revisitAll = false;
     let revisitAfterSweep = false;
-    let revisitTargets = new Set();
-    let nextRevisitTargets = new Set();
+    const revisitTargets = new Set();
+    const nextRevisitTargets = new Set();
     let timer = null;
     let observer = null;
     let scrollTargets = [];
@@ -156,12 +156,21 @@
       return textNode.parentElement ? getInlineElementRect(textNode.parentElement, reads) : null;
     }
 
-    function getAncestorOverflowClip(parent, reads, viewport) {
+    function getAncestorClip(parent, reads, viewport) {
       const { documentElement, body, scrollingElement } = platform.document;
       let clip = null;
       for (let el = parent; el; el = el.parentElement) {
         if (!(el instanceof platform.HTMLElement)) continue;
         const style = getInlineStyle(el, reads);
+        const inset = inlineBlockCodec.getPartialInset(style);
+        if (inset) {
+          const rect = getInlineElementRect(el, reads);
+          clip ??= { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
+          clip.left = Math.max(clip.left, rect.left + rect.width * inset.left / 100);
+          clip.right = Math.min(clip.right, rect.right - rect.width * inset.right / 100);
+          clip.top = Math.max(clip.top, rect.top + rect.height * inset.top / 100);
+          clip.bottom = Math.min(clip.bottom, rect.bottom - rect.height * inset.bottom / 100);
+        }
         const overflowX = style.overflowX || style.overflow;
         const overflowY = style.overflowY || style.overflow;
         const rootStyle = viewport && el === body ? getInlineStyle(documentElement, reads) : null;
@@ -217,10 +226,17 @@
 
     function isEligibleElement(parent, reads) {
       if (!parent || inlineBlockCodec.isInsideEditor(parent, root)) return false;
+      const readStyle = node => getInlineStyle(node, reads);
+      if (inlineBlockCodec.hidesDirectText(parent, readStyle)) return false;
+      let concealed = false;
       for (let element = parent; element; element = element.parentElement) {
         if (isInlineTranslationExcludedElement(element) || isElementHidden(element, parent, reads)) return false;
+        concealed ||= inlineBlockCodec.hasHiddenVisibility(element, readStyle);
       }
-      return !inlineBlockCodec.hidesDirectText(parent, node => getInlineStyle(node, reads));
+      if (!concealed) return true;
+      // The block's own clip is left to the structure check, which reports it.
+      const block = findInlineSemanticBlock(parent, root);
+      return !inlineBlockCodec.isInsideUnknownClip(block || parent, readStyle);
     }
 
     function isGitHubIssueUiRow(block) {
@@ -247,7 +263,7 @@
 
     function isVisibleCandidate(textNode, reads, viewport = null) {
       if (!isEligibleElement(textNode?.parentElement, reads)) return false;
-      const clip = getAncestorOverflowClip(textNode.parentElement, reads, viewport);
+      const clip = getAncestorClip(textNode.parentElement, reads, viewport);
       if (clip) return hasVisibleTextFragment(textNode, clip, viewport);
       return !viewport || isInlineRectInViewport(getInlineTextNodeRect(textNode, reads), viewport);
     }
@@ -300,7 +316,9 @@
           (inlineBlockCodec.isEffectivelyEditable(node) || isElementHidden(node, null, reads));
         const style = reads.styles.get(node);
         const concealsText = inlineBlockCodec.hasHiddenVisibility(node, () => style);
-        if (style && !concealsText) session.observeResponsiveLabel?.(node, style.display);
+        if (style && !concealsText) {
+          session.observeResponsiveLabel?.(node, style.display, label => getInlineStyle(label, reads));
+        }
         if (skipSubtree) {
           if (!withoutProse.size) continue;
           const block = findInlineSemanticBlock(node, root);
@@ -379,6 +397,10 @@
         session.admit(block, revisit, candidate, readStyle);
       }
       if (!isCurrent()) return;
+      if (!scanStack) {
+        revisitAll = revisitAfterSweep;
+        revisitTargets.clear();
+      }
       if (blocks.size && orderAfterAttributeChange) session.orderPending?.();
       const mutations = observer?.takeRecords?.();
       if (mutations?.length) onMutation(mutations);
@@ -390,10 +412,10 @@
         const startOver = rescanAfterCurrentSweep || revisitAfterSweep;
         if (scanStack && !startOver) rescan();
         else {
-          revisitAll = revisitAfterSweep;
+          revisitAll ||= revisitAfterSweep;
           revisitAfterSweep = false;
-          revisitTargets = nextRevisitTargets;
-          nextRevisitTargets = new Set();
+          for (const target of nextRevisitTargets) revisitTargets.add(target);
+          nextRevisitTargets.clear();
           if (startOver) {
             scanStack = null;
             rescanAfterCurrentSweep = false;

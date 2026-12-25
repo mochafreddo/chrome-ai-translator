@@ -469,17 +469,45 @@
       getAttribute(node, 'aria-hidden').toLowerCase() === 'true';
   }
 
-  function judgeInsetClip(clipPath) {
+  function isLegacyClip(value) {
+    const clip = String(value || '').toLowerCase();
+    return Boolean(clip) && clip !== 'auto' && !/^rect\(auto(?:,\s*auto){3}\)$/.test(clip);
+  }
+
+  function parseInsetSides(clipPath) {
     const inset = /^inset\(([^()]*)\)(?: border-box)?$/.exec(clipPath)?.[1];
-    if (!inset) return 'unknown';
+    if (!inset) return null;
     const sides = inset.split(' round ')[0].trim().split(/\s+/);
-    if (sides.length > 4 || !sides.every(side => /^(?:-?\d*\.?\d+%|0(?:px)?)$/.test(side))) {
-      return 'unknown';
-    }
+    if (sides.length > 4 || !sides.every(side => /^(?:-?\d*\.?\d+%|0(?:px)?)$/.test(side))) return null;
     const [top, right = top, bottom = top, left = right] = sides.map(Number.parseFloat);
-    if (top + bottom >= 100 || left + right >= 100) return 'empty';
+    return { top, right, bottom, left };
+  }
+
+  function judgeInsetClip(clipPath) {
+    const sides = parseInsetSides(clipPath);
+    if (!sides) return 'unknown';
+    if (sides.top + sides.bottom >= 100 || sides.left + sides.right >= 100) return 'empty';
     // A negative side can leave an area that lies wholly outside the box.
-    return [top, right, bottom, left].every(side => side < 100) ? 'partial' : 'unknown';
+    return Object.values(sides).every(side => side < 100) ? 'partial' : 'unknown';
+  }
+
+  function getPartialInset(style) {
+    if (style.display === 'contents' || judgeInsetClip(style.clipPath) !== 'partial') return null;
+    return parseInsetSides(style.clipPath);
+  }
+
+  function hasUnknownClip(node, readStyle) {
+    const style = readStyle(node);
+    if (!style || style.display === 'contents') return false;
+    if (/^(?:absolute|fixed)$/.test(style.position) && isLegacyClip(style.clip)) return true;
+    return Boolean(style.clipPath) && style.clipPath !== 'none' && judgeInsetClip(style.clipPath) === 'unknown';
+  }
+
+  function isInsideUnknownClip(node, readStyle) {
+    for (let ancestor = node.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      if (hasUnknownClip(ancestor, readStyle)) return true;
+    }
+    return false;
   }
 
   // Measured in Chrome 160. Any display missing here counts as hiding, so an unknown one
@@ -496,9 +524,17 @@
     return OWN_BOX_TAGS.has(getTagName(node)) || !DISPLAYS_WITHOUT_CONTENT_SKIPPING.has(style.display);
   }
 
+  // Measured in Chrome 160: a collapsed box of these kinds leaves out even a child that is
+  // set back to visible.
+  const DISPLAYS_REMOVED_BY_COLLAPSE = new Set([
+    'table-row', 'table-row-group', 'table-header-group', 'table-footer-group',
+    'table-column', 'table-column-group',
+  ]);
+
   function hasSubtreeHidingStyle(node, style) {
     return style?.display === 'none' ||
       Number.parseFloat(style?.opacity) === 0 ||
+      (style?.visibility === 'collapse' && DISPLAYS_REMOVED_BY_COLLAPSE.has(style.display)) ||
       skipsContents(node, style) ||
       (style?.display !== 'contents' && judgeInsetClip(style?.clipPath) === 'empty');
   }
@@ -514,9 +550,20 @@
 
   // A child can undo visibility and font-size, so these say nothing about nested elements.
   function hidesDirectText(node, readStyle) {
-    return hasHiddenVisibility(node, readStyle) ||
-      (Number.parseFloat(readStyle(node)?.fontSize) === 0 &&
-        Boolean(normalizeVisibleLabel(node.textContent)));
+    return hasHiddenVisibility(node, readStyle) || Number.parseFloat(readStyle(node)?.fontSize) === 0;
+  }
+
+  function holdsDirectText(children) {
+    return children.some(child => child.nodeType === 3 && !isIgnorableWhitespace(child));
+  }
+
+  function hidesOwnText(node, readStyle) {
+    if (!hidesDirectText(node, readStyle)) return false;
+    if (holdsDirectText(getChildNodes(node))) return true;
+    if (!normalizeVisibleLabel(node.textContent)) return hasHiddenVisibility(node, readStyle);
+    // Nested text may be set back to visible. Its own element is judged separately, but
+    // nothing shows that it is visible while an ancestor clip cannot be judged.
+    return isInsideUnknownClip(node, readStyle);
   }
 
   function hasInlineActionSemantics(node) {
@@ -611,11 +658,10 @@
     const readStyle = createStyleReader();
     try {
       const style = readStyle(node);
-      if (hasSubtreeHidingStyle(node, style) || hidesDirectText(node, readStyle)) return true;
+      if (hasSubtreeHidingStyle(node, style) || hidesOwnText(node, readStyle)) return true;
       const overflow = [style?.overflow, style?.overflowX, style?.overflowY]
         .map((value) => String(value || '').toLowerCase())
         .join(' ');
-      const clip = String(style?.clip || '').toLowerCase();
       const clipPath = String(
         style?.clipPath || style?.getPropertyValue?.('clip-path') || ''
       ).toLowerCase();
@@ -628,9 +674,7 @@
       const rect = node?.getBoundingClientRect?.();
       const hasText = Boolean(normalizeVisibleLabel(node?.textContent));
       const clipsContent =
-        (clip &&
-          clip !== 'auto' &&
-          !/^rect\(auto(?:,\s*auto){3}\)$/.test(clip)) ||
+        isLegacyClip(style?.clip) ||
         (hasClipPath && !(isBlock && judgeInsetClip(clipPath) === 'partial'));
       const tinyClippedBox = Boolean(
         hasText &&
@@ -1553,6 +1597,17 @@
     }));
   }
 
+  // A concealing element shows only what its reset children hold. Text a translation moves
+  // out of them would disappear and leave a block that cannot be restored.
+  function concealsMovedText(snapshot, plan) {
+    const moved = snapshot.originalContainers.some(({ node, children }) =>
+      holdsDirectText(children) !== holdsDirectText(getChildNodes(node)));
+    if (!moved) return false;
+    const readStyle = createStyleReader();
+    return [snapshot.proseContainer, ...plan.containerPlans.map(({ node }) => node)]
+      .some(node => hidesOwnText(node, readStyle));
+  }
+
   function applyTranslatedTemplate(snapshot, translatedTemplate) {
     const plan = createPatchPlan(snapshot, translatedTemplate);
     if (!plan.ok) return plan;
@@ -1565,6 +1620,7 @@
         replaceNodeChildren(container.node, container.children, retainedNodes);
       }
       replaceNodeChildren(snapshot.proseContainer, plan.rootChildren, retainedNodes);
+      if (concealsMovedText(snapshot, plan)) throw new Error('translation_hidden');
       snapshot.appliedOwnership = captureAppliedOwnership(snapshot);
       snapshot.appliedTextOwnership = Array.from(snapshot.originalTextValues,
         ([node, value]) => ({ node, value, parent: node.parentNode }));
@@ -1641,11 +1697,13 @@
     MAX_STRUCTURE_NODES,
     applyTranslatedTemplate,
     createStyleReader,
+    getPartialInset,
     hasHiddenVisibility,
     hidesDirectText,
     hidesSubtree,
     isEffectivelyEditable,
     isInsideEditor,
+    isInsideUnknownClip,
     hasResponsiveVisibilityChange,
     matchesAppliedGraph,
     matchesAppliedOwnership,

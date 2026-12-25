@@ -13,7 +13,14 @@ function createActiveInlineTranslationState() {
 function platformFor(root) {
   const document = root.ownerDocument;
   document.documentElement = { clientWidth: 0, clientHeight: 0 };
-  document.createRange = () => { throw new Error('range unavailable'); };
+  document.createRange = () => {
+    let rect;
+    return {
+      selectNodeContents(node) { rect = root.constructor.prototype.getBoundingClientRect.call(node.parentElement); },
+      getBoundingClientRect: () => rect,
+      getClientRects: () => [rect],
+    };
+  };
   return {
     document, HTMLElement: root.constructor,
     window: {
@@ -1028,6 +1035,63 @@ exports.tests = [
       assert.equal(outcome('ancestor', style({ visibility: 'hidden' }), reshow), 'sent');
       assert.equal(outcome('ancestor', style({ visibility: 'collapse' }), reshow), 'sent');
       assert.equal(outcome('ancestor', style({ fontSize: '0px' }), reshow), 'sent');
+      assert.equal(outcome('ancestor', style({ visibility: 'collapse', display: 'table-row' }), reshow), 'skipped');
+    },
+  },
+  {
+    name: 'prose shown again under a hidden ancestor stays out while an ancestor clip cannot be judged',
+    fn() {
+      const reshow = { visibility: 'visible' };
+      const unknown = ['circle(0px at 50% 50%)', 'polygon(0px 0px)', 'inset(5px)'].map(clipPath => ({ clipPath }));
+      const legacy = { position: 'absolute', clip: 'rect(0px, 0px, 0px, 0px)' };
+      const fixture = styles => {
+        const { document, element, text } = createTestDocument();
+        const paragraph = element('p', text('Paragraph under test.'));
+        paragraph.computedStyle = reshow;
+        const [outer, middle, inner] = ['section', 'section', 'section'].map(tag => element(tag));
+        inner.appendChild(paragraph);
+        middle.appendChild(inner);
+        outer.appendChild(middle);
+        [outer, middle, inner].forEach((node, index) => { node.computedStyle = styles[index]; });
+        const root = element('div', outer, element('p', text('Visible control.')));
+        document.body.appendChild(root);
+        const f = scannerFixture(root);
+        f.session.selectRoot(root, f.viewport.isEligibleElement);
+        f.viewport.start(root);
+        while (f.timers.size) f.advance();
+        return { f, outer, middle, inner, paragraph };
+      };
+      const sent = f => f.session.takeBatch().map(record => record.template).sort();
+      const control = ['Visible control.'];
+      const both = ['Paragraph under test.', 'Visible control.'];
+      for (const visibility of ['hidden', 'collapse']) {
+        for (const clip of [...unknown, legacy]) {
+          const label = `${visibility} ${JSON.stringify(clip)}`;
+          for (const styles of [[clip, { visibility }, {}], [{ visibility }, clip, {}], [{ visibility }, {}, clip],
+            [{ visibility, ...clip }, {}, {}]]) {
+            const { f } = fixture(styles);
+            assert.deepEqual(sent(f), control, `${label} ${JSON.stringify(styles)}`);
+            assert.equal(f.session.progress().counts.unsupported, 0, label);
+          }
+          assert.deepEqual(sent(fixture([clip, {}, {}]).f), both, `${label} without a hidden ancestor`);
+          const queued = fixture([{ visibility }, {}, {}]);
+          assert.equal(queued.f.session.progress().counts.pending, 2, label);
+          queued.inner.computedStyle = clip;
+          assert.deepEqual(sent(queued.f), control, `${label} before submission`);
+        }
+        for (const styles of [[{ visibility }, { clipPath: 'inset(0px round 8px)' }, {}],
+          [{ visibility }, { clipPath: 'circle(0px at 50% 50%)', display: 'contents' }, {}],
+          [{ visibility }, { clip: 'rect(auto, auto, auto, auto)', position: 'absolute' }, {}],
+          [{ visibility }, { clip: 'rect(0px, 0px, 0px, 0px)', position: 'static' }, {}]]) {
+          assert.deepEqual(sent(fixture(styles).f), both, JSON.stringify(styles));
+        }
+      }
+      assert.deepEqual(sent(fixture([{ fontSize: '0px' }, unknown[0], { fontSize: '16px' }]).f), both);
+      const own = fixture([{ visibility: 'hidden' }, {}, {}]);
+      own.paragraph.computedStyle = { ...reshow, ...unknown[0] };
+      own.f.attribute(own.paragraph, 'class', 'clipped');
+      while (own.f.timers.size) own.f.advance();
+      assert.equal(own.f.session.progress().counts.unsupported, 1, 'a clip on the paragraph itself is still reported');
     },
   },
   {
@@ -1078,6 +1142,63 @@ exports.tests = [
     },
   },
   {
+    name: 'a corrected paragraph inside a hidden menu is sent however the menu search is interrupted',
+    fn() {
+      const interruptions = {
+        scroll: f => f.event(f.platform.window, 'scroll'),
+        resize: f => f.event(f.platform.window, 'resize'),
+        rescan: f => f.viewport.rescan(),
+        attribute: (f, other) => f.attribute(other, 'class', 'edited'),
+        childList: (f, other) => f.observers[0].callback([{ type: 'childList', target: other }]),
+        'change delivered during the scan': (f, other) => f.observers[0].records.push({ type: 'childList', target: other }),
+      };
+      for (const [name, interrupt] of Object.entries(interruptions)) {
+        for (const request of ['attribute', 'rescan']) {
+          for (const scansBefore of [1, 2, 3]) {
+            const label = `${name} after ${scansBefore} scans, ${request} request`;
+            const { document, element, text } = createTestDocument();
+            const filler = count => Array.from({ length: count }, () => element('i'));
+            const paragraph = element('p', text('Prose in a menu.'));
+            paragraph.computedStyle = { visibility: 'visible' };
+            paragraph.setAttribute('tabindex', '0');
+            const menu = element('section', ...filler(2500), paragraph);
+            menu.computedStyle = { visibility: 'hidden' };
+            const other = element('div');
+            const root = element('article', menu, other, ...filler(1200));
+            document.body.appendChild(root);
+            const f = scannerFixture(root);
+            f.session.selectRoot(root, f.viewport.isEligibleElement);
+            const settle = () => {
+              for (let scans = 0; f.timers.size; scans += 1) {
+                assert.ok(scans < 12, `${label} keeps scanning`);
+                f.advance();
+              }
+            };
+            try {
+              f.viewport.start(root);
+              settle();
+              assert.equal(f.session.isUnsupportedBlock(paragraph), true, label);
+              if (request === 'attribute') f.attribute(paragraph, 'tabindex', '-1');
+              else {
+                paragraph.setAttribute('tabindex', '-1');
+                f.viewport.rescan();
+              }
+              for (let scans = 0; scans < scansBefore; scans += 1) f.advance();
+              interrupt(f, other);
+              settle();
+              assert.equal(f.session.isUnsupportedBlock(paragraph), false, label);
+              assert.deepEqual(f.session.takeBatch().map(record => record.template), ['Prose in a menu.'], label);
+              const visits = f.admissions.length;
+              f.attribute(other, 'class', 'later');
+              settle();
+              assert.ok(f.admissions.length <= visits + 1, `${label} returns to ordinary scans`);
+            } finally { f.viewport.stop(); }
+          }
+        }
+      }
+    },
+  },
+  {
     name: 'prose mixed with hidden text stays rejected while text an ineffective style leaves visible is sent',
     fn() {
       for (const [label, computedStyle, unsupported] of [
@@ -1109,9 +1230,40 @@ exports.tests = [
         document.body.appendChild(paragraph);
         const { session } = createActiveInlineTranslationState();
         scan(paragraph, { session });
-        assert.deepEqual(session.takeBatch(), []);
-        assert.equal(session.progress().counts.unsupported, 1);
+        const batch = session.takeBatch();
+        assert.equal(batch.length, 1);
+        const [{ openToken, closeToken }] = batch[0].contract.entries;
+        assert.deepEqual(batch.map(record => record.template), [`${openToken}Only this child shows.${closeToken}`]);
+        assert.equal(session.progress().counts.unsupported, 0);
+        session.settle(batch, { ok: true, results: [{ id: batch[0].id, disposition: 'apply',
+          template: `${openToken}이 자식만 보입니다.${closeToken}` }] });
+        assert.equal(shown.textContent, '이 자식만 보입니다.');
+        session.restore();
+        assert.equal(shown.textContent, 'Only this child shows.');
+        paragraph.appendChild(text('Hidden words.'));
+        const mixed = createActiveInlineTranslationState();
+        scan(paragraph, mixed);
+        assert.deepEqual(mixed.session.takeBatch(), []);
+        assert.equal(mixed.session.progress().counts.unsupported, 1);
       }
+    },
+  },
+  {
+    name: 'judging zero-size prose does not read the rest of a wide paragraph',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const paragraph = element('p', ...Array.from({ length: 10 }, () => text('Zero-size words.')),
+        ...Array.from({ length: 5000 }, () => element('span')));
+      paragraph.computedStyle = { fontSize: '0px' };
+      document.body.appendChild(paragraph);
+      let reads = 0;
+      Object.defineProperty(paragraph.childNodes.at(-1), 'textContent', { get() { reads += 1; return ''; } });
+      const f = scannerFixture(paragraph);
+      try {
+        f.viewport.start(paragraph);
+        assert.equal(reads, 0);
+        assert.deepEqual(f.admissions, []);
+      } finally { f.viewport.stop(); }
     },
   },
   {
