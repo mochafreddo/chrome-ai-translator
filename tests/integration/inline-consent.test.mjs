@@ -39,7 +39,8 @@ async function main() {
       return open(options).then(() => { result.opened = true; });
     };
   })()`);
-  const { requests, failures } = await interceptInlineOpenAI(ctx, worker, record => `모의 응답입니다. ${record.template}`);
+  const { requests, failures } = await interceptInlineOpenAI(ctx, worker, record =>
+    record.template.replace(/^(⟦[^⟧]+:OPEN:[^⟧]+⟧)?/, '$1모의 응답입니다. '));
   await ctx.page.navigate(`chrome-extension://${ctx.extension.id}/options.html`);
   await ctx.page.evaluate(`(() => {
     document.getElementById('apiKey').value = 'inline-consent-synthetic-key';
@@ -110,6 +111,9 @@ async function main() {
       '<p style="width:600px;clip-path:inset(0 0 0 90%)">Concealed prose clipped past its end.</p>',
       '<section style="width:600px;clip-path:inset(0 0 0 90%)"><p>Concealed prose beside a partial clip.</p></section>',
       '<div style="clip-path:polygon(0 0,100% 0,100% 100%,0 100%)"><p>Shown prose in a decorative polygon.</p></div>',
+      '<p style="visibility:hidden"><span style="visibility:visible">Shown prose held by a reset child.</span></p>',
+      '<p style="font-size:0"><span style="font-size:16px">Shown prose held by a resized child.</span></p>',
+      '<p style="visibility:hidden">Concealed prose around <span style="visibility:visible">a reset child</span>.</p>',
       '<div style="font-size:0"><p style="font-size:16px">Shown prose under a zero-size ancestor.</p></div>',
       '<table><tr style="content-visibility:hidden"><td>Shown prose in an unaffected table row.</td></tr></table>',
       '<p>Shown prose with <em style="content-visibility:hidden">unaffected inline words</em>.</p>',
@@ -204,9 +208,12 @@ async function main() {
   console.log('PASS inline consent - fully clipped prose stays out of requests');
   assert.deepEqual(submitted.filter(text => text.includes('Concealed prose')), [], 'Hidden prose was not submitted');
   for (const text of ['under a hidden ancestor', 'under a collapsed ancestor', 'under a zero-size ancestor', 'in an unaffected table row',
-    'in a decorative polygon', 'with ']) {
+    'in a decorative polygon', 'held by a reset child', 'held by a resized child', 'with ']) {
     assert.ok(submitted.some(template => template.includes('Shown prose ' + text)), 'Submitted: Shown prose ' + text);
   }
+  assert.ok(await until(() => ctx.page.evaluate(`['reset', 'resized'].every(word =>
+    [...document.querySelectorAll('main p > span')].some(span => span.textContent === '모의 응답입니다. Shown prose held by a ' + word + ' child.'))`), 10000, 100),
+    'Reset children show their translation');
   console.log('PASS inline consent - each hidden state stays out of requests beside prose that remains visible');
   for (const text of ['A rounded paragraph', 'A trimmed paragraph']) {
     assert.ok(submitted.some(template => template.includes(text)), `${text} was submitted`);

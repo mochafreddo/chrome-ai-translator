@@ -543,9 +543,23 @@
 
   // A child can undo visibility and font-size, so these say nothing about nested elements.
   function hidesDirectText(node, readStyle) {
-    return hasHiddenVisibility(node, readStyle) ||
-      (Number.parseFloat(readStyle(node)?.fontSize) === 0 &&
-        Boolean(normalizeVisibleLabel(node.textContent)));
+    return hasHiddenVisibility(node, readStyle) || Number.parseFloat(readStyle(node)?.fontSize) === 0;
+  }
+
+  function holdsDirectText(children) {
+    return children.some(child => child.nodeType === 3 && !isIgnorableWhitespace(child));
+  }
+
+  function hidesOwnText(node, readStyle) {
+    if (!hidesDirectText(node, readStyle)) return false;
+    if (holdsDirectText(getChildNodes(node))) return true;
+    if (!normalizeVisibleLabel(node.textContent)) return hasHiddenVisibility(node, readStyle);
+    // Nested text may be set back to visible. Its own element is judged separately, but
+    // nothing shows that it is visible while an ancestor clip cannot be judged.
+    for (let ancestor = node.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      if (hasUnknownClip(ancestor, readStyle)) return true;
+    }
+    return false;
   }
 
   function hasInlineActionSemantics(node) {
@@ -640,7 +654,7 @@
     const readStyle = createStyleReader();
     try {
       const style = readStyle(node);
-      if (hasSubtreeHidingStyle(node, style) || hidesDirectText(node, readStyle)) return true;
+      if (hasSubtreeHidingStyle(node, style) || hidesOwnText(node, readStyle)) return true;
       const overflow = [style?.overflow, style?.overflowX, style?.overflowY]
         .map((value) => String(value || '').toLowerCase())
         .join(' ');
@@ -1579,6 +1593,17 @@
     }));
   }
 
+  // A concealing element shows only what its reset children hold. Text a translation moves
+  // out of them would disappear and leave a block that cannot be restored.
+  function concealsMovedText(snapshot, plan) {
+    const moved = snapshot.originalContainers.some(({ node, children }) =>
+      holdsDirectText(children) !== holdsDirectText(getChildNodes(node)));
+    if (!moved) return false;
+    const readStyle = createStyleReader();
+    return [snapshot.proseContainer, ...plan.containerPlans.map(({ node }) => node)]
+      .some(node => hidesOwnText(node, readStyle));
+  }
+
   function applyTranslatedTemplate(snapshot, translatedTemplate) {
     const plan = createPatchPlan(snapshot, translatedTemplate);
     if (!plan.ok) return plan;
@@ -1591,6 +1616,7 @@
         replaceNodeChildren(container.node, container.children, retainedNodes);
       }
       replaceNodeChildren(snapshot.proseContainer, plan.rootChildren, retainedNodes);
+      if (concealsMovedText(snapshot, plan)) throw new Error('translation_hidden');
       snapshot.appliedOwnership = captureAppliedOwnership(snapshot);
       snapshot.appliedTextOwnership = Array.from(snapshot.originalTextValues,
         ([node, value]) => ({ node, value, parent: node.parentNode }));

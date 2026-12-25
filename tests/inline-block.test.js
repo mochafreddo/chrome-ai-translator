@@ -2679,11 +2679,154 @@ exports.tests = [
         assert.equal(codec.hidesDirectText(inherits, codec.createStyleReader()), hidden, label);
         assert.equal(codec.hidesDirectText(reshown, codec.createStyleReader()), false, `${label} reset by the child`);
       }
-      const { document, element } = createTestDocument();
-      const empty = element('span');
-      document.body.appendChild(empty);
-      empty.computedStyle = { fontSize: '0px' };
-      assert.equal(codec.hidesDirectText(empty, codec.createStyleReader()), false);
+    },
+  },
+  {
+    name: 'prose that only reset children hold is translated and restored under a concealing element',
+    fn() {
+      const reshow = { visibility: 'visible', fontSize: '16px' };
+      for (const concealed of [{ visibility: 'hidden' }, { visibility: 'collapse' }, { fontSize: '0px' }]) {
+        for (const place of ['block', 'inline element']) {
+          const label = `${JSON.stringify(concealed)} on the ${place}`;
+          const { document, element, text } = createTestDocument();
+          const shown = element('b', text('Shown words'));
+          shown.computedStyle = reshow;
+          const span = element('span', text('\n '), shown, text(' '));
+          const block = place === 'block' ? element('p', span) : element('p', text('Read '), span);
+          (place === 'block' ? block : span).computedStyle = concealed;
+          if (place === 'block') span.computedStyle = {};
+          document.body.appendChild(block);
+          const original = block.textContent;
+          const serialized = codec.serializeBlock(block);
+          assert.equal(serialized.ok, true, label);
+          const translated = serialized.template.replace('Shown words', '보이는 글');
+          assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, translated).ok, true, label);
+          assert.equal(shown.textContent, '보이는 글', label);
+          assert.equal(codec.matchesAppliedOwnership(serialized.snapshot), true, label);
+          shown.computedStyle = {};
+          assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: false, errorCode: 'restore_hidden' }, label);
+          shown.computedStyle = reshow;
+          assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true }, label);
+          assert.equal(block.textContent, original, label);
+          span.appendChild(text('hidden words'));
+          assert.deepEqual(codec.serializeBlock(block), unsupportedBlock('hidden_content', 'SPAN'), `${label} with hidden words`);
+          span.replaceChildren(shown);
+          shown.computedStyle = {};
+          assert.deepEqual(codec.serializeBlock(block), unsupportedBlock('hidden_content', 'B'), `${label} without the reset`);
+          shown.computedStyle = reshow;
+          for (const clipPath of ['circle(0px at 50% 50%)', 'inset(5px)']) {
+            document.body.computedStyle = { clipPath };
+            assert.deepEqual(codec.serializeBlock(block),
+              unsupportedBlock('hidden_content', place === 'block' ? 'P' : 'SPAN'), `${label} in ${clipPath}`);
+          }
+        }
+      }
+      for (const [computedStyle, ok] of [[{ visibility: 'hidden' }, false], [{ fontSize: '0px' }, true]]) {
+        const { document, element, text } = createTestDocument();
+        const holder = element('span', element('img'));
+        holder.computedStyle = computedStyle;
+        const block = element('p', text('Prose beside an image '), holder);
+        document.body.appendChild(block);
+        assert.equal(codec.serializeBlock(block).ok, ok, `${JSON.stringify(computedStyle)} without text`);
+      }
+    },
+  },
+  {
+    name: 'content kept as one unit never carries hidden text past a reset child',
+    fn() {
+      const hidden = { visibility: 'hidden' };
+      const reshow = { visibility: 'visible' };
+      const units = {
+        code: ({ element }, ...children) => [element('code', ...children)],
+        button: ({ element }, ...children) => {
+          const button = element('button', ...children);
+          button.setAttribute('type', 'button');
+          return [button];
+        },
+        'protected link': ({ element }, ...children) => {
+          const link = element('a', ...children);
+          link.setAttribute('href', '/api');
+          return [link];
+        },
+        'responsive label': ({ element, text }, ...children) => {
+          const visible = element('span', ...children);
+          visible.setAttribute('class', 'min-[901px]:hidden');
+          const alternative = element('span', text('Longer label'));
+          alternative.setAttribute('class', 'hidden min-[901px]:inline');
+          alternative.computedStyle = { display: 'none' };
+          return [visible, element('span', visible, alternative)];
+        },
+        'whole-cell wrapper': ({ element }, ...children) => [element('div', ...children)],
+      };
+      for (const [name, create] of Object.entries(units)) {
+        const build = (words, styles) => {
+          const fixture = createTestDocument();
+          const { document, element, text } = fixture;
+          const [first, second] = [element('span', text('GPT-5.5')), element('span', text('GPT-4.1'))];
+          const [unit, outer = unit] = create(fixture, first, second, ...words.map(word => text(word)));
+          unit.computedStyle = hidden;
+          [first, second].forEach((node, index) => { node.computedStyle = styles[index]; });
+          const block = name === 'whole-cell wrapper' ? element('td', outer) : element('p', text('Prose about '), outer);
+          document.body.appendChild(block);
+          return codec.serializeBlock(block);
+        };
+        assert.equal(build([], [reshow, reshow]).ok, true, `${name} with only reset text`);
+        assertReaderFacingUnsupported(build([], [reshow, {}]));
+        assertReaderFacingUnsupported(build(['hidden words'], [reshow, reshow]));
+      }
+      const skill = createPrydwenSkillFixture();
+      skill.first.node.computedStyle = hidden;
+      assertReaderFacingUnsupported(codec.serializeBlock(skill.block));
+      skill.first.label.computedStyle = skill.first.image.computedStyle = reshow;
+      assertReaderFacingUnsupported(codec.serializeBlock(skill.block));
+      const { document, element, text } = createTestDocument();
+      const symbol = element('b', text('·'));
+      const decoration = element('span', symbol);
+      decoration.setAttribute('aria-hidden', 'true');
+      decoration.computedStyle = hidden;
+      const block = element('p', text('Visible prose '), decoration);
+      document.body.appendChild(block);
+      assertReaderFacingUnsupported(codec.serializeBlock(block));
+      symbol.computedStyle = reshow;
+      const serialized = codec.serializeBlock(block);
+      assert.equal(serialized.ok, true);
+      assert.equal(serialized.template.includes('·'), false);
+    },
+  },
+  {
+    name: 'a translation that would land in a concealing element is refused and the original kept',
+    fn() {
+      const reshow = { visibility: 'visible', fontSize: '16px' };
+      for (const concealed of [{ visibility: 'hidden' }, { fontSize: '0px' }]) {
+        const { document, element, text } = createTestDocument();
+        const shown = element('em', text('Only this shows'));
+        shown.computedStyle = reshow;
+        const block = element('p', shown);
+        block.computedStyle = concealed;
+        document.body.appendChild(block);
+        for (const move of [
+          template => `앞말 ${template}`,
+          () => '강조를 뺀 번역',
+        ]) {
+          const serialized = codec.serializeBlock(block);
+          const translated = move(serialized.template);
+          assert.deepEqual(codec.applyTranslatedTemplate(serialized.snapshot, translated),
+            { ok: false, errorCode: 'apply_failed' }, translated);
+          assert.equal(block.childNodes[0], shown);
+          assert.equal(block.textContent, 'Only this shows');
+        }
+      }
+      const { document, element, text } = createTestDocument();
+      const shown = element('b', text('shown words'));
+      shown.computedStyle = reshow;
+      const span = element('span', shown);
+      span.computedStyle = { visibility: 'hidden' };
+      const block = element('p', text('Read the '), span);
+      document.body.appendChild(block);
+      const serialized = codec.serializeBlock(block);
+      const emptied = serialized.template.replace('shown words', '').replace('Read the', '보이는 글을 읽으세요');
+      assert.deepEqual(codec.applyTranslatedTemplate(serialized.snapshot, emptied), { ok: false, errorCode: 'apply_failed' });
+      assert.equal(block.textContent, 'Read the shown words');
     },
   },
   {

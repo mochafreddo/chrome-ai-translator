@@ -1230,9 +1230,40 @@ exports.tests = [
         document.body.appendChild(paragraph);
         const { session } = createActiveInlineTranslationState();
         scan(paragraph, { session });
-        assert.deepEqual(session.takeBatch(), []);
-        assert.equal(session.progress().counts.unsupported, 1);
+        const batch = session.takeBatch();
+        assert.equal(batch.length, 1);
+        const [{ openToken, closeToken }] = batch[0].contract.entries;
+        assert.deepEqual(batch.map(record => record.template), [`${openToken}Only this child shows.${closeToken}`]);
+        assert.equal(session.progress().counts.unsupported, 0);
+        session.settle(batch, { ok: true, results: [{ id: batch[0].id, disposition: 'apply',
+          template: `${openToken}이 자식만 보입니다.${closeToken}` }] });
+        assert.equal(shown.textContent, '이 자식만 보입니다.');
+        session.restore();
+        assert.equal(shown.textContent, 'Only this child shows.');
+        paragraph.appendChild(text('Hidden words.'));
+        const mixed = createActiveInlineTranslationState();
+        scan(paragraph, mixed);
+        assert.deepEqual(mixed.session.takeBatch(), []);
+        assert.equal(mixed.session.progress().counts.unsupported, 1);
       }
+    },
+  },
+  {
+    name: 'judging zero-size prose does not read the rest of a wide paragraph',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const paragraph = element('p', ...Array.from({ length: 10 }, () => text('Zero-size words.')),
+        ...Array.from({ length: 5000 }, () => element('span')));
+      paragraph.computedStyle = { fontSize: '0px' };
+      document.body.appendChild(paragraph);
+      let reads = 0;
+      Object.defineProperty(paragraph.childNodes.at(-1), 'textContent', { get() { reads += 1; return ''; } });
+      const f = scannerFixture(paragraph);
+      try {
+        f.viewport.start(paragraph);
+        assert.equal(reads, 0);
+        assert.deepEqual(f.admissions, []);
+      } finally { f.viewport.stop(); }
     },
   },
   {
