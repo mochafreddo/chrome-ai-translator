@@ -20,10 +20,8 @@ let modelRequestCount = 0;
 let watchedWorkerCount = 0;
 
 async function findPage(url) {
-  const found = await until(() => ctx.findTarget((target) =>
+  return until(() => ctx.findTarget((target) =>
     target.type === 'page' && target.url === url), 10000, 250);
-  return found ? ctx.findTarget((target) =>
-    target.type === 'page' && target.url === url) : null;
 }
 
 async function findTab(url) {

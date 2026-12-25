@@ -51,7 +51,7 @@ async function main() {
   const invoked = await ctx.cdp.send('Extensions.triggerAction', { id: ctx.extension.id, targetId: ctx.tab.targetId });
   assert.ok(!invoked.__error && !invoked.__timeout, 'Toolbar prepares page');
   assert.ok(await until(() => ctx.page.evaluate("Boolean(document.getElementById('chrome-ai-translator-inline'))"), 5000, 100));
-  const panelTarget = await ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
+  const panelTarget = await until(() => ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`), 5000, 100);
   assert.ok(panelTarget, 'Extension-owned panel is available');
   let initial = await ctx.page.evaluate('document.querySelector("main").textContent');
   assert.equal(typeof initial, 'string', 'Fixture exposes its main article text');

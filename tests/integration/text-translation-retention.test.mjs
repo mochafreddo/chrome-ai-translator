@@ -96,7 +96,7 @@ try {
   browser.setOutput({ translation: '나머지', sourceLanguage: 'English' });
 
   await page.evaluate('chrome.tabs.duplicate(' + tabId + ')');
-  const duplicateTarget = await ctx.findTarget(target => target.type === 'page' && target.id !== ctx.pageTarget.id && target.url === browser.url);
+  const duplicateTarget = await until(() => ctx.findTarget(target => target.type === 'page' && target.id !== ctx.pageTarget.id && target.url === browser.url), 5000, 100);
   if (!duplicateTarget) throw new Error('Duplicated translation tab unavailable');
   const duplicate = await ctx.attach(duplicateTarget.id);
   check('native tab duplication starts a separate empty translation', await browser.ready(duplicate) &&

@@ -307,6 +307,8 @@ exports.tests = [
       const timer = setTimeout(() => { ready = true; }, 5);
       try {
         assert.equal(await until(() => ready, 1000, 1), true);
+        const answers = [null, { id: 'tab' }, null];
+        assert.deepEqual(await until(() => answers.shift(), 1000, 1), { id: 'tab' });
         assert.equal(await until(() => false, 0, 1), false);
         assert.equal(await until(() => true, 0, 1), true);
       } finally { clearTimeout(timer); }
