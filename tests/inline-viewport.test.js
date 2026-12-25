@@ -983,6 +983,48 @@ exports.tests = [
     },
   },
   {
+    name: 'each hidden state keeps its discovery and preflight result until a stage difference is removed',
+    fn() {
+      const style = computedStyle => node => { node.computedStyle = computedStyle; };
+      const outcome = (place, hide, reshow) => {
+        const { document, element, text } = createTestDocument();
+        const paragraph = element('p', text('Paragraph under test.'));
+        const section = element('section', paragraph);
+        const root = element('div', section, element('p', text('Visible control.')));
+        document.body.appendChild(root);
+        hide(place === 'self' ? paragraph : section);
+        if (reshow) paragraph.computedStyle = reshow;
+        const { session } = createActiveInlineTranslationState();
+        scan(root, { session });
+        const sent = session.takeBatch().map(record => record.template);
+        assert.equal(sent.pop(), 'Visible control.');
+        const { unsupported } = session.progress().counts;
+        return sent.length ? 'sent' : unsupported ? 'unsupported' : 'skipped';
+      };
+      for (const [label, hide, self, ancestor] of [
+        ['hidden', node => { node.hidden = true; }, 'skipped', 'skipped'],
+        ['aria-hidden="true"', node => node.setAttribute('aria-hidden', 'true'), 'skipped', 'skipped'],
+        ['aria-hidden="TRUE"', node => node.setAttribute('aria-hidden', 'TRUE'), 'unsupported', 'sent'],
+        ['display', style({ display: 'none' }), 'skipped', 'skipped'],
+        ['opacity', style({ opacity: '0' }), 'skipped', 'skipped'],
+        ['content-visibility', style({ contentVisibility: 'hidden' }), 'unsupported', 'sent'],
+        ['empty inset', style({ clipPath: 'inset(50%)' }), 'skipped', 'skipped'],
+        ['rounded inset', style({ clipPath: 'inset(0px round 8px)' }), 'unsupported', 'sent'],
+        ['circle', style({ clipPath: 'circle(0px at 50% 50%)' }), 'unsupported', 'sent'],
+        ['visibility: hidden', style({ visibility: 'hidden' }), 'skipped', 'skipped'],
+        ['visibility: collapse', style({ visibility: 'collapse' }), 'unsupported', 'unsupported'],
+        ['font-size', style({ fontSize: '0px' }), 'unsupported', 'unsupported'],
+      ]) {
+        assert.equal(outcome('self', hide), self, `${label} on the paragraph`);
+        assert.equal(outcome('ancestor', hide), ancestor, `${label} on an ancestor`);
+      }
+      const reshow = { visibility: 'visible', fontSize: '16px' };
+      assert.equal(outcome('ancestor', style({ visibility: 'hidden' }), reshow), 'skipped');
+      assert.equal(outcome('ancestor', style({ visibility: 'collapse' }), reshow), 'sent');
+      assert.equal(outcome('ancestor', style({ fontSize: '0px' }), reshow), 'sent');
+    },
+  },
+  {
     name: 'collects visible paragraphs under boxless and non-hiding styled ancestors',
     fn() {
       for (const style of [
@@ -1318,6 +1360,31 @@ exports.tests = [
 
       assert.deepEqual(queued, []);
       assert.equal(state.session.progress().counts.pending, 0);
+    },
+  },
+  {
+    name: 'leaves noneditable islands inside an editor out unless the island is the root',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const block = element('p', text('Published reference text.'));
+      const island = element('div', block);
+      island.setAttribute('contenteditable', 'false');
+      const editor = element('div', island);
+      editor.setAttribute('contenteditable', 'true');
+      const root = element('div', editor);
+      document.body.appendChild(root);
+      const admitted = start => {
+        const f = scannerFixture(start);
+        try {
+          f.viewport.start(start);
+          return [f.admissions, f.viewport.isEligibleElement(block)];
+        } finally { f.viewport.stop(); }
+      };
+      assert.deepEqual(admitted(root), [[], false]);
+      assert.deepEqual(admitted(editor), [[], false]);
+      assert.deepEqual(admitted(island), [[block], true]);
+      island.setAttribute('contenteditable', '');
+      assert.deepEqual(admitted(island), [[], false]);
     },
   },
   {

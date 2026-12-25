@@ -161,20 +161,28 @@ function createTestDocument() {
     }
   }
 
+  function inheritedStyle(node, name, initial) {
+    for (let current = node; current; current = current.parentElement) {
+      if (current.computedStyle?.[name]) return current.computedStyle[name];
+    }
+    return initial;
+  }
+
   class TestDocument extends TestNode {
     constructor() {
       super(9, null);
       this.ownerDocument = this;
       this.defaultView = {
         getComputedStyle(node) {
-          return (
-            node.computedStyle || {
+          return {
+            ...(node.computedStyle || {
               display: 'inline',
-              visibility: 'visible',
               opacity: '1',
               contentVisibility: 'visible',
-            }
-          );
+            }),
+            visibility: inheritedStyle(node, 'visibility', 'visible'),
+            fontSize: inheritedStyle(node, 'fontSize', '16px'),
+          };
         },
       };
       this.body = this.createElement('body');
@@ -2516,44 +2524,6 @@ exports.tests = [
     },
   },
   {
-    name: 'rejects a semantic block that is already hidden or editable',
-    fn() {
-      const hiddenFixture = createReasoningFixture();
-      hiddenFixture.block.hidden = true;
-      const editableFixture = createReasoningFixture();
-      editableFixture.block.setAttribute('contenteditable', 'true');
-
-      assertReaderFacingUnsupported(codec.serializeBlock(hiddenFixture.block));
-      assertReaderFacingUnsupported(codec.serializeBlock(editableFixture.block));
-    },
-  },
-  {
-    name: 'rejects blocks that inherit an editable ancestor',
-    fn() {
-      const { document, element, text } = createTestDocument();
-      const block = element('p', text('Unpublished draft text.'));
-      const editor = element('div', block);
-      editor.setAttribute('contenteditable', 'true');
-      document.body.appendChild(editor);
-
-      assertReaderFacingUnsupported(codec.serializeBlock(block));
-    },
-  },
-  {
-    name: 'allows an explicit non-editable island inside an editor',
-    fn() {
-      const { document, element, text } = createTestDocument();
-      const block = element('p', text('Published reference text.'));
-      const island = element('div', block);
-      island.setAttribute('contenteditable', 'false');
-      const editor = element('div', island);
-      editor.setAttribute('contenteditable', 'true');
-      document.body.appendChild(editor);
-
-      assert.equal(codec.serializeBlock(block).ok, true);
-    },
-  },
-  {
     name: 'detects editable ancestor changes before apply and restore',
     fn() {
       const beforeApply = createReasoningFixture();
@@ -2584,6 +2554,177 @@ exports.tests = [
         ok: false,
         errorCode: 'block_changed',
       });
+    },
+  },
+  {
+    name: 'the test DOM inherits visibility and font size until a child sets its own',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const inherits = element('em', text('inherits'));
+      const resets = element('em', text('resets'));
+      resets.computedStyle = { visibility: 'visible', fontSize: '16px' };
+      const parent = element('div', element('p', inherits, resets));
+      parent.computedStyle = { visibility: 'hidden', fontSize: '0px' };
+      document.body.appendChild(parent);
+      const read = node => {
+        const { visibility, fontSize } = document.defaultView.getComputedStyle(node);
+        return [visibility, fontSize];
+      };
+      assert.deepEqual(read(document.body), ['visible', '16px']);
+      assert.deepEqual(read(inherits), ['hidden', '0px']);
+      assert.deepEqual(read(resets), ['visible', '16px']);
+    },
+  },
+  {
+    name: 'judges whether an element hides its whole subtree and which stages leave a state out today',
+    fn() {
+      const everywhere = ['discovery', 'root-selection', 'structure', 'restoration'];
+      const style = computedStyle => node => { node.computedStyle = computedStyle; };
+      for (const [label, hide, stages] of [
+        ['nothing', () => {}, []],
+        ['hidden', node => node.setAttribute('hidden', ''), everywhere],
+        ['aria-hidden="true"', node => node.setAttribute('aria-hidden', 'true'), everywhere],
+        ['aria-hidden="false"', node => node.setAttribute('aria-hidden', 'false'), []],
+        ['aria-hidden="TRUE"', node => node.setAttribute('aria-hidden', 'TRUE'),
+          ['root-selection', 'structure', 'restoration']],
+        ['display', style({ display: 'none' }), everywhere],
+        ['opacity: 0', style({ opacity: '0' }), everywhere],
+        ['opacity: 0.01', style({ opacity: '0.01' }), []],
+        ['content-visibility: hidden', style({ contentVisibility: 'hidden' }),
+          ['root-selection', 'structure', 'restoration']],
+        ['content-visibility: auto', style({ contentVisibility: 'auto' }), []],
+        ['visibility: hidden', style({ visibility: 'hidden' }), []],
+        ['visibility: collapse', style({ visibility: 'collapse' }), []],
+        ['font-size: 0', style({ fontSize: '0px' }), []],
+        ...['inset(50%)', 'inset(100% 0px 0px)', 'inset(0px 40% 0px 60%)', 'inset(50% round 8px)', 'inset(50%) border-box']
+          .map(clipPath => [clipPath, style({ clipPath }), ['discovery', 'structure']]),
+        ...['none', 'inset(0px)', 'inset(0px round 8px)', 'inset(0px 5% 0px 0px)', 'inset(49%)', 'inset(500px)',
+          'inset(calc(50% + 1px))', 'circle(0px at 50% 50%)', 'polygon(0px 0px)']
+          .map(clipPath => [clipPath, style({ clipPath }), []]),
+        ['empty inset without a box', style({ display: 'contents', clipPath: 'inset(50%)' }), []],
+      ]) {
+        const { document, element, text } = createTestDocument();
+        const node = element('div', element('p', text('Prose.')));
+        document.body.appendChild(node);
+        hide(node);
+        assert.deepEqual(
+          everywhere.filter(stage => codec.hidesSubtree(node, codec.createStyleReader(), stage)), stages, label);
+      }
+    },
+  },
+  {
+    name: 'judges directly held text by inherited visibility and font size and which stages leave a state out today',
+    fn() {
+      const reshow = { visibility: 'visible', fontSize: '16px' };
+      for (const [label, computedStyle, stages] of [
+        ['visible', {}, []],
+        ['visibility: hidden', { visibility: 'hidden' }, ['discovery', 'root-selection', 'structure']],
+        ['visibility: collapse', { visibility: 'collapse' }, ['root-selection', 'structure']],
+        ['font-size: 0', { fontSize: '0px' }, ['structure']],
+        ['font-size: 0.5px', { fontSize: '0.5px' }, []],
+        ['opacity: 0', { opacity: '0' }, []],
+      ]) {
+        const { document, element, text } = createTestDocument();
+        const inherits = element('p', text('Prose.'));
+        const reshown = element('p', text('Prose.'));
+        reshown.computedStyle = reshow;
+        const parent = element('div', inherits, reshown);
+        parent.computedStyle = computedStyle;
+        document.body.appendChild(parent);
+        const judge = node => ['discovery', 'root-selection', 'structure']
+          .filter(stage => codec.hidesDirectText(node, codec.createStyleReader(), stage));
+        assert.deepEqual(judge(inherits), stages, label);
+        assert.deepEqual(judge(reshown), [], `${label} reset by the child`);
+      }
+      const { document, element } = createTestDocument();
+      const empty = element('span');
+      document.body.appendChild(empty);
+      empty.computedStyle = { fontSize: '0px' };
+      assert.equal(codec.hidesDirectText(empty, codec.createStyleReader(), 'structure'), false);
+    },
+  },
+  {
+    name: 'visibility judgments read a style only when needed and share it through the reader',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const node = element('p', text('Prose.'));
+      document.body.appendChild(node);
+      const getComputedStyle = document.defaultView.getComputedStyle;
+      let reads = 0;
+      document.defaultView.getComputedStyle = target => { reads += 1; return getComputedStyle(target); };
+      const readStyle = codec.createStyleReader();
+      assert.equal(codec.hidesSubtree(node, readStyle, 'structure'), false);
+      assert.equal(codec.hidesDirectText(node, readStyle, 'structure'), false);
+      assert.equal(reads, 1);
+      node.hidden = true;
+      assert.equal(codec.hidesSubtree(node, codec.createStyleReader(), 'structure'), true);
+      assert.equal(reads, 1);
+    },
+  },
+  {
+    name: 'judges editing by the nearest declaration and keeps islands inside their editor',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const block = element('p', text('Published reference text.'));
+      const island = element('div', block);
+      const editor = element('div', island);
+      const root = element('div', editor);
+      document.body.appendChild(root);
+      assert.deepEqual([codec.isEffectivelyEditable(block), codec.isInsideEditor(block, root)], [false, false]);
+      for (const value of ['true', '', 'plaintext-only']) {
+        editor.setAttribute('contenteditable', value);
+        assert.deepEqual([codec.isEffectivelyEditable(block), codec.isInsideEditor(block, root)], [true, true], value);
+      }
+      island.setAttribute('contenteditable', 'FALSE');
+      assert.equal(codec.isEffectivelyEditable(block), false);
+      assert.equal(codec.serializeBlock(block).ok, true);
+      assert.equal(codec.isInsideEditor(block, root), true);
+      assert.equal(codec.isInsideEditor(block, editor), true);
+      assert.equal(codec.isInsideEditor(block, island), false);
+      island.setAttribute('contenteditable', 'true');
+      block.setAttribute('contenteditable', 'false');
+      assert.equal(codec.isInsideEditor(block, block), false);
+      const readOnly = element('p', text('Read-only text.'));
+      const styledEditor = element('div', readOnly);
+      styledEditor.isContentEditable = true;
+      document.body.appendChild(styledEditor);
+      assert.equal(codec.isEffectivelyEditable(styledEditor), true);
+      assert.equal(codec.isEffectivelyEditable(readOnly), false);
+      assert.equal(codec.isInsideEditor(readOnly, document.body), true);
+    },
+  },
+  {
+    name: 'restoration waits only for the hidden states it recognizes today',
+    fn() {
+      const style = computedStyle => node => { node.computedStyle = computedStyle; };
+      for (const [label, hide, self, ancestor] of [
+        ['hidden', node => node.setAttribute('hidden', ''), 'restore_hidden', 'restore_hidden'],
+        ['aria-hidden', node => node.setAttribute('aria-hidden', 'TRUE'), 'restore_hidden', 'restore_hidden'],
+        ['display', style({ display: 'none' }), 'restore_hidden', 'restore_hidden'],
+        ['opacity', style({ opacity: '0' }), 'restore_hidden', 'restore_hidden'],
+        ['content-visibility', style({ contentVisibility: 'hidden' }), 'restore_hidden', 'restore_hidden'],
+        ['visibility: hidden', style({ visibility: 'hidden' }), 'restore_hidden', 'restore_hidden'],
+        ['visibility: collapse', style({ visibility: 'collapse' }), 'restore_hidden', 'restore_hidden'],
+        ['font-size', style({ fontSize: '0px' }), 'restore_hidden', 'restore_hidden'],
+        ['empty inset', style({ clipPath: 'inset(50%)' }), 'restore_hidden', 'restored'],
+        ['rounded inset', style({ clipPath: 'inset(0px round 8px)' }), 'restore_hidden', 'restored'],
+      ]) {
+        for (const [place, expected] of [['self', self], ['ancestor', ancestor]]) {
+          const { document, block, serialized } = createReasoningFixture();
+          const section = document.createElement('section');
+          document.body.appendChild(section);
+          section.appendChild(block);
+          assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, serialized.template).ok, true);
+          hide(place === 'self' ? block : section);
+          const result = codec.restoreBlock(serialized.snapshot);
+          assert.equal(result.ok ? 'restored' : result.errorCode, expected, `${label} on ${place}`);
+        }
+      }
+      const { document, block, serialized } = createReasoningFixture();
+      document.body.computedStyle = { visibility: 'hidden', fontSize: '0px' };
+      block.computedStyle = { visibility: 'visible', fontSize: '16px' };
+      assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, serialized.template).ok, true);
+      assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true });
     },
   },
   {
