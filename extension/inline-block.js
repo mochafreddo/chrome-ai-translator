@@ -469,6 +469,11 @@
       getAttribute(node, 'aria-hidden').toLowerCase() === 'true';
   }
 
+  function isLegacyClip(value) {
+    const clip = String(value || '').toLowerCase();
+    return Boolean(clip) && clip !== 'auto' && !/^rect\(auto(?:,\s*auto){3}\)$/.test(clip);
+  }
+
   function judgeInsetClip(clipPath) {
     const inset = /^inset\(([^()]*)\)(?: border-box)?$/.exec(clipPath)?.[1];
     if (!inset) return 'unknown';
@@ -480,6 +485,13 @@
     if (top + bottom >= 100 || left + right >= 100) return 'empty';
     // A negative side can leave an area that lies wholly outside the box.
     return [top, right, bottom, left].every(side => side < 100) ? 'partial' : 'unknown';
+  }
+
+  function hasUnknownClip(node, readStyle) {
+    const style = readStyle(node);
+    if (!style || style.display === 'contents') return false;
+    if (/^(?:absolute|fixed)$/.test(style.position) && isLegacyClip(style.clip)) return true;
+    return Boolean(style.clipPath) && style.clipPath !== 'none' && judgeInsetClip(style.clipPath) === 'unknown';
   }
 
   // Measured in Chrome 160. Any display missing here counts as hiding, so an unknown one
@@ -623,7 +635,6 @@
       const overflow = [style?.overflow, style?.overflowX, style?.overflowY]
         .map((value) => String(value || '').toLowerCase())
         .join(' ');
-      const clip = String(style?.clip || '').toLowerCase();
       const clipPath = String(
         style?.clipPath || style?.getPropertyValue?.('clip-path') || ''
       ).toLowerCase();
@@ -636,9 +647,7 @@
       const rect = node?.getBoundingClientRect?.();
       const hasText = Boolean(normalizeVisibleLabel(node?.textContent));
       const clipsContent =
-        (clip &&
-          clip !== 'auto' &&
-          !/^rect\(auto(?:,\s*auto){3}\)$/.test(clip)) ||
+        isLegacyClip(style?.clip) ||
         (hasClipPath && !(isBlock && judgeInsetClip(clipPath) === 'partial'));
       const tinyClippedBox = Boolean(
         hasText &&
@@ -1650,6 +1659,7 @@
     applyTranslatedTemplate,
     createStyleReader,
     hasHiddenVisibility,
+    hasUnknownClip,
     hidesDirectText,
     hidesSubtree,
     isEffectivelyEditable,

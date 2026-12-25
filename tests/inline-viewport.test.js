@@ -1032,6 +1032,62 @@ exports.tests = [
     },
   },
   {
+    name: 'prose shown again under a hidden ancestor stays out while an ancestor clip cannot be judged',
+    fn() {
+      const reshow = { visibility: 'visible' };
+      const unknown = ['circle(0px at 50% 50%)', 'polygon(0px 0px)', 'inset(5px)'].map(clipPath => ({ clipPath }));
+      const legacy = { position: 'absolute', clip: 'rect(0px, 0px, 0px, 0px)' };
+      const fixture = styles => {
+        const { document, element, text } = createTestDocument();
+        const paragraph = element('p', text('Paragraph under test.'));
+        paragraph.computedStyle = reshow;
+        const [outer, middle, inner] = ['section', 'section', 'section'].map(tag => element(tag));
+        inner.appendChild(paragraph);
+        middle.appendChild(inner);
+        outer.appendChild(middle);
+        [outer, middle, inner].forEach((node, index) => { node.computedStyle = styles[index]; });
+        const root = element('div', outer, element('p', text('Visible control.')));
+        document.body.appendChild(root);
+        const f = scannerFixture(root);
+        f.session.selectRoot(root, f.viewport.isEligibleElement);
+        f.viewport.start(root);
+        while (f.timers.size) f.advance();
+        return { f, outer, middle, inner, paragraph };
+      };
+      const sent = f => f.session.takeBatch().map(record => record.template).sort();
+      const control = ['Visible control.'];
+      const both = ['Paragraph under test.', 'Visible control.'];
+      for (const visibility of ['hidden', 'collapse']) {
+        for (const clip of [...unknown, legacy]) {
+          const label = `${visibility} ${JSON.stringify(clip)}`;
+          for (const styles of [[clip, { visibility }, {}], [{ visibility }, clip, {}], [{ visibility }, {}, clip],
+            [{ visibility, ...clip }, {}, {}]]) {
+            const { f } = fixture(styles);
+            assert.deepEqual(sent(f), control, `${label} ${JSON.stringify(styles)}`);
+            assert.equal(f.session.progress().counts.unsupported, 0, label);
+          }
+          assert.deepEqual(sent(fixture([clip, {}, {}]).f), both, `${label} without a hidden ancestor`);
+          const queued = fixture([{ visibility }, {}, {}]);
+          assert.equal(queued.f.session.progress().counts.pending, 2, label);
+          queued.inner.computedStyle = clip;
+          assert.deepEqual(sent(queued.f), control, `${label} before submission`);
+        }
+        for (const styles of [[{ visibility }, { clipPath: 'inset(0px round 8px)' }, {}],
+          [{ visibility }, { clipPath: 'circle(0px at 50% 50%)', display: 'contents' }, {}],
+          [{ visibility }, { clip: 'rect(auto, auto, auto, auto)', position: 'absolute' }, {}],
+          [{ visibility }, { clip: 'rect(0px, 0px, 0px, 0px)', position: 'static' }, {}]]) {
+          assert.deepEqual(sent(fixture(styles).f), both, JSON.stringify(styles));
+        }
+      }
+      assert.deepEqual(sent(fixture([{ fontSize: '0px' }, unknown[0], { fontSize: '16px' }]).f), both);
+      const own = fixture([{ visibility: 'hidden' }, {}, {}]);
+      own.paragraph.computedStyle = { ...reshow, ...unknown[0] };
+      own.f.attribute(own.paragraph, 'class', 'clipped');
+      while (own.f.timers.size) own.f.advance();
+      assert.equal(own.f.session.progress().counts.unsupported, 1, 'a clip on the paragraph itself is still reported');
+    },
+  },
+  {
     name: 'a large hidden menu is searched within the scan limit without holding back the prose after it',
     fn() {
       const { document, element, text } = createTestDocument();
