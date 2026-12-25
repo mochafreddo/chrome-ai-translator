@@ -91,6 +91,10 @@ async function main() {
       section.append(p);
       article.prepend(section);
     }
+    // Out of flow, so the controls that follow stay within reach of the first scan.
+    const hiddenStates = document.createElement('section');
+    hiddenStates.style.cssText = 'position:absolute;top:0';
+    article.prepend(hiddenStates);
     for (const html of [
       '<section style="content-visibility:hidden"><p>Concealed prose in a skipped section.</p></section>',
       '<p style="content-visibility:hidden">Concealed prose in a skipped paragraph.</p>',
@@ -102,7 +106,23 @@ async function main() {
       '<div style="font-size:0"><p style="font-size:16px">Shown prose under a zero-size ancestor.</p></div>',
       '<table><tr style="content-visibility:hidden"><td>Shown prose in an unaffected table row.</td></tr></table>',
       '<p>Shown prose with <em style="content-visibility:hidden">unaffected inline words</em>.</p>',
-    ]) article.insertAdjacentHTML('afterbegin', html);
+    ]) hiddenStates.insertAdjacentHTML('beforeend', html);
+    for (const [text, clip] of [
+      ['A rounded paragraph remains visible.', 'inset(0 round 8px)'],
+      ['A trimmed paragraph remains visible.', 'inset(0 5% 0 0)'],
+      ['A paragraph clipped to nothing must remain private.', 'inset(50%)'],
+      ['A paragraph clipped to a point must remain private.', 'circle(0)'],
+      ['A paragraph clipped to an empty polygon must remain private.', 'polygon(0 0)'],
+      ['A paragraph clipped by a length must remain private.', 'inset(500px)'],
+    ]) {
+      const p = document.createElement('p');
+      p.style.clipPath = clip;
+      p.textContent = text;
+      article.prepend(p);
+    }
+    const mixed = document.createElement('p');
+    mixed.innerHTML = 'A paragraph with a trimmed word <em style="clip-path: inset(0 5% 0 0)">inside</em> stays whole.';
+    article.prepend(mixed);
   })()`);
   const scrollports = await ctx.page.evaluate(`(() => {
     const article = document.querySelector('main');
@@ -180,6 +200,16 @@ async function main() {
     assert.ok(submitted.some(template => template.includes('Shown prose ' + text)), 'Submitted: Shown prose ' + text);
   }
   console.log('PASS inline consent - each hidden state stays out of requests beside prose that remains visible');
+  for (const text of ['A rounded paragraph', 'A trimmed paragraph']) {
+    assert.ok(submitted.some(template => template.includes(text)), `${text} was submitted`);
+  }
+  assert.ok(await until(() => ctx.page.evaluate(`['A rounded paragraph', 'A trimmed paragraph'].every(text =>
+    [...document.querySelectorAll('main > p')].some(p => p.textContent.startsWith('모의 응답입니다. ' + text)))`), 10000, 100),
+    'Decorated paragraphs show their translation');
+  for (const text of ['A paragraph clipped', 'A paragraph with a trimmed word']) {
+    assert.ok(!submitted.some(template => template.includes(text)), `${text} was not submitted`);
+  }
+  console.log('PASS inline consent - decorated paragraphs are translated and uncertain clips stay private');
   for (const overflow of ['auto', 'scroll']) {
     assert.ok(submitted.some(text => text.includes('Partly visible prose in ' + overflow)), overflow);
     assert.ok(!submitted.some(text => text.includes('Initially hidden prose in ' + overflow)), overflow);

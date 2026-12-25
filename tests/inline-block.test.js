@@ -2576,37 +2576,35 @@ exports.tests = [
     },
   },
   {
-    name: 'judges whether an element hides its whole subtree and which stages leave a state out today',
+    name: 'judges whether an element hides its whole subtree',
     fn() {
-      const everywhere = ['discovery', 'root-selection', 'structure', 'restoration'];
       const style = computedStyle => node => { node.computedStyle = computedStyle; };
-      for (const [label, hide, stages] of [
-        ['nothing', () => {}, []],
-        ['hidden', node => node.setAttribute('hidden', ''), everywhere],
-        ['aria-hidden="true"', node => node.setAttribute('aria-hidden', 'true'), everywhere],
-        ['aria-hidden="false"', node => node.setAttribute('aria-hidden', 'false'), []],
-        ['aria-hidden="TRUE"', node => node.setAttribute('aria-hidden', 'TRUE'), everywhere],
-        ['display', style({ display: 'none' }), everywhere],
-        ['opacity: 0', style({ opacity: '0' }), everywhere],
-        ['opacity: 0.01', style({ opacity: '0.01' }), []],
-        ['content-visibility: hidden', style({ contentVisibility: 'hidden' }), everywhere],
-        ['content-visibility: auto', style({ contentVisibility: 'auto' }), []],
-        ['visibility: hidden', style({ visibility: 'hidden' }), []],
-        ['visibility: collapse', style({ visibility: 'collapse' }), []],
-        ['font-size: 0', style({ fontSize: '0px' }), []],
+      for (const [label, hide, hidden] of [
+        ['nothing', () => {}, false],
+        ['hidden', node => node.setAttribute('hidden', ''), true],
+        ['aria-hidden="true"', node => node.setAttribute('aria-hidden', 'true'), true],
+        ['aria-hidden="false"', node => node.setAttribute('aria-hidden', 'false'), false],
+        ['aria-hidden="TRUE"', node => node.setAttribute('aria-hidden', 'TRUE'), true],
+        ['display', style({ display: 'none' }), true],
+        ['opacity: 0', style({ opacity: '0' }), true],
+        ['opacity: 0.01', style({ opacity: '0.01' }), false],
+        ['content-visibility: hidden', style({ contentVisibility: 'hidden' }), true],
+        ['content-visibility: auto', style({ contentVisibility: 'auto' }), false],
+        ['visibility: hidden', style({ visibility: 'hidden' }), false],
+        ['visibility: collapse', style({ visibility: 'collapse' }), false],
+        ['font-size: 0', style({ fontSize: '0px' }), false],
         ...['inset(50%)', 'inset(100% 0px 0px)', 'inset(0px 40% 0px 60%)', 'inset(50% round 8px)', 'inset(50%) border-box']
-          .map(clipPath => [clipPath, style({ clipPath }), ['discovery', 'structure']]),
+          .map(clipPath => [clipPath, style({ clipPath }), true]),
         ...['none', 'inset(0px)', 'inset(0px round 8px)', 'inset(0px 5% 0px 0px)', 'inset(49%)', 'inset(500px)',
           'inset(calc(50% + 1px))', 'circle(0px at 50% 50%)', 'polygon(0px 0px)']
-          .map(clipPath => [clipPath, style({ clipPath }), []]),
-        ['empty inset without a box', style({ display: 'contents', clipPath: 'inset(50%)' }), []],
+          .map(clipPath => [clipPath, style({ clipPath }), false]),
+        ['empty inset without a box', style({ display: 'contents', clipPath: 'inset(50%)' }), false],
       ]) {
         const { document, element, text } = createTestDocument();
         const node = element('div', element('p', text('Prose.')));
         document.body.appendChild(node);
         hide(node);
-        assert.deepEqual(
-          everywhere.filter(stage => codec.hidesSubtree(node, codec.createStyleReader(), stage)), stages, label);
+        assert.equal(codec.hidesSubtree(node, codec.createStyleReader()), hidden, label);
       }
     },
   },
@@ -2624,7 +2622,7 @@ exports.tests = [
         const node = element(tag, text('Prose.'));
         node.computedStyle = { display, contentVisibility: 'hidden' };
         document.body.appendChild(node);
-        return codec.hidesSubtree(node, codec.createStyleReader(), 'discovery');
+        return codec.hidesSubtree(node, codec.createStyleReader());
       };
       for (const display of skips) assert.equal(judge('div', display), true, display);
       for (const display of paints) assert.equal(judge('div', display), false, display);
@@ -2676,11 +2674,11 @@ exports.tests = [
       let reads = 0;
       document.defaultView.getComputedStyle = target => { reads += 1; return getComputedStyle(target); };
       const readStyle = codec.createStyleReader();
-      assert.equal(codec.hidesSubtree(node, readStyle, 'structure'), false);
+      assert.equal(codec.hidesSubtree(node, readStyle), false);
       assert.equal(codec.hidesDirectText(node, readStyle), false);
       assert.equal(reads, 1);
       node.hidden = true;
-      assert.equal(codec.hidesSubtree(node, codec.createStyleReader(), 'structure'), true);
+      assert.equal(codec.hidesSubtree(node, codec.createStyleReader()), true);
       assert.equal(reads, 1);
     },
   },
@@ -2730,8 +2728,9 @@ exports.tests = [
         ['visibility: hidden', style({ visibility: 'hidden' }), 'restore_hidden', 'restore_hidden'],
         ['visibility: collapse', style({ visibility: 'collapse' }), 'restore_hidden', 'restore_hidden'],
         ['font-size', style({ fontSize: '0px' }), 'restore_hidden', 'restore_hidden'],
-        ['empty inset', style({ clipPath: 'inset(50%)' }), 'restore_hidden', 'restored'],
-        ['rounded inset', style({ clipPath: 'inset(0px round 8px)' }), 'restore_hidden', 'restored'],
+        ['empty inset', style({ clipPath: 'inset(50%)' }), 'restore_hidden', 'restore_hidden'],
+        ['rounded inset', style({ clipPath: 'inset(0px round 8px)' }), 'restored', 'restored'],
+        ['circle', style({ clipPath: 'circle(0px at 50% 50%)' }), 'restore_hidden', 'restored'],
       ]) {
         for (const [place, expected] of [['self', self], ['ancestor', ancestor]]) {
           const { document, block, serialized } = createReasoningFixture();
@@ -2749,6 +2748,92 @@ exports.tests = [
       block.computedStyle = { visibility: 'visible', fontSize: '16px' };
       assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, serialized.template).ok, true);
       assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true });
+    },
+  },
+  {
+    name: 'accepts a paragraph only when its computed inset certainly leaves part of its box',
+    fn() {
+      const serialize = (computedStyle, rect) => {
+        const { document, element, text } = createTestDocument();
+        const block = element('p', text('Decorated release notes.'));
+        block.computedStyle = computedStyle;
+        if (rect) block.rect = rect;
+        document.body.appendChild(block);
+        return codec.serializeBlock(block);
+      };
+      // The strings Chrome 160 reports for getComputedStyle().clipPath.
+      for (const clipPath of [
+        'none', 'inset(0px)', 'inset(0%)', 'inset(0px round 8px)', 'inset(0px round 50%)', 'inset(0px round 8px 0px / 4px)',
+        'inset(0px 5% 0px 0px)', 'inset(0px 5% 0% 0px)', 'inset(0px 5%)', 'inset(0.5%)', 'inset(49%)', 'inset(5% round 8px)',
+        'inset(-10%)', 'inset(-50% 0px 40%)', 'inset(0px 0% 0% 0px round 8px)',
+      ]) assert.equal(serialize({ clipPath }).ok, true, clipPath);
+      for (const clipPath of [
+        'inset(50%)', 'inset(50% round 8px)', 'inset(100% 0px 0px)', 'inset(0px 40% 0px 60%)', 'inset(3.40282e+38%)',
+        'inset(-50% 0px 120%)', 'inset(120% 0px -50%)', 'inset(0px 120% 0px -50%)', 'inset(0px -50% 0px 120%)',
+        'inset(5px)', 'inset(-20px)', 'inset(16px)', 'inset(0px 5px 0px 0px)', 'inset(1e-07%)',
+        'inset(calc(5% + 1px))', 'inset(min(5%, 10px))', 'inset(0px round calc(5% + 1px))',
+        'inset(0px) padding-box', 'inset(5%) content-box', 'inset(5%) fill-box', 'inset(5%) view-box', 'border-box',
+        'circle(0px)', 'circle(50%)', 'ellipse(0px 0px)', 'polygon(0px 0px)', 'polygon(0px 0px, 0px 0px, 0px 0px)',
+        'path("M 0 0")', 'url("#x")',
+      ]) assert.deepEqual(serialize({ clipPath }), unsupportedBlock('hidden_content', 'P'), clipPath);
+      const pixel = { top: 20, bottom: 21, left: 10, right: 11, width: 1, height: 1 };
+      assert.deepEqual(serialize({ clipPath: 'inset(0px)' }, pixel), unsupportedBlock('hidden_content', 'P'));
+      assert.deepEqual(serialize({ clipPath: 'inset(0px)', clip: 'rect(0px, 0px, 0px, 0px)' }),
+        unsupportedBlock('hidden_content', 'P'));
+    },
+  },
+  {
+    name: 'translates and restores a decorated paragraph but refuses any clip on its descendants',
+    fn() {
+      for (const clipPath of ['inset(0px round 8px)', 'inset(0px 5% 0px 0px)']) {
+        const { document, element, text } = createTestDocument();
+        const emphasis = element('em', text('carefully'));
+        const block = element('p', text('Read this '), emphasis, text('.'));
+        block.computedStyle = { clipPath };
+        document.body.appendChild(block);
+        const serialized = codec.serializeBlock(block);
+        assert.equal(serialized.ok, true, clipPath);
+        const translated = serialized.template.replace('Read this', '읽으세요');
+        assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, translated).ok, true, clipPath);
+        assert.equal(codec.matchesAppliedOwnership(serialized.snapshot), true, clipPath);
+        assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true }, clipPath);
+        assert.equal(block.textContent, 'Read this carefully.');
+        for (const descendantClip of [clipPath, 'inset(0px)', 'inset(50%)']) {
+          emphasis.computedStyle = { clipPath: descendantClip };
+          assert.deepEqual(codec.serializeBlock(block), unsupportedBlock('hidden_content', 'EM'), descendantClip);
+        }
+      }
+      const cell = createTestDocument();
+      const wrapper = cell.element('div', cell.text('Whole cell prose.'));
+      const block = cell.element('td', wrapper);
+      cell.document.body.appendChild(block);
+      assert.equal(codec.serializeBlock(block).ok, true);
+      wrapper.computedStyle = { clipPath: 'inset(0px round 8px)' };
+      assert.deepEqual(codec.serializeBlock(block), unsupportedBlock('hidden_content', 'DIV'));
+      const { strong, serialized } = createReasoningFixture();
+      assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, serialized.template).ok, true);
+      strong.computedStyle = { clipPath: 'inset(0px 5% 0px 0px)' };
+      assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: false, errorCode: 'restore_hidden' });
+      strong.computedStyle = {};
+      assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true });
+    },
+  },
+  {
+    name: 'restores the original once an emptying clip on the block or an ancestor is gone',
+    fn() {
+      for (const place of ['self', 'ancestor']) {
+        const { document, block, serialized } = createReasoningFixture();
+        const original = block.textContent;
+        const translated = serialized.template.replace('use internal reasoning tokens', '내부 추론 토큰을 사용합니다');
+        assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, translated).ok, true);
+        const clipped = place === 'self' ? block : document.body;
+        clipped.computedStyle = { clipPath: 'inset(50%)' };
+        assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: false, errorCode: 'restore_hidden' }, place);
+        assert.match(block.textContent, /내부 추론/, place);
+        clipped.computedStyle = { clipPath: 'none' };
+        assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true }, place);
+        assert.equal(block.textContent, original, place);
+      }
     },
   },
   {

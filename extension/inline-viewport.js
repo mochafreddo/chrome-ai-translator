@@ -133,7 +133,7 @@
         !(parseFloat(style.overflowClipMargin) > 0);
       const readStyle = node => getInlineStyle(node, reads);
       return (
-        inlineBlockCodec.hidesSubtree(el, readStyle, 'discovery') ||
+        inlineBlockCodec.hidesSubtree(el, readStyle) ||
         style.visibility === 'hidden' ||
         (tinyClippedBox && candidate && !escapesOverflowClip(el, candidate, reads))
       );

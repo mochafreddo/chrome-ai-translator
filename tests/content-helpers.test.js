@@ -371,10 +371,10 @@ exports.tests.push(
     },
   })),
   {
-    name: 'Inline Start still selects an article its ancestor clips away, resizes to zero or styles without effect',
+    name: 'Inline Start leaves an article clipped away by its ancestor and keeps one resized to zero or styled without effect',
     async fn() {
-      for (const [style, sent] of [[{ clipPath: 'inset(50%)' }, 0], [{ fontSize: '0px' }, 1],
-        [{ contentVisibility: 'hidden', display: 'contents' }, 1]]) {
+      for (const [style, selected] of [[{ clipPath: 'inset(50%)' }, 'main'], [{ fontSize: '0px' }, 'article'],
+        [{ contentVisibility: 'hidden', display: 'contents' }, 'article']]) {
         const f = createOperationFixture();
         const ancestor = f.document.createElement('section');
         ancestor.computedStyle = style;
@@ -395,7 +395,7 @@ exports.tests.push(
         page.instruct('startInlineTranslation');
         await flushMicrotasks();
         assert.deepEqual(f.pending.flatMap(({ message }) => Array.from(message.records, record => record.template)),
-          sent ? [prose.textContent] : []);
+          [(selected === 'main' ? main : article).textContent]);
         page.instruct('stopInlineTranslation');
       }
     },
