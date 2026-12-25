@@ -91,6 +91,22 @@ async function main() {
       section.append(p);
       article.prepend(section);
     }
+    // Out of flow, so the controls that follow stay within reach of the first scan.
+    const hiddenStates = document.createElement('section');
+    hiddenStates.style.cssText = 'position:absolute;top:0';
+    article.prepend(hiddenStates);
+    for (const html of [
+      '<section style="content-visibility:hidden"><p>Concealed prose in a skipped section.</p></section>',
+      '<p style="content-visibility:hidden">Concealed prose in a skipped paragraph.</p>',
+      '<table><caption style="content-visibility:hidden"><p>Concealed prose in a skipped caption.</p></caption></table>',
+      '<fieldset style="display:inline;content-visibility:hidden"><p>Concealed prose in a skipped fieldset.</p></fieldset>',
+      '<p style="visibility:collapse">Concealed prose in a collapsed paragraph.</p>',
+      '<p style="font-size:0">Concealed prose in a zero-size paragraph.</p>',
+      '<div style="visibility:collapse"><p style="visibility:visible">Shown prose under a collapsed ancestor.</p></div>',
+      '<div style="font-size:0"><p style="font-size:16px">Shown prose under a zero-size ancestor.</p></div>',
+      '<table><tr style="content-visibility:hidden"><td>Shown prose in an unaffected table row.</td></tr></table>',
+      '<p>Shown prose with <em style="content-visibility:hidden">unaffected inline words</em>.</p>',
+    ]) hiddenStates.insertAdjacentHTML('beforeend', html);
     for (const [text, clip] of [
       ['A rounded paragraph remains visible.', 'inset(0 round 8px)'],
       ['A trimmed paragraph remains visible.', 'inset(0 5% 0 0)'],
@@ -179,6 +195,11 @@ async function main() {
   assert.ok(submitted.some(text => text.includes('A partly clipped control paragraph')), 'Visible clipped control was submitted');
   assert.ok(!submitted.some(text => text.includes('A fully clipped paragraph')), 'Fully clipped prose was not submitted');
   console.log('PASS inline consent - fully clipped prose stays out of requests');
+  assert.deepEqual(submitted.filter(text => text.includes('Concealed prose')), [], 'Hidden prose was not submitted');
+  for (const text of ['under a collapsed ancestor', 'under a zero-size ancestor', 'in an unaffected table row', 'with ']) {
+    assert.ok(submitted.some(template => template.includes('Shown prose ' + text)), 'Submitted: Shown prose ' + text);
+  }
+  console.log('PASS inline consent - each hidden state stays out of requests beside prose that remains visible');
   for (const text of ['A rounded paragraph', 'A trimmed paragraph']) {
     assert.ok(submitted.some(template => template.includes(text)), `${text} was submitted`);
   }

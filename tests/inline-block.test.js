@@ -2576,53 +2576,76 @@ exports.tests = [
     },
   },
   {
-    name: 'judges whether an element hides its whole subtree and which stages leave a state out today',
+    name: 'judges whether an element hides its whole subtree',
     fn() {
-      const everywhere = ['discovery', 'root-selection', 'structure', 'restoration'];
       const style = computedStyle => node => { node.computedStyle = computedStyle; };
-      for (const [label, hide, stages] of [
-        ['nothing', () => {}, []],
-        ['hidden', node => node.setAttribute('hidden', ''), everywhere],
-        ['aria-hidden="true"', node => node.setAttribute('aria-hidden', 'true'), everywhere],
-        ['aria-hidden="false"', node => node.setAttribute('aria-hidden', 'false'), []],
-        ['aria-hidden="TRUE"', node => node.setAttribute('aria-hidden', 'TRUE'),
-          ['root-selection', 'structure', 'restoration']],
-        ['display', style({ display: 'none' }), everywhere],
-        ['opacity: 0', style({ opacity: '0' }), everywhere],
-        ['opacity: 0.01', style({ opacity: '0.01' }), []],
-        ['content-visibility: hidden', style({ contentVisibility: 'hidden' }),
-          ['root-selection', 'structure', 'restoration']],
-        ['content-visibility: auto', style({ contentVisibility: 'auto' }), []],
-        ['visibility: hidden', style({ visibility: 'hidden' }), []],
-        ['visibility: collapse', style({ visibility: 'collapse' }), []],
-        ['font-size: 0', style({ fontSize: '0px' }), []],
+      for (const [label, hide, hidden] of [
+        ['nothing', () => {}, false],
+        ['hidden', node => node.setAttribute('hidden', ''), true],
+        ['aria-hidden="true"', node => node.setAttribute('aria-hidden', 'true'), true],
+        ['aria-hidden="false"', node => node.setAttribute('aria-hidden', 'false'), false],
+        ['aria-hidden="TRUE"', node => node.setAttribute('aria-hidden', 'TRUE'), true],
+        ['display', style({ display: 'none' }), true],
+        ['opacity: 0', style({ opacity: '0' }), true],
+        ['opacity: 0.01', style({ opacity: '0.01' }), false],
+        ['content-visibility: hidden', style({ contentVisibility: 'hidden' }), true],
+        ['content-visibility: auto', style({ contentVisibility: 'auto' }), false],
+        ['visibility: hidden', style({ visibility: 'hidden' }), false],
+        ['visibility: collapse', style({ visibility: 'collapse' }), false],
+        ['font-size: 0', style({ fontSize: '0px' }), false],
         ...['inset(50%)', 'inset(100% 0px 0px)', 'inset(0px 40% 0px 60%)', 'inset(50% round 8px)', 'inset(50%) border-box']
-          .map(clipPath => [clipPath, style({ clipPath }), everywhere]),
+          .map(clipPath => [clipPath, style({ clipPath }), true]),
         ...['none', 'inset(0px)', 'inset(0px round 8px)', 'inset(0px 5% 0px 0px)', 'inset(49%)', 'inset(500px)',
           'inset(calc(50% + 1px))', 'circle(0px at 50% 50%)', 'polygon(0px 0px)']
-          .map(clipPath => [clipPath, style({ clipPath }), []]),
-        ['empty inset without a box', style({ display: 'contents', clipPath: 'inset(50%)' }), []],
+          .map(clipPath => [clipPath, style({ clipPath }), false]),
+        ['empty inset without a box', style({ display: 'contents', clipPath: 'inset(50%)' }), false],
       ]) {
         const { document, element, text } = createTestDocument();
         const node = element('div', element('p', text('Prose.')));
         document.body.appendChild(node);
         hide(node);
-        assert.deepEqual(
-          everywhere.filter(stage => codec.hidesSubtree(node, codec.createStyleReader(), stage)), stages, label);
+        assert.equal(codec.hidesSubtree(node, codec.createStyleReader()), hidden, label);
       }
     },
   },
   {
-    name: 'judges directly held text by inherited visibility and font size and which stages leave a state out today',
+    name: 'content-visibility hides a subtree only on the boxes where Chrome skips the contents',
+    fn() {
+      // Painted pixels in headless Chrome 160, compared with the same box without the style.
+      const skips = ['block', 'inline-block', 'flow-root', 'list-item', 'flow-root list-item', 'inline flow-root list-item',
+        'flex', 'inline-flex', 'grid', 'inline-grid', 'table-cell', 'table-caption', 'block ruby', 'math', 'block math',
+        '-webkit-box', '-webkit-inline-box'];
+      const paints = ['inline', 'inline list-item', 'contents', 'table', 'inline-table', 'table-row-group',
+        'table-header-group', 'table-footer-group', 'table-row', 'ruby', 'ruby-text'];
+      const judge = (tag, display) => {
+        const { document, element, text } = createTestDocument();
+        const node = element(tag, text('Prose.'));
+        node.computedStyle = { display, contentVisibility: 'hidden' };
+        document.body.appendChild(node);
+        return codec.hidesSubtree(node, codec.createStyleReader());
+      };
+      for (const display of skips) assert.equal(judge('div', display), true, display);
+      for (const display of paints) assert.equal(judge('div', display), false, display);
+      for (const tag of ['fieldset', 'button', 'svg']) {
+        for (const display of paints.filter(value => value !== 'contents')) {
+          assert.equal(judge(tag, display), true, `${tag} ${display}`);
+        }
+      }
+      for (const tag of ['fieldset', 'button']) assert.equal(judge(tag, 'contents'), false, `${tag} contents`);
+      assert.equal(judge('div', 'an unmeasured display'), true);
+    },
+  },
+  {
+    name: 'judges directly held text by its inherited visibility and font size',
     fn() {
       const reshow = { visibility: 'visible', fontSize: '16px' };
-      for (const [label, computedStyle, stages] of [
-        ['visible', {}, []],
-        ['visibility: hidden', { visibility: 'hidden' }, ['discovery', 'root-selection', 'structure']],
-        ['visibility: collapse', { visibility: 'collapse' }, ['root-selection', 'structure']],
-        ['font-size: 0', { fontSize: '0px' }, ['structure']],
-        ['font-size: 0.5px', { fontSize: '0.5px' }, []],
-        ['opacity: 0', { opacity: '0' }, []],
+      for (const [label, computedStyle, hidden] of [
+        ['visible', {}, false],
+        ['visibility: hidden', { visibility: 'hidden' }, true],
+        ['visibility: collapse', { visibility: 'collapse' }, true],
+        ['font-size: 0', { fontSize: '0px' }, true],
+        ['font-size: 0.5px', { fontSize: '0.5px' }, false],
+        ['opacity: 0', { opacity: '0' }, false],
       ]) {
         const { document, element, text } = createTestDocument();
         const inherits = element('p', text('Prose.'));
@@ -2631,16 +2654,14 @@ exports.tests = [
         const parent = element('div', inherits, reshown);
         parent.computedStyle = computedStyle;
         document.body.appendChild(parent);
-        const judge = node => ['discovery', 'root-selection', 'structure']
-          .filter(stage => codec.hidesDirectText(node, codec.createStyleReader(), stage));
-        assert.deepEqual(judge(inherits), stages, label);
-        assert.deepEqual(judge(reshown), [], `${label} reset by the child`);
+        assert.equal(codec.hidesDirectText(inherits, codec.createStyleReader()), hidden, label);
+        assert.equal(codec.hidesDirectText(reshown, codec.createStyleReader()), false, `${label} reset by the child`);
       }
       const { document, element } = createTestDocument();
       const empty = element('span');
       document.body.appendChild(empty);
       empty.computedStyle = { fontSize: '0px' };
-      assert.equal(codec.hidesDirectText(empty, codec.createStyleReader(), 'structure'), false);
+      assert.equal(codec.hidesDirectText(empty, codec.createStyleReader()), false);
     },
   },
   {
@@ -2653,11 +2674,11 @@ exports.tests = [
       let reads = 0;
       document.defaultView.getComputedStyle = target => { reads += 1; return getComputedStyle(target); };
       const readStyle = codec.createStyleReader();
-      assert.equal(codec.hidesSubtree(node, readStyle, 'structure'), false);
-      assert.equal(codec.hidesDirectText(node, readStyle, 'structure'), false);
+      assert.equal(codec.hidesSubtree(node, readStyle), false);
+      assert.equal(codec.hidesDirectText(node, readStyle), false);
       assert.equal(reads, 1);
       node.hidden = true;
-      assert.equal(codec.hidesSubtree(node, codec.createStyleReader(), 'structure'), true);
+      assert.equal(codec.hidesSubtree(node, codec.createStyleReader()), true);
       assert.equal(reads, 1);
     },
   },
@@ -2703,6 +2724,7 @@ exports.tests = [
         ['display', style({ display: 'none' }), 'restore_hidden', 'restore_hidden'],
         ['opacity', style({ opacity: '0' }), 'restore_hidden', 'restore_hidden'],
         ['content-visibility', style({ contentVisibility: 'hidden' }), 'restore_hidden', 'restore_hidden'],
+        ['ineffective content-visibility', style({ contentVisibility: 'hidden', display: 'contents' }), 'restored', 'restored'],
         ['visibility: hidden', style({ visibility: 'hidden' }), 'restore_hidden', 'restore_hidden'],
         ['visibility: collapse', style({ visibility: 'collapse' }), 'restore_hidden', 'restore_hidden'],
         ['font-size', style({ fontSize: '0px' }), 'restore_hidden', 'restore_hidden'],

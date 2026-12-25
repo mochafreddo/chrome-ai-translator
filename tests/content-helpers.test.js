@@ -371,9 +371,10 @@ exports.tests.push(
     },
   })),
   {
-    name: 'Inline Start leaves an article clipped away by its ancestor and keeps one resized to zero',
+    name: 'Inline Start leaves an article clipped away by its ancestor and keeps one resized to zero or styled without effect',
     async fn() {
-      for (const [style, selected] of [[{ clipPath: 'inset(50%)' }, 'main'], [{ fontSize: '0px' }, 'article']]) {
+      for (const [style, selected] of [[{ clipPath: 'inset(50%)' }, 'main'], [{ fontSize: '0px' }, 'article'],
+        [{ contentVisibility: 'hidden', display: 'contents' }, 'article']]) {
         const f = createOperationFixture();
         const ancestor = f.document.createElement('section');
         ancestor.computedStyle = style;
