@@ -696,9 +696,9 @@ exports.tests.push(
 );
 
 exports.tests.push({
-  name: 'both surfaces can retry Original text after a temporarily hidden paragraph returns',
+  name: 'both surfaces can retry Original text after a temporarily detached paragraph returns',
   async fn() {
-    for (const finishing of ['panel', 'page-edit', 'restart', 'hidden-restart', 'hidden-wrapper', 'hidden-wrapper-restart', 'hidden-link']) {
+    for (const finishing of ['panel', 'page-edit', 'restart', 'detached-restart']) {
       const f = createOperationFixture();
       const page = createContentPage(f);
       page.inject();
@@ -710,8 +710,8 @@ exports.tests.push({
       await f.settle();
       const translation = f.block.textContent;
       assert.notEqual(original, translation);
-      const hidden = finishing === 'hidden-link' ? f.link : finishing.startsWith('hidden-wrapper') ? f.strong : f.block;
-      hidden.hidden = true;
+      const parent = f.block.parentNode;
+      parent.removeChild(f.block);
       page.button('restore').click();
       await flushMicrotasks();
       assert.equal(f.block.textContent, translation);
@@ -722,17 +722,18 @@ exports.tests.push({
       assert.equal(page.button('restore').disabled, false);
       const replacement = f.document.createTextNode(translation);
       if (finishing === 'page-edit') f.block.replaceChildren(replacement);
-      if (finishing.startsWith('hidden-') && finishing.endsWith('-restart')) {
+      if (finishing === 'detached-restart') {
         f.setSettings({ apiKey: 'synthetic-test-key', targetLanguage: 'Japanese' });
         await page.instruct('startInlineTranslation');
         await flushMicrotasks();
-        hidden.hidden = false;
+        parent.appendChild(f.block);
         await page.instruct('startInlineTranslation');
         f.advance();
         await flushMicrotasks();
         assert.equal(f.pending.length, 1, 'the first translation must not be sent as new source');
+      } else {
+        parent.appendChild(f.block);
       }
-      hidden.hidden = false;
       if (finishing === 'restart') {
         f.setSettings({ apiKey: 'synthetic-test-key', targetLanguage: 'Japanese' });
         await page.instruct('startInlineTranslation');
@@ -744,6 +745,28 @@ exports.tests.push({
       }
       assert.equal(f.block.textContent, finishing === 'page-edit' ? translation : original);
       if (finishing === 'page-edit') assert.equal(f.block.childNodes[0], replacement);
+    }
+  },
+}, {
+  name: 'Original text returns at once while the paragraph or a part of it is hidden',
+  async fn() {
+    for (const part of ['block', 'strong', 'link']) {
+      const f = createOperationFixture();
+      const page = createContentPage(f);
+      page.inject();
+      await page.instruct('mountFloatingTranslateButton');
+      await page.instruct('grantInlineTranslationAuthorization');
+      await page.instruct('startInlineTranslation');
+      await flushMicrotasks();
+      const original = f.block.textContent;
+      await f.settle();
+      assert.notEqual(f.block.textContent, original);
+      f[part].hidden = true;
+      page.button('restore').click();
+      await flushMicrotasks();
+      assert.equal(f.block.textContent, original, part);
+      assert.equal(Object.hasOwn(page.snapshot(), 'pendingRestoreCount'), false, part);
+      assert.equal(sidepanel.getInlineTranslationPanelViewModel({ snapshot: page.snapshot() }).restoreDisabled, true, part);
     }
   },
 });

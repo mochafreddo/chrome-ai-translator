@@ -776,7 +776,8 @@
 
     // Puts back every block the visit translated, including those of earlier operations,
     // and returns each of the current operation's records to `original` with them. A block
-    // the page has changed since is marked changed. Detached or hidden blocks stay pending.
+    // the page has changed since is marked changed. Detached blocks and changed blocks
+    // with responsive labels stay pending.
     function restore() {
       const restoredBlocks = new Set();
       pendingRestores.clear();
@@ -792,7 +793,7 @@
             continue;
           }
           const result = inlineBlockCodec.restoreBlock(record.snapshot);
-          if (!result.ok && (result.errorCode === 'restore_hidden' || record.snapshot.responsiveLabels.length)) {
+          if (!result.ok && record.snapshot.responsiveLabels.length) {
             pendingRestores.set(blockElement, record);
             continue;
           }
