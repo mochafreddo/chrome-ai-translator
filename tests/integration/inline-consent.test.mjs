@@ -91,6 +91,46 @@ async function main() {
       section.append(p);
       article.prepend(section);
     }
+    const hiddenStates = document.createElement('section');
+    hiddenStates.style.cssText = 'position:absolute;top:0';
+    article.prepend(hiddenStates);
+    for (const html of [
+      '<section style="content-visibility:hidden"><p>Concealed prose in a skipped section.</p></section>',
+      '<p style="content-visibility:hidden">Concealed prose in a skipped paragraph.</p>',
+      '<table><caption style="content-visibility:hidden"><p>Concealed prose in a skipped caption.</p></caption></table>',
+      '<fieldset style="display:inline;content-visibility:hidden"><p>Concealed prose in a skipped fieldset.</p></fieldset>',
+      '<p style="visibility:collapse">Concealed prose in a collapsed paragraph.</p>',
+      '<p style="font-size:0">Concealed prose in a zero-size paragraph.</p>',
+      '<table><tr style="visibility:collapse"><td><p style="visibility:visible">Concealed prose in a collapsed table row.</p></td></tr></table>',
+      '<div style="visibility:collapse"><p style="visibility:visible">Shown prose under a collapsed ancestor.</p></div>',
+      '<div style="visibility:hidden"><p>Concealed prose beside prose shown again.</p>' +
+        '<p style="visibility:visible">Shown prose under a hidden ancestor.</p></div>',
+      '<div style="visibility:hidden"><div style="clip-path:circle(0)"><p style="visibility:visible">Concealed prose clipped to a point.</p></div></div>',
+      '<div style="clip-path:polygon(0 0)"><div style="visibility:hidden"><p style="visibility:visible">Concealed prose in an empty polygon.</p></div></div>',
+      '<p style="width:600px;clip-path:inset(0 0 0 90%)">Concealed prose clipped past its end.</p>',
+      '<section style="width:600px;clip-path:inset(0 0 0 90%)"><p>Concealed prose beside a partial clip.</p></section>',
+      '<div style="clip-path:polygon(0 0,100% 0,100% 100%,0 100%)"><p>Shown prose in a decorative polygon.</p></div>',
+      '<p style="visibility:hidden">Concealed prose around <span style="visibility:visible">a reset child</span>.</p>',
+      '<div style="font-size:0"><p style="font-size:16px">Shown prose under a zero-size ancestor.</p></div>',
+      '<table><tr style="content-visibility:hidden"><td>Shown prose in an unaffected table row.</td></tr></table>',
+      '<p>Shown prose with <em style="content-visibility:hidden">unaffected inline words</em>.</p>',
+    ]) hiddenStates.insertAdjacentHTML('beforeend', html);
+    for (const [text, clip] of [
+      ['A rounded paragraph remains visible.', 'inset(0 round 8px)'],
+      ['A trimmed paragraph remains visible.', 'inset(0 5% 0 0)'],
+      ['A paragraph clipped to nothing must remain private.', 'inset(50%)'],
+      ['A paragraph clipped to a point must remain private.', 'circle(0)'],
+      ['A paragraph clipped to an empty polygon must remain private.', 'polygon(0 0)'],
+      ['A paragraph clipped by a length must remain private.', 'inset(500px)'],
+    ]) {
+      const p = document.createElement('p');
+      p.style.clipPath = clip;
+      p.textContent = text;
+      article.prepend(p);
+    }
+    const mixed = document.createElement('p');
+    mixed.innerHTML = 'A paragraph with a trimmed word <em style="clip-path: inset(0 5% 0 0)">inside</em> stays whole.';
+    article.prepend(mixed);
   })()`);
   const scrollports = await ctx.page.evaluate(`(() => {
     const article = document.querySelector('main');
@@ -163,6 +203,22 @@ async function main() {
   assert.ok(submitted.some(text => text.includes('A partly clipped control paragraph')), 'Visible clipped control was submitted');
   assert.ok(!submitted.some(text => text.includes('A fully clipped paragraph')), 'Fully clipped prose was not submitted');
   console.log('PASS inline consent - fully clipped prose stays out of requests');
+  assert.deepEqual(submitted.filter(text => text.includes('Concealed prose')), [], 'Hidden prose was not submitted');
+  for (const text of ['under a hidden ancestor', 'under a collapsed ancestor', 'under a zero-size ancestor', 'in an unaffected table row',
+    'in a decorative polygon', 'with ']) {
+    assert.ok(submitted.some(template => template.includes('Shown prose ' + text)), 'Submitted: Shown prose ' + text);
+  }
+  console.log('PASS inline consent - each hidden state stays out of requests beside prose that remains visible');
+  for (const text of ['A rounded paragraph', 'A trimmed paragraph']) {
+    assert.ok(submitted.some(template => template.includes(text)), `${text} was submitted`);
+  }
+  assert.ok(await until(() => ctx.page.evaluate(`['A rounded paragraph', 'A trimmed paragraph'].every(text =>
+    [...document.querySelectorAll('main > p')].some(p => p.textContent.startsWith('모의 응답입니다. ' + text)))`), 10000, 100),
+    'Decorated paragraphs show their translation');
+  for (const text of ['A paragraph clipped', 'A paragraph with a trimmed word']) {
+    assert.ok(!submitted.some(template => template.includes(text)), `${text} was not submitted`);
+  }
+  console.log('PASS inline consent - decorated paragraphs are translated and uncertain clips stay private');
   for (const overflow of ['auto', 'scroll']) {
     assert.ok(submitted.some(text => text.includes('Partly visible prose in ' + overflow)), overflow);
     assert.ok(!submitted.some(text => text.includes('Initially hidden prose in ' + overflow)), overflow);

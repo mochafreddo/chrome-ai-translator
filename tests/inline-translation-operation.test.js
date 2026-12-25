@@ -1774,6 +1774,50 @@ exports.tests.push(...[false, true].map(restart => ({
     assert.equal(short.textContent, 'Read this guide');
     assert.equal(long.textContent, 'Read the full instructions');
   },
+})), ...[false, true].map(reset => ({
+  name: `a responsive block hidden with its page region keeps its translation status until it shows again${
+    reset ? ' when its label resets visibility' : ''}`,
+  async fn() {
+    const f = createOperationFixture();
+    const label = (className, value) => {
+      const node = f.document.createElement('span');
+      node.setAttribute('class', className);
+      node.textContent = value;
+      return node;
+    };
+    const short = label('min-[901px]:hidden', 'Read this guide');
+    const long = label('hidden min-[901px]:inline', 'Read the full instructions');
+    const labels = f.document.createElement('span');
+    labels.replaceChildren(short, long);
+    const block = f.document.createElement('p');
+    block.appendChild(labels);
+    const region = f.document.createElement('section');
+    region.appendChild(block);
+    f.document.body.replaceChildren(region);
+    const layout = async (visibility, mobile) => {
+      region.computedStyle = { visibility };
+      short.computedStyle = { display: mobile ? 'inline' : 'none', ...(reset && { visibility: 'visible' }) };
+      long.computedStyle = { display: mobile ? 'none' : 'inline' };
+      f.viewportEvent('resize');
+      f.advance();
+      await flushMicrotasks();
+    };
+    await layout('visible', true);
+    await f.control('authorize');
+    await f.control('start');
+    const [record] = f.pending[0].message.records;
+    f.pending[0].resolve({ ok: true, results: [{ id: record.id, disposition: 'apply', attemptCount: 1,
+      template: record.template.replace('Read this guide', '안내 보기') }] });
+    await flushMicrotasks();
+    const { counts } = f.operation.getStatus();
+    assert.equal(counts.translated, 1);
+    await layout('hidden', false);
+    assert.deepEqual(f.operation.getStatus().counts, counts);
+    assert.equal(f.pending.length, 1);
+    await layout('visible', false);
+    assert.equal(f.pending.length, 2);
+    assert.ok(f.pending[1].message.records[0].template.includes('Read the full instructions'));
+  },
 })), {
   name: 'sends displayed uppercase headings while keeping code context protected',
   async fn() {

@@ -372,6 +372,40 @@ exports.tests.push(
       page.instruct('stopInlineTranslation');
     },
   })),
+  {
+    name: 'Inline Start judges an article by its own visibility and by ancestors that hide everything inside them',
+    async fn() {
+      const [hidden, collapsed, visible] = ['hidden', 'collapse', 'visible'].map(visibility => ({ visibility }));
+      for (const [style, selected, own] of [[hidden, 'article', visible], [collapsed, 'article', visible],
+        [{}, 'main', hidden], [{}, 'main', collapsed], [{ ...hidden, opacity: '0' }, 'main', visible],
+        [{ clipPath: 'inset(50%)' }, 'main'], [{ fontSize: '0px' }, 'article'],
+        [{ contentVisibility: 'hidden', display: 'contents' }, 'article']]) {
+        const f = createOperationFixture();
+        const ancestor = f.document.createElement('section');
+        ancestor.computedStyle = style;
+        const article = f.document.createElement('article');
+        article.computedStyle = own;
+        const prose = f.paragraph(500);
+        prose.computedStyle = { fontSize: '16px' };
+        article.appendChild(prose);
+        article.innerText = article.textContent;
+        ancestor.appendChild(article);
+        const main = f.document.createElement('main');
+        main.appendChild(f.paragraph(600));
+        main.innerText = main.textContent;
+        f.document.body.replaceChildren(ancestor, main);
+        f.document.body.innerText = main.innerText;
+        const page = createContentPage(f, { article, main });
+        page.inject();
+        page.instruct('grantInlineTranslationAuthorization');
+        page.instruct('startInlineTranslation');
+        await flushMicrotasks();
+        assert.deepEqual(f.pending.flatMap(({ message }) => Array.from(message.records, record => record.template)),
+          [(selected === 'main' ? main : article).textContent]);
+        page.instruct('stopInlineTranslation');
+      }
+    },
+  },
   ...[
     {
       name: 'Inline Start keeps an article under a focusable ancestor',

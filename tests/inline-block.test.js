@@ -161,20 +161,28 @@ function createTestDocument() {
     }
   }
 
+  function inheritedStyle(node, name, initial) {
+    for (let current = node; current; current = current.parentElement) {
+      if (current.computedStyle?.[name]) return current.computedStyle[name];
+    }
+    return initial;
+  }
+
   class TestDocument extends TestNode {
     constructor() {
       super(9, null);
       this.ownerDocument = this;
       this.defaultView = {
         getComputedStyle(node) {
-          return (
-            node.computedStyle || {
+          return {
+            ...(node.computedStyle || {
               display: 'inline',
-              visibility: 'visible',
               opacity: '1',
               contentVisibility: 'visible',
-            }
-          );
+            }),
+            visibility: inheritedStyle(node, 'visibility', 'visible'),
+            fontSize: inheritedStyle(node, 'fontSize', '16px'),
+          };
         },
       };
       this.body = this.createElement('body');
@@ -2516,44 +2524,6 @@ exports.tests = [
     },
   },
   {
-    name: 'rejects a semantic block that is already hidden or editable',
-    fn() {
-      const hiddenFixture = createReasoningFixture();
-      hiddenFixture.block.hidden = true;
-      const editableFixture = createReasoningFixture();
-      editableFixture.block.setAttribute('contenteditable', 'true');
-
-      assertReaderFacingUnsupported(codec.serializeBlock(hiddenFixture.block));
-      assertReaderFacingUnsupported(codec.serializeBlock(editableFixture.block));
-    },
-  },
-  {
-    name: 'rejects blocks that inherit an editable ancestor',
-    fn() {
-      const { document, element, text } = createTestDocument();
-      const block = element('p', text('Unpublished draft text.'));
-      const editor = element('div', block);
-      editor.setAttribute('contenteditable', 'true');
-      document.body.appendChild(editor);
-
-      assertReaderFacingUnsupported(codec.serializeBlock(block));
-    },
-  },
-  {
-    name: 'allows an explicit non-editable island inside an editor',
-    fn() {
-      const { document, element, text } = createTestDocument();
-      const block = element('p', text('Published reference text.'));
-      const island = element('div', block);
-      island.setAttribute('contenteditable', 'false');
-      const editor = element('div', island);
-      editor.setAttribute('contenteditable', 'true');
-      document.body.appendChild(editor);
-
-      assert.equal(codec.serializeBlock(block).ok, true);
-    },
-  },
-  {
     name: 'detects editable ancestor changes before apply and restore',
     fn() {
       const beforeApply = createReasoningFixture();
@@ -2584,6 +2554,375 @@ exports.tests = [
         ok: false,
         errorCode: 'block_changed',
       });
+    },
+  },
+  {
+    name: 'the test DOM inherits visibility and font size until a child sets its own',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const inherits = element('em', text('inherits'));
+      const resets = element('em', text('resets'));
+      resets.computedStyle = { visibility: 'visible', fontSize: '16px' };
+      const parent = element('div', element('p', inherits, resets));
+      parent.computedStyle = { visibility: 'hidden', fontSize: '0px' };
+      document.body.appendChild(parent);
+      const read = node => {
+        const { visibility, fontSize } = document.defaultView.getComputedStyle(node);
+        return [visibility, fontSize];
+      };
+      assert.deepEqual(read(document.body), ['visible', '16px']);
+      assert.deepEqual(read(inherits), ['hidden', '0px']);
+      assert.deepEqual(read(resets), ['visible', '16px']);
+    },
+  },
+  {
+    name: 'judges whether an element hides its whole subtree',
+    fn() {
+      const style = computedStyle => node => { node.computedStyle = computedStyle; };
+      for (const [label, hide, hidden] of [
+        ['nothing', () => {}, false],
+        ['hidden', node => node.setAttribute('hidden', ''), true],
+        ['aria-hidden="true"', node => node.setAttribute('aria-hidden', 'true'), true],
+        ['aria-hidden="false"', node => node.setAttribute('aria-hidden', 'false'), false],
+        ['aria-hidden="TRUE"', node => node.setAttribute('aria-hidden', 'TRUE'), true],
+        ['display', style({ display: 'none' }), true],
+        ['opacity: 0', style({ opacity: '0' }), true],
+        ['opacity: 0.01', style({ opacity: '0.01' }), false],
+        ['content-visibility: hidden', style({ contentVisibility: 'hidden' }), true],
+        ['content-visibility: auto', style({ contentVisibility: 'auto' }), false],
+        ['visibility: hidden', style({ visibility: 'hidden' }), false],
+        ['visibility: collapse', style({ visibility: 'collapse' }), false],
+        ['font-size: 0', style({ fontSize: '0px' }), false],
+        ...['inset(50%)', 'inset(100% 0px 0px)', 'inset(0px 40% 0px 60%)', 'inset(50% round 8px)', 'inset(50%) border-box']
+          .map(clipPath => [clipPath, style({ clipPath }), true]),
+        ...['none', 'inset(0px)', 'inset(0px round 8px)', 'inset(0px 5% 0px 0px)', 'inset(49%)', 'inset(500px)',
+          'inset(calc(50% + 1px))', 'circle(0px at 50% 50%)', 'polygon(0px 0px)']
+          .map(clipPath => [clipPath, style({ clipPath }), false]),
+        ['empty inset without a box', style({ display: 'contents', clipPath: 'inset(50%)' }), false],
+      ]) {
+        const { document, element, text } = createTestDocument();
+        const node = element('div', element('p', text('Prose.')));
+        document.body.appendChild(node);
+        hide(node);
+        assert.equal(codec.hidesSubtree(node, codec.createStyleReader()), hidden, label);
+      }
+    },
+  },
+  {
+    name: 'content-visibility hides a subtree only on the boxes where Chrome skips the contents',
+    fn() {
+      // Painted pixels in headless Chrome 160, compared with the same box without the style.
+      const skips = ['block', 'inline-block', 'flow-root', 'list-item', 'flow-root list-item', 'inline flow-root list-item',
+        'flex', 'inline-flex', 'grid', 'inline-grid', 'table-cell', 'table-caption', 'block ruby', 'math', 'block math',
+        '-webkit-box', '-webkit-inline-box'];
+      const paints = ['inline', 'inline list-item', 'contents', 'table', 'inline-table', 'table-row-group',
+        'table-header-group', 'table-footer-group', 'table-row', 'ruby', 'ruby-text'];
+      const judge = (tag, display) => {
+        const { document, element, text } = createTestDocument();
+        const node = element(tag, text('Prose.'));
+        node.computedStyle = { display, contentVisibility: 'hidden' };
+        document.body.appendChild(node);
+        return codec.hidesSubtree(node, codec.createStyleReader());
+      };
+      for (const display of skips) assert.equal(judge('div', display), true, display);
+      for (const display of paints) assert.equal(judge('div', display), false, display);
+      for (const tag of ['fieldset', 'button', 'svg']) {
+        for (const display of paints.filter(value => value !== 'contents')) {
+          assert.equal(judge(tag, display), true, `${tag} ${display}`);
+        }
+      }
+      for (const tag of ['fieldset', 'button']) assert.equal(judge(tag, 'contents'), false, `${tag} contents`);
+      assert.equal(judge('div', 'an unmeasured display'), true);
+    },
+  },
+  {
+    name: 'visibility: collapse hides a subtree only on the table boxes Chrome leaves out',
+    fn() {
+      // Painted pixels in headless Chrome 160 for a child set back to visible.
+      const hides = ['table-row', 'table-row-group', 'table-header-group', 'table-footer-group',
+        'table-column', 'table-column-group'];
+      const paints = ['block', 'inline', 'inline-block', 'contents', 'flex', 'grid', 'list-item', 'ruby',
+        'table-cell', 'table-caption'];
+      const judge = (display, visibility) => {
+        const { document, element, text } = createTestDocument();
+        const child = element('p', text('Prose.'));
+        child.computedStyle = { visibility: 'visible' };
+        const node = element('div', child);
+        node.computedStyle = { display, visibility };
+        document.body.appendChild(node);
+        return codec.hidesSubtree(node, codec.createStyleReader());
+      };
+      for (const display of hides) assert.equal(judge(display, 'collapse'), true, display);
+      for (const display of paints) assert.equal(judge(display, 'collapse'), false, display);
+      for (const visibility of ['hidden', 'visible']) assert.equal(judge('table-row', visibility), false, visibility);
+    },
+  },
+  {
+    name: 'judges directly held text by its inherited visibility and font size',
+    fn() {
+      const reshow = { visibility: 'visible', fontSize: '16px' };
+      for (const [label, computedStyle, hidden] of [
+        ['visible', {}, false],
+        ['visibility: hidden', { visibility: 'hidden' }, true],
+        ['visibility: collapse', { visibility: 'collapse' }, true],
+        ['font-size: 0', { fontSize: '0px' }, true],
+        ['font-size: 0.5px', { fontSize: '0.5px' }, false],
+        ['opacity: 0', { opacity: '0' }, false],
+      ]) {
+        const { document, element, text } = createTestDocument();
+        const inherits = element('p', text('Prose.'));
+        const reshown = element('p', text('Prose.'));
+        reshown.computedStyle = reshow;
+        const parent = element('div', inherits, reshown);
+        parent.computedStyle = computedStyle;
+        document.body.appendChild(parent);
+        assert.equal(codec.hidesDirectText(inherits, codec.createStyleReader()), hidden, label);
+        assert.equal(codec.hidesDirectText(reshown, codec.createStyleReader()), false, `${label} reset by the child`);
+      }
+    },
+  },
+  {
+    name: 'an element that hides its text is rejected even when its children show that text again',
+    fn() {
+      for (const concealed of [{ visibility: 'hidden' }, { visibility: 'collapse' }, { fontSize: '0px' }]) {
+        for (const place of ['P', 'SPAN']) {
+          const { document, element, text } = createTestDocument();
+          const shown = element('b', text('Shown words'));
+          shown.computedStyle = { visibility: 'visible', fontSize: '16px' };
+          const span = element('span', shown);
+          const block = place === 'P' ? element('p', shown) : element('p', text('Read '), span);
+          (place === 'P' ? block : span).computedStyle = concealed;
+          document.body.appendChild(block);
+          assert.deepEqual(codec.serializeBlock(block), unsupportedBlock('hidden_content', place),
+            `${JSON.stringify(concealed)} on ${place}`);
+        }
+      }
+      for (const [computedStyle, ok] of [[{ visibility: 'hidden' }, false], [{ fontSize: '0px' }, true]]) {
+        const { document, element, text } = createTestDocument();
+        const holder = element('span', element('img'));
+        holder.computedStyle = computedStyle;
+        const block = element('p', text('Prose beside an image '), holder);
+        document.body.appendChild(block);
+        assert.equal(codec.serializeBlock(block).ok, ok, `${JSON.stringify(computedStyle)} without text`);
+      }
+    },
+  },
+  {
+    name: 'hiding content kept as one unit defers Original text until it shows again',
+    fn() {
+      for (const [tag, href] of [['code'], ['a', '/api']]) {
+        for (const place of ['unit', 'block']) {
+          for (const concealed of [{ visibility: 'hidden' }, { visibility: 'collapse' }, { fontSize: '0px' }]) {
+            const label = `${JSON.stringify(concealed)} on the ${place} with ${tag}`;
+            const { document, element, text } = createTestDocument();
+            const unit = element(tag, element('span', text('GPT-5.5')));
+            if (href) unit.setAttribute('href', href);
+            const block = element('p', element('em', text('Read')), text(' '), unit);
+            document.body.appendChild(block);
+            const serialized = codec.serializeBlock(block);
+            assert.equal(serialized.ok, true, label);
+            const translated = serialized.template.replace('Read', '읽기');
+            assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, translated).ok, true, label);
+            const target = place === 'unit' ? unit : block;
+            target.computedStyle = concealed;
+            assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: false, errorCode: 'restore_hidden' }, label);
+            target.computedStyle = {};
+            assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true }, label);
+            assert.equal(block.textContent, 'Read GPT-5.5', label);
+          }
+        }
+      }
+    },
+  },
+  {
+    name: 'an empty zero-size element does not turn a page change into a hidden restoration',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const empty = element('span');
+      empty.computedStyle = { fontSize: '0px' };
+      const button = element('button', text('Continue'));
+      button.setAttribute('type', 'button');
+      const block = element('p', text('Read '), empty, button);
+      document.body.appendChild(block);
+      const serialized = codec.serializeBlock(block);
+      assert.equal(serialized.ok, true);
+      const translated = serialized.template.replace('Read', '읽기');
+      assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, translated).ok, true);
+      button.setAttribute('type', 'submit');
+      assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: false, errorCode: 'block_changed' });
+    },
+  },
+  {
+    name: 'visibility judgments read a style only when needed and share it through the reader',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const node = element('p', text('Prose.'));
+      document.body.appendChild(node);
+      const getComputedStyle = document.defaultView.getComputedStyle;
+      let reads = 0;
+      document.defaultView.getComputedStyle = target => { reads += 1; return getComputedStyle(target); };
+      const readStyle = codec.createStyleReader();
+      assert.equal(codec.hidesSubtree(node, readStyle), false);
+      assert.equal(codec.hidesDirectText(node, readStyle), false);
+      assert.equal(reads, 1);
+      node.hidden = true;
+      assert.equal(codec.hidesSubtree(node, codec.createStyleReader()), true);
+      assert.equal(reads, 1);
+    },
+  },
+  {
+    name: 'judges editing by the nearest declaration and keeps islands inside their editor',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const block = element('p', text('Published reference text.'));
+      const island = element('div', block);
+      const editor = element('div', island);
+      const root = element('div', editor);
+      document.body.appendChild(root);
+      assert.deepEqual([codec.isEffectivelyEditable(block), codec.isInsideEditor(block, root)], [false, false]);
+      for (const value of ['true', '', 'plaintext-only']) {
+        editor.setAttribute('contenteditable', value);
+        assert.deepEqual([codec.isEffectivelyEditable(block), codec.isInsideEditor(block, root)], [true, true], value);
+        assert.deepEqual(codec.serializeBlock(block), unsupportedBlock('editable_content', 'P'), value);
+      }
+      island.setAttribute('contenteditable', 'FALSE');
+      assert.equal(codec.isEffectivelyEditable(block), false);
+      assert.equal(codec.serializeBlock(block).ok, true);
+      assert.equal(codec.isInsideEditor(block, root), true);
+      assert.equal(codec.isInsideEditor(block, editor), true);
+      assert.equal(codec.isInsideEditor(block, island), false);
+      island.setAttribute('contenteditable', 'true');
+      block.setAttribute('contenteditable', 'false');
+      assert.equal(codec.isInsideEditor(block, block), false);
+      const readOnly = element('p', text('Read-only text.'));
+      const styledEditor = element('div', readOnly);
+      styledEditor.isContentEditable = true;
+      document.body.appendChild(styledEditor);
+      assert.equal(codec.isEffectivelyEditable(styledEditor), true);
+      assert.equal(codec.isEffectivelyEditable(readOnly), false);
+      assert.equal(codec.isInsideEditor(readOnly, document.body), true);
+    },
+  },
+  {
+    name: 'restoration waits only for the hidden states it recognizes today',
+    fn() {
+      const style = computedStyle => node => { node.computedStyle = computedStyle; };
+      for (const [label, hide, self, ancestor] of [
+        ['hidden', node => node.setAttribute('hidden', ''), 'restore_hidden', 'restore_hidden'],
+        ['aria-hidden', node => node.setAttribute('aria-hidden', 'TRUE'), 'restore_hidden', 'restore_hidden'],
+        ['display', style({ display: 'none' }), 'restore_hidden', 'restore_hidden'],
+        ['opacity', style({ opacity: '0' }), 'restore_hidden', 'restore_hidden'],
+        ['content-visibility', style({ contentVisibility: 'hidden' }), 'restore_hidden', 'restore_hidden'],
+        ['ineffective content-visibility', style({ contentVisibility: 'hidden', display: 'contents' }), 'restored', 'restored'],
+        ['visibility: hidden', style({ visibility: 'hidden' }), 'restore_hidden', 'restore_hidden'],
+        ['visibility: collapse', style({ visibility: 'collapse' }), 'restore_hidden', 'restore_hidden'],
+        ['font-size', style({ fontSize: '0px' }), 'restore_hidden', 'restore_hidden'],
+        ['empty inset', style({ clipPath: 'inset(50%)' }), 'restore_hidden', 'restore_hidden'],
+        ['rounded inset', style({ clipPath: 'inset(0px round 8px)' }), 'restored', 'restored'],
+        ['circle', style({ clipPath: 'circle(0px at 50% 50%)' }), 'restore_hidden', 'restored'],
+      ]) {
+        for (const [place, expected] of [['self', self], ['ancestor', ancestor]]) {
+          const { document, block, serialized } = createReasoningFixture();
+          const section = document.createElement('section');
+          document.body.appendChild(section);
+          section.appendChild(block);
+          assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, serialized.template).ok, true);
+          hide(place === 'self' ? block : section);
+          const result = codec.restoreBlock(serialized.snapshot);
+          assert.equal(result.ok ? 'restored' : result.errorCode, expected, `${label} on ${place}`);
+        }
+      }
+      const { document, block, serialized } = createReasoningFixture();
+      document.body.computedStyle = { visibility: 'hidden', fontSize: '0px' };
+      block.computedStyle = { visibility: 'visible', fontSize: '16px' };
+      assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, serialized.template).ok, true);
+      assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true });
+    },
+  },
+  {
+    name: 'accepts a paragraph only when its computed inset certainly leaves part of its box',
+    fn() {
+      const serialize = (computedStyle, rect) => {
+        const { document, element, text } = createTestDocument();
+        const block = element('p', text('Decorated release notes.'));
+        block.computedStyle = computedStyle;
+        if (rect) block.rect = rect;
+        document.body.appendChild(block);
+        return codec.serializeBlock(block);
+      };
+      // The strings Chrome 160 reports for getComputedStyle().clipPath.
+      for (const clipPath of [
+        'none', 'inset(0px)', 'inset(0%)', 'inset(0px round 8px)', 'inset(0px round 50%)', 'inset(0px round 8px 0px / 4px)',
+        'inset(0px 5% 0px 0px)', 'inset(0px 5% 0% 0px)', 'inset(0px 5%)', 'inset(0.5%)', 'inset(49%)', 'inset(5% round 8px)',
+        'inset(-10%)', 'inset(-50% 0px 40%)', 'inset(0px 0% 0% 0px round 8px)',
+      ]) assert.equal(serialize({ clipPath }).ok, true, clipPath);
+      for (const clipPath of [
+        'inset(50%)', 'inset(50% round 8px)', 'inset(100% 0px 0px)', 'inset(0px 40% 0px 60%)', 'inset(3.40282e+38%)',
+        'inset(-50% 0px 120%)', 'inset(120% 0px -50%)', 'inset(0px 120% 0px -50%)', 'inset(0px -50% 0px 120%)',
+        'inset(5px)', 'inset(-20px)', 'inset(16px)', 'inset(0px 5px 0px 0px)', 'inset(1e-07%)',
+        'inset(calc(5% + 1px))', 'inset(min(5%, 10px))', 'inset(0px round calc(5% + 1px))',
+        'inset(0px) padding-box', 'inset(5%) content-box', 'inset(5%) fill-box', 'inset(5%) view-box', 'border-box',
+        'circle(0px)', 'circle(50%)', 'ellipse(0px 0px)', 'polygon(0px 0px)', 'polygon(0px 0px, 0px 0px, 0px 0px)',
+        'path("M 0 0")', 'url("#x")',
+      ]) assert.deepEqual(serialize({ clipPath }), unsupportedBlock('hidden_content', 'P'), clipPath);
+      const pixel = { top: 20, bottom: 21, left: 10, right: 11, width: 1, height: 1 };
+      assert.deepEqual(serialize({ clipPath: 'inset(0px)' }, pixel), unsupportedBlock('hidden_content', 'P'));
+      assert.deepEqual(serialize({ clipPath: 'inset(0px)', clip: 'rect(0px, 0px, 0px, 0px)' }),
+        unsupportedBlock('hidden_content', 'P'));
+    },
+  },
+  {
+    name: 'translates and restores a decorated paragraph but refuses any clip on its descendants',
+    fn() {
+      for (const clipPath of ['inset(0px round 8px)', 'inset(0px 5% 0px 0px)']) {
+        const { document, element, text } = createTestDocument();
+        const emphasis = element('em', text('carefully'));
+        const block = element('p', text('Read this '), emphasis, text('.'));
+        block.computedStyle = { clipPath };
+        document.body.appendChild(block);
+        const serialized = codec.serializeBlock(block);
+        assert.equal(serialized.ok, true, clipPath);
+        const translated = serialized.template.replace('Read this', '읽으세요');
+        assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, translated).ok, true, clipPath);
+        assert.equal(codec.matchesAppliedOwnership(serialized.snapshot), true, clipPath);
+        assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true }, clipPath);
+        assert.equal(block.textContent, 'Read this carefully.');
+        for (const descendantClip of [clipPath, 'inset(0px)', 'inset(50%)']) {
+          emphasis.computedStyle = { clipPath: descendantClip };
+          assert.deepEqual(codec.serializeBlock(block), unsupportedBlock('hidden_content', 'EM'), descendantClip);
+        }
+      }
+      const cell = createTestDocument();
+      const wrapper = cell.element('div', cell.text('Whole cell prose.'));
+      const block = cell.element('td', wrapper);
+      cell.document.body.appendChild(block);
+      assert.equal(codec.serializeBlock(block).ok, true);
+      wrapper.computedStyle = { clipPath: 'inset(0px round 8px)' };
+      assert.deepEqual(codec.serializeBlock(block), unsupportedBlock('hidden_content', 'DIV'));
+      const { strong, serialized } = createReasoningFixture();
+      assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, serialized.template).ok, true);
+      strong.computedStyle = { clipPath: 'inset(0px 5% 0px 0px)' };
+      assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: false, errorCode: 'restore_hidden' });
+      strong.computedStyle = {};
+      assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true });
+    },
+  },
+  {
+    name: 'restores the original once an emptying clip on the block or an ancestor is gone',
+    fn() {
+      for (const place of ['self', 'ancestor']) {
+        const { document, block, serialized } = createReasoningFixture();
+        const original = block.textContent;
+        const translated = serialized.template.replace('use internal reasoning tokens', '내부 추론 토큰을 사용합니다');
+        assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, translated).ok, true);
+        const clipped = place === 'self' ? block : document.body;
+        clipped.computedStyle = { clipPath: 'inset(50%)' };
+        assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: false, errorCode: 'restore_hidden' }, place);
+        assert.match(block.textContent, /내부 추론/, place);
+        clipped.computedStyle = { clipPath: 'none' };
+        assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true }, place);
+        assert.equal(block.textContent, original, place);
+      }
     },
   },
   {

@@ -310,7 +310,7 @@
       if (!isPrydwenSkillGroup(child)) return false;
       hasSkill = true;
     }
-    return hasSkill && !isUnsupportedElement(block);
+    return hasSkill && !isUnsupportedElement(block, true);
   }
 
   function isHeadingCopyButton(node, block) {
@@ -432,13 +432,125 @@
     return String(node?.getAttribute?.(name) || '');
   }
 
+  function hasEditableAttribute(node) {
+    return hasAttribute(node, 'contenteditable') &&
+      getAttribute(node, 'contenteditable').toLowerCase() !== 'false';
+  }
+
   function isEffectivelyEditable(node) {
     if (node?.isContentEditable === true) return true;
     for (let current = node; current?.nodeType === 1; current = current.parentElement) {
-      if (!hasAttribute(current, 'contenteditable')) continue;
-      return getAttribute(current, 'contenteditable').toLowerCase() !== 'false';
+      if (hasAttribute(current, 'contenteditable')) return hasEditableAttribute(current);
     }
     return false;
+  }
+
+  function isInsideEditor(node, root) {
+    if (isEffectivelyEditable(root)) return true;
+    for (let current = node; current; current = current.parentElement) {
+      if (current.isContentEditable === true || hasEditableAttribute(current)) return true;
+      if (current === root) return false;
+    }
+    return false;
+  }
+
+  function createStyleReader() {
+    const styles = new Map();
+    return (node) => {
+      if (!styles.has(node)) {
+        styles.set(node, node.ownerDocument?.defaultView?.getComputedStyle?.(node));
+      }
+      return styles.get(node);
+    };
+  }
+
+  function hasHiddenAttribute(node) {
+    return Boolean(node.hidden) || hasAttribute(node, 'hidden') ||
+      getAttribute(node, 'aria-hidden').toLowerCase() === 'true';
+  }
+
+  function isLegacyClip(value) {
+    const clip = String(value || '').toLowerCase();
+    return Boolean(clip) && clip !== 'auto' && !/^rect\(auto(?:,\s*auto){3}\)$/.test(clip);
+  }
+
+  function parseInsetSides(clipPath) {
+    const inset = /^inset\(([^()]*)\)(?: border-box)?$/.exec(clipPath)?.[1];
+    if (!inset) return null;
+    const sides = inset.split(' round ')[0].trim().split(/\s+/);
+    if (sides.length > 4 || !sides.every(side => /^(?:-?\d*\.?\d+%|0(?:px)?)$/.test(side))) return null;
+    const [top, right = top, bottom = top, left = right] = sides.map(Number.parseFloat);
+    return { top, right, bottom, left };
+  }
+
+  function judgeInsetClip(clipPath) {
+    const sides = parseInsetSides(clipPath);
+    if (!sides) return 'unknown';
+    if (sides.top + sides.bottom >= 100 || sides.left + sides.right >= 100) return 'empty';
+    // A negative side can leave an area that lies wholly outside the box.
+    return Object.values(sides).every(side => side < 100) ? 'partial' : 'unknown';
+  }
+
+  function getPartialInset(style) {
+    if (style.display === 'contents' || judgeInsetClip(style.clipPath) !== 'partial') return null;
+    return parseInsetSides(style.clipPath);
+  }
+
+  function hasUnknownClip(node, readStyle) {
+    const style = readStyle(node);
+    if (!style || style.display === 'contents') return false;
+    if (/^(?:absolute|fixed)$/.test(style.position) && isLegacyClip(style.clip)) return true;
+    return Boolean(style.clipPath) && style.clipPath !== 'none' && judgeInsetClip(style.clipPath) === 'unknown';
+  }
+
+  function isInsideUnknownClip(node, readStyle) {
+    for (let ancestor = node.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      if (hasUnknownClip(ancestor, readStyle)) return true;
+    }
+    return false;
+  }
+
+  // Measured in Chrome 160. Any display missing here counts as hiding, so an unknown one
+  // keeps its text out of requests.
+  const DISPLAYS_WITHOUT_CONTENT_SKIPPING = new Set([
+    'inline', 'inline list-item', 'table', 'inline-table', 'table-row-group',
+    'table-header-group', 'table-footer-group', 'table-row', 'ruby', 'ruby-text',
+  ]);
+  // Chrome lays these out as their own box even when their computed display says otherwise.
+  const OWN_BOX_TAGS = new Set(['FIELDSET', 'BUTTON', 'SVG']);
+
+  function skipsContents(node, style) {
+    if (style?.contentVisibility !== 'hidden' || style.display === 'contents') return false;
+    return OWN_BOX_TAGS.has(getTagName(node)) || !DISPLAYS_WITHOUT_CONTENT_SKIPPING.has(style.display);
+  }
+
+  // Measured in Chrome 160: a collapsed box of these kinds leaves out even a child that is
+  // set back to visible.
+  const DISPLAYS_REMOVED_BY_COLLAPSE = new Set([
+    'table-row', 'table-row-group', 'table-header-group', 'table-footer-group',
+    'table-column', 'table-column-group',
+  ]);
+
+  function hasSubtreeHidingStyle(node, style) {
+    return style?.display === 'none' ||
+      Number.parseFloat(style?.opacity) === 0 ||
+      (style?.visibility === 'collapse' && DISPLAYS_REMOVED_BY_COLLAPSE.has(style.display)) ||
+      skipsContents(node, style) ||
+      (style?.display !== 'contents' && judgeInsetClip(style?.clipPath) === 'empty');
+  }
+
+  function hidesSubtree(node, readStyle) {
+    return hasHiddenAttribute(node) || hasSubtreeHidingStyle(node, readStyle(node));
+  }
+
+  function hasHiddenVisibility(node, readStyle) {
+    const visibility = readStyle(node)?.visibility;
+    return visibility === 'hidden' || visibility === 'collapse';
+  }
+
+  // A child can undo visibility and font-size, so these say nothing about nested elements.
+  function hidesDirectText(node, readStyle) {
+    return hasHiddenVisibility(node, readStyle) || Number.parseFloat(readStyle(node)?.fontSize) === 0;
   }
 
   function hasInlineActionSemantics(node) {
@@ -528,27 +640,22 @@
     return true;
   }
 
-  function hasHiddenComputedStyle(node) {
-    const getComputedStyle = node?.ownerDocument?.defaultView?.getComputedStyle;
-    if (typeof getComputedStyle !== 'function') return false;
+  function hasHiddenComputedStyle(node, isBlock = false) {
+    if (typeof node?.ownerDocument?.defaultView?.getComputedStyle !== 'function') return false;
+    const readStyle = createStyleReader();
     try {
-      const style = getComputedStyle.call(node.ownerDocument.defaultView, node);
-      const display = String(style?.display || '').toLowerCase();
-      const visibility = String(style?.visibility || '').toLowerCase();
-      const contentVisibility = String(
-        style?.contentVisibility ||
-          style?.getPropertyValue?.('content-visibility') ||
-          ''
-      ).toLowerCase();
-      const opacity = Number.parseFloat(style?.opacity);
+      const style = readStyle(node);
+      // Refused even when a child shows the text again: a translation could move words out of
+      // that child, where they would vanish and keep the block from being restored.
+      if (hasSubtreeHidingStyle(node, style) || hasHiddenVisibility(node, readStyle)) return true;
+      if (hidesDirectText(node, readStyle) && normalizeVisibleLabel(node.textContent)) return true;
       const overflow = [style?.overflow, style?.overflowX, style?.overflowY]
         .map((value) => String(value || '').toLowerCase())
         .join(' ');
-      const clip = String(style?.clip || '').toLowerCase();
       const clipPath = String(
         style?.clipPath || style?.getPropertyValue?.('clip-path') || ''
       ).toLowerCase();
-      const fontSize = Number.parseFloat(style?.fontSize);
+      const hasClipPath = Boolean(clipPath) && clipPath !== 'none';
       const position = String(style?.position || '').toLowerCase();
       const transform = String(style?.transform || '').toLowerCase();
       const individualTranslate = String(
@@ -557,14 +664,12 @@
       const rect = node?.getBoundingClientRect?.();
       const hasText = Boolean(normalizeVisibleLabel(node?.textContent));
       const clipsContent =
-        (clip &&
-          clip !== 'auto' &&
-          !/^rect\(auto(?:,\s*auto){3}\)$/.test(clip)) ||
-        (clipPath && clipPath !== 'none');
+        isLegacyClip(style?.clip) ||
+        (hasClipPath && !(isBlock && judgeInsetClip(clipPath) === 'partial'));
       const tinyClippedBox = Boolean(
         hasText &&
           rect &&
-          /hidden|clip/.test(overflow) &&
+          (hasClipPath || /hidden|clip/.test(overflow)) &&
           Number(rect.width) <= 1 &&
           Number(rect.height) <= 1
       );
@@ -572,9 +677,7 @@
       const scrollingElement =
         node?.ownerDocument?.scrollingElement ||
         node?.ownerDocument?.documentElement;
-      const scrollingStyle = scrollingElement
-        ? getComputedStyle.call(node.ownerDocument.defaultView, scrollingElement)
-        : null;
+      const scrollingStyle = scrollingElement ? readStyle(scrollingElement) : null;
       const documentDirection = String(
         scrollingStyle?.direction || scrollingElement?.dir || ''
       ).toLowerCase();
@@ -640,18 +743,7 @@
               Number(rect.top) + coordinateOffsetY - transformTranslation.y <
                 pageHeight))
       );
-      return (
-        display === 'none' ||
-        visibility === 'hidden' ||
-        visibility === 'collapse' ||
-        contentVisibility === 'hidden' ||
-        opacity === 0 ||
-        clipsContent ||
-        tinyClippedBox ||
-        zeroArea ||
-        whollyOutsidePage ||
-        (hasText && fontSize === 0)
-      );
+      return clipsContent || tinyClippedBox || zeroArea || whollyOutsidePage;
     } catch {
       return true;
     }
@@ -807,12 +899,11 @@
     return Boolean(normalizeVisibleLabel(node.textContent));
   }
 
-  function isHiddenForRestoration(node) {
-    return node.hidden || hasAttribute(node, 'hidden') ||
-      getAttribute(node, 'aria-hidden').toLowerCase() === 'true' || hasHiddenComputedStyle(node);
+  function isHiddenForRestoration(node, isBlock = false) {
+    return hasHiddenAttribute(node) || hasHiddenComputedStyle(node, isBlock);
   }
 
-  function classifyUnsupportedElement(node) {
+  function classifyUnsupportedElement(node, isBlock = false) {
     if (node?.nodeType !== 1) return describeLocalRejection('unsupported_descendant', node);
     const tagName = getTagName(node);
     if (!tagName || tagName.includes('-')) {
@@ -822,7 +913,7 @@
     if (INTERACTIVE_TAGS.has(tagName) && !supportedButton) {
       return describeLocalRejection('interactive_content', node);
     }
-    if (isHiddenForRestoration(node)) {
+    if (isHiddenForRestoration(node, isBlock)) {
       return describeLocalRejection('hidden_content', node);
     }
     if (isEffectivelyEditable(node)) {
@@ -843,8 +934,8 @@
     return null;
   }
 
-  function isUnsupportedElement(node) {
-    return classifyUnsupportedElement(node) != null;
+  function isUnsupportedElement(node, isBlock = false) {
+    return classifyUnsupportedElement(node, isBlock) != null;
   }
 
   function hashText(value) {
@@ -964,7 +1055,7 @@
     if (sourceFingerprint == null) {
       return createUnsupportedResult(describeLocalRejection('structure_limit_exceeded', block));
     }
-    const unsupportedRoot = classifyUnsupportedElement(block);
+    const unsupportedRoot = classifyUnsupportedElement(block, true);
     if (unsupportedRoot) return createUnsupportedResult(unsupportedRoot);
     for (const wrapper of wrappers) {
       const unsupportedWrapper = classifyUnsupportedElement(wrapper);
@@ -1308,7 +1399,7 @@
   }
 
   function matchesSupportedClassification(snapshot, allowResponsiveSwap = false) {
-    if (isUnsupportedElement(snapshot?.blockElement)) return false;
+    if (isUnsupportedElement(snapshot?.blockElement, true)) return false;
     const recipe = findMiseRecipe(snapshot.blockElement);
     const proseContainer = recipe?.proseContainer || findTransparentWrappers(snapshot.blockElement).at(-1) || snapshot.blockElement;
     if (proseContainer !== snapshot.proseContainer || recipe?.codeContainer !== snapshot.codeContainer) return false;
@@ -1330,6 +1421,7 @@
     // matchesOriginalOwnership already refuses any entry that left the block.
     for (const container of snapshot?.originalContainers || []) {
       if (
+        container.node === snapshot.blockElement ||
         snapshot.edgeRetainedSubtreeNodes?.has(container.node) ||
         snapshot.opaqueAtomNodes?.has(container.node) ||
         newlyHidden.some(label => isNodeWithinBlock(container.node, label)) ||
@@ -1553,14 +1645,10 @@
   function restoreBlock(snapshot) {
     if (!matchesAppliedGraph(snapshot)) return validationError('block_changed');
     const block = snapshot.blockElement;
-    if (isHiddenForRestoration(block)) return validationError('restore_hidden');
+    if (isHiddenForRestoration(block, true)) return validationError('restore_hidden');
+    const readStyle = createStyleReader();
     for (let ancestor = block.parentElement; ancestor; ancestor = ancestor.parentElement) {
-      const style = ancestor.ownerDocument.defaultView?.getComputedStyle?.(ancestor);
-      if (ancestor.hidden || hasAttribute(ancestor, 'hidden') ||
-          getAttribute(ancestor, 'aria-hidden').toLowerCase() === 'true' ||
-          style?.display === 'none' || style?.contentVisibility === 'hidden' || style?.opacity === '0') {
-        return validationError('restore_hidden');
-      }
+      if (hidesSubtree(ancestor, readStyle)) return validationError('restore_hidden');
     }
     if (!matchesSupportedClassification(snapshot, true)) {
       for (const { atomKind, node } of snapshot.entries.values()) {
@@ -1569,7 +1657,7 @@
           return validationError('restore_hidden');
         }
       }
-      if (snapshot.wrappers.some(isHiddenForRestoration)) {
+      if (snapshot.wrappers.some(wrapper => isHiddenForRestoration(wrapper))) {
         return validationError('restore_hidden');
       }
       return validationError('block_changed');
@@ -1586,6 +1674,14 @@
     CODEC_VERSION,
     MAX_STRUCTURE_NODES,
     applyTranslatedTemplate,
+    createStyleReader,
+    getPartialInset,
+    hasHiddenVisibility,
+    hidesDirectText,
+    hidesSubtree,
+    isEffectivelyEditable,
+    isInsideEditor,
+    isInsideUnknownClip,
     hasResponsiveVisibilityChange,
     matchesAppliedGraph,
     matchesAppliedOwnership,
