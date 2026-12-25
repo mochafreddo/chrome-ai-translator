@@ -52,6 +52,7 @@ These descriptive records retain their original paths so existing references con
 
 | Record | Baseline or context |
 | --- | --- |
+| [브라우저 검사와 복원 테스트 회고 설계](design/session-retro-browser-checks-2026-12-25.md) | 로컬 브라우저 검사를 한 명령으로 묶어 CI와 함께 쓰고, 숨김과 복원의 조합을 단위 테스트로 확인하는 결정 |
 | [숨은 문단의 원문 복원 설계](design/restore-hidden-blocks-2026-12-25.md) | 숨은 Semantic Block도 바로 복원하는 결정과 바뀐 보류 규칙, 계속 보류하는 경우 |
 | [숨김과 편집 가능 판정 설계](design/element-visibility-2026-12-25.md) | `0769a53`에서 측정한 단계별 숨김 판정 차이, codec이 소유하는 공통 판정과 #202–#205의 동작 범위 확정 |
 | [세션 회고 후속 설계](design/session-retro-checks-2026-12-22.md) | 실제 모델 프롬프트 검사, 원문 보존 표현의 무작위 대조 테스트, 단위 테스트 병렬 실행과 완료 조건 합의 및 구현 |

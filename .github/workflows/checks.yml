@@ -72,9 +72,4 @@ jobs:
           sudo apt-get update
           sudo apt-get satisfy -y --no-install-recommends "${chrome_deps[@]}"
           printf 'AGENT_BROWSER_EXECUTABLE_PATH=%s\n' "$RUNNER_TEMP/chrome-linux64/chrome" >> "$GITHUB_ENV"
-      - run: npm run test:integration:inline-button -- --fixture-only
-      - run: npm run test:integration:heading-permalink -- --fixture-only
-      - run: npm run test:integration:github-release-accounts -- --fixture-only
-      - run: npm run test:integration:inline-inspection
-      - run: npm run test:integration:ui
-      - run: npm run test:integration:inline-consent
+      - run: npm run test:integration:local

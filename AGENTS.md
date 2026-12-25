@@ -4,7 +4,7 @@ This extension serves one user, who maintains it and loads it unpacked; it has n
 
 ## Tests
 
-Use `npm test` for "run the tests": it is the browser-free unit suite. `npm run test:integration` runs only the toolbar-action browser check, not all integration checks. Other unbilled browser checks have separate `test:integration:*` scripts in `package.json`. Before choosing or adding a browser check, read `tests/README.md` for its scope and prerequisites.
+Use `npm test` for "run the tests": it is the browser-free unit suite. `npm run test:integration` runs only the toolbar-action browser check. `npm run test:integration:local` runs every unbilled browser check that needs neither a public page nor a person, as CI does; each check also has its own `test:integration:*` script in `package.json`. Before choosing or adding a browser check, read `tests/README.md` for its scope and prerequisites.
 
 `npm run verify:live` runs the billed Inline browser check; `verify:live:inline` names the same check directly. These commands need `agent-browser`, network access, and an OpenAI key in `.env.local`. Keep all `verify:live*` checks separate from unit and unbilled integration checks.
 
@@ -35,7 +35,7 @@ A module both runtimes reach is in two of those lists at once and has to be orde
 
 ## Adding a browser-driven check
 
-`tests/integration/harness.mjs` holds the CDP wiring and the gotchas that come with driving this extension from outside a browser — import it rather than rebuilding it from a header comment. A new check under `tests/integration/` is reached only through its own `package.json` script; none of the lists above covers it. One that needs a real API key reads it through `tests/integration/live-key.mjs`, which never returns the value to a caller, and belongs behind `verify:live` rather than `test:integration`.
+`tests/integration/harness.mjs` holds the CDP wiring and the gotchas that come with driving this extension from outside a browser — import it rather than rebuilding it from a header comment. A new check under `tests/integration/` needs its own `package.json` script and an entry in `run-local-checks.mjs`, either to run in `test:integration:local` and CI or as an exclusion with a reason. One that needs a real API key reads it through `tests/integration/live-key.mjs`, which never returns the value to a caller, and belongs behind `verify:live` rather than `test:integration`.
 
 ## Version
 

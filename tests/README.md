@@ -17,6 +17,7 @@ Use this guide to choose verification by what it requires. The [package scripts]
 | `npm run test:integration:routing-pilot -- --plan` | Print the frozen corpus and 18-run Inline comparison plan | Node only; no browser, credential, or model request |
 | `npm run test:integration:routing-pilot -- --output <new-directory>` | Execute the 18-run Inline routing preparation with intercepted mock responses | `agent-browser`; disposable browser and local HTTP fixtures; synthetic key only, no billed model calls |
 | `npm run test:integration` | Toolbar-action Chrome check only | `agent-browser` on `PATH` and network; no API key or model |
+| `npm run test:integration:local` | Every unbilled Chrome check that needs neither a public page nor a person, at most three at a time; CI runs the same command | `agent-browser`; local fixtures and synthetic keys; no model call |
 | `npm run test:integration:text` | Text Translation page, plain text copy, settings snapshots, explicit execution and cancellation | `agent-browser`; disposable headless Chrome with fixed provider responses and synthetic keys; no billed model request |
 | `npm run test:integration:text-long` | Paragraph and Unicode splitting, sequential progress, Stop, explicit resume and incomplete responses | Same synthetic Text Translation browser prerequisites; no billed model request |
 | `npm run test:integration:text-retention` | Tab-owned drafts/results, reload interruption, explicit restored resume, Clear, duplication and closure | Same synthetic Text Translation browser prerequisites; no billed model request |
@@ -41,7 +42,7 @@ Use a Node version supported by the installed ESLint package; CI's version is ow
 
 Browser CI uses the lockfile-pinned `agent-browser` executable and a fixed [Chrome for Testing](https://github.com/GoogleChromeLabs/chrome-for-testing) Linux archive. The workflow pins the storage object generation and checks its SHA-256 against the separately published [Chrome DevTools dependency manifest](https://github.com/ChromeDevTools/devtools-frontend/blob/be8a41e3c8a7bef9ad71e1c841e4243a074d898c/DEPS). A checksum failure stops the job before extraction. The browser fixtures all use the verified Chrome executable through `AGENT_BROWSER_EXECUTABLE_PATH`.
 
-Run lint, the unit suite and syntax checks for ordinary implementation changes. Choose browser checks for the path being changed rather than treating `test:integration` as an aggregate. Keep billed checks separate and run them only within authorized scope.
+Run lint, the unit suite and syntax checks for ordinary implementation changes. Choose browser checks for the path being changed; run `test:integration:local` when a change can affect several of them. `test:integration` is the toolbar check, not an aggregate. Keep billed checks separate and run them only within authorized scope.
 
 ## JavaScript lint
 
@@ -85,7 +86,7 @@ npm run check:docs:history -- --base 0123456789abcdef0123456789abcdef01234567
 
 The example hash is illustrative and must be replaced with the intended baseline commit. The command rejects a missing or symbolic baseline such as `HEAD` or `main`, and rejects invalid commits. It compares each historical tracked Markdown file under `docs/design`, `docs/qa`, and `docs/superpowers` with that baseline: the title and exact original body must match. Content before `## Original record` is excluded from the body comparison; the title remains protected. When that marker is absent in the baseline, the whole baseline file is treated as the original. A file present at only one side fails the check.
 
-The GitHub Actions `checks` job runs commit-format checks and installs locked development tools with lifecycle scripts disabled before lint, syntax, documentation and unit checks on branch pushes and pull requests. Those checks need no browser or API key. A separate `browser-fixtures` job installs pinned agent-browser and its Chrome/system prerequisites, then runs the local fixture commands listed in the [workflow](../.github/workflows/checks.yml). Installation needs outbound network; those checks use local pages and no model credentials. Without explicit revisions, the commit checker examines `HEAD^..HEAD`; it checks the subject structure, explanatory body, and 80-column body limit, allowing standalone URLs. Review whether the subject is imperative and the explanation is useful separately.
+The GitHub Actions `checks` job runs commit-format checks and installs locked development tools with lifecycle scripts disabled before lint, syntax, documentation and unit checks on branch pushes and pull requests. Those checks need no browser or API key. A separate `browser-fixtures` job installs pinned agent-browser and its Chrome/system prerequisites, then runs `npm run test:integration:local`. Installation needs outbound network; those checks use local pages and no model credentials. Without explicit revisions, the commit checker examines `HEAD^..HEAD`; it checks the subject structure, explanatory body, and 80-column body limit, allowing standalone URLs. Review whether the subject is imperative and the explanation is useful separately.
 
 ## Unit suite
 
@@ -109,6 +110,8 @@ Use deterministic request adapters, fake Chrome interfaces, and local DOM fixtur
 | `integration-harness` | CDP lifecycle plus launch success, missing prerequisites, redacted failure output, and cleanup through external browser adapters |
 | `dom-tree` | Independent test-only DOM capture and exact node/text/child-order comparison; the self-contained helper also runs through browser evaluation |
 | `evaluation-execution` | Shared comparison execution through deterministic adapters and the real budget: reservation evidence before transport, settlement, frozen-budget admission, interruption, and cleanup |
+| `local-browser-checks` | Every browser check is listed or excluded with a reason, and the runner reports failing and hanging checks without skipping the rest |
+| `inline-restore-property` | Every block that the `inline-block` suite admits is restored to its original nodes while any one of its elements is hidden by `hidden`, `aria-hidden` or `display: none`; answers keep the source text and order, and page edits after apply are outside it |
 | `inline-translation-session` | Admission, batches, settlement, accounting, cache, stop/restore, progress, and diagnostic outbox |
 | `inline-translation-operation` | Start/Stop/Original text wiring, transport, late settlement, feedback, and subsequent admission |
 | `inline-request-flow` | Session admission through worker messages and fake fetch: wire fields, quoted-prose repair, source validation, distinct admission costs, application, restoration, and cache reuse |
@@ -143,7 +146,9 @@ The toolbar check [action-click.test.mjs](integration/action-click.test.mjs) ope
 
 The [content-readiness check](integration/content-readiness.test.mjs) uses a local page to verify that the content script answers after the first toolbar injection and a repeated action, then saves the all-pages choice through Options and checks readiness and button mounting on a newly opened page. It observes Chrome DevTools Protocol network events and fails if any request reaches either model service. The check does not use an API key. Approve the all-sites permission prompt in that check's headed disposable browser if Chrome displays it.
 
-Other checks run only through their dedicated scripts:
+`npm run test:integration:local` runs the `LOCAL_CHECKS` list in [run-local-checks.mjs](integration/run-local-checks.mjs), prints one line per check with the full output of a failing one, and exits nonzero if any check failed. It continues through every check and stops one that runs past three minutes; that check's disposable browser can then stay open. A check that opens a public address must answer every request for it locally, the favicon included. Add a new `*.test.mjs` to that list, or to `EXCLUDED_CHECKS` with the reason it cannot run there; the `local-browser-checks` unit suite fails until it is in one of them.
+
+Each check also has its own script:
 
 For `inline-button`, `heading-permalink`, and `github-release-accounts`, pass `-- --fixture-only` for deterministic local regression checks or `-- --reported-only` for the public page alone. With no flag, both phases still run. Unknown, repeated or conflicting flags fail before starting a server or browser. Use fixture-only mode in CI and in mutation probes of local DOM behavior. Run the reported phase separately when validating current site compatibility; its failure remains visible rather than changing a local regression result.
 
