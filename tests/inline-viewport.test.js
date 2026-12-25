@@ -1028,6 +1028,7 @@ exports.tests = [
       assert.equal(outcome('ancestor', style({ visibility: 'hidden' }), reshow), 'sent');
       assert.equal(outcome('ancestor', style({ visibility: 'collapse' }), reshow), 'sent');
       assert.equal(outcome('ancestor', style({ fontSize: '0px' }), reshow), 'sent');
+      assert.equal(outcome('ancestor', style({ visibility: 'collapse', display: 'table-row' }), reshow), 'skipped');
     },
   },
   {

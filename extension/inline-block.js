@@ -496,9 +496,17 @@
     return OWN_BOX_TAGS.has(getTagName(node)) || !DISPLAYS_WITHOUT_CONTENT_SKIPPING.has(style.display);
   }
 
+  // Measured in Chrome 160: a collapsed box of these kinds leaves out even a child that is
+  // set back to visible.
+  const DISPLAYS_REMOVED_BY_COLLAPSE = new Set([
+    'table-row', 'table-row-group', 'table-header-group', 'table-footer-group',
+    'table-column', 'table-column-group',
+  ]);
+
   function hasSubtreeHidingStyle(node, style) {
     return style?.display === 'none' ||
       Number.parseFloat(style?.opacity) === 0 ||
+      (style?.visibility === 'collapse' && DISPLAYS_REMOVED_BY_COLLAPSE.has(style.display)) ||
       skipsContents(node, style) ||
       (style?.display !== 'contents' && judgeInsetClip(style?.clipPath) === 'empty');
   }

@@ -101,6 +101,7 @@ async function main() {
       '<fieldset style="display:inline;content-visibility:hidden"><p>Concealed prose in a skipped fieldset.</p></fieldset>',
       '<p style="visibility:collapse">Concealed prose in a collapsed paragraph.</p>',
       '<p style="font-size:0">Concealed prose in a zero-size paragraph.</p>',
+      '<table><tr style="visibility:collapse"><td><p style="visibility:visible">Concealed prose in a collapsed table row.</p></td></tr></table>',
       '<div style="visibility:collapse"><p style="visibility:visible">Shown prose under a collapsed ancestor.</p></div>',
       '<div style="visibility:hidden"><p>Concealed prose beside prose shown again.</p>' +
         '<p style="visibility:visible">Shown prose under a hidden ancestor.</p></div>',

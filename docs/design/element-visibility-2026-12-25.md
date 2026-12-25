@@ -25,7 +25,7 @@
 
 codec이 두 판정을 소유한다. 페이지용 스크립트 목록은 여러 곳에 손으로 적혀 있고 관련 module이 이미 codec을 불러오므로 새 스크립트 파일은 만들지 않는다.
 
-- **하위 트리 숨김.** `display: none`, `opacity: 0`, `hidden`, `aria-hidden="true"`, 효과가 있는 `content-visibility: hidden`, 완전히 비는 `inset`은 요소와 그 안의 모든 글을 숨긴다.
+- **하위 트리 숨김.** `display: none`, `opacity: 0`, `hidden`, `aria-hidden="true"`, 효과가 있는 `content-visibility: hidden`, 완전히 비는 `inset`, 접힌 표 행과 열(`visibility: collapse`)은 요소와 그 안의 모든 글을 숨긴다.
 - **직접 든 글의 숨김.** `visibility`와 `font-size`는 자식이 되돌릴 수 있으므로 글을 직접 담은 요소의 계산값으로 판단한다.
 - **편집 가능.** 가장 가까운 `contenteditable` 선언을 따른다. 탐색은 편집 영역 안의 `contenteditable="false"` 섬도 제외한다. 섬 자체를 루트로 고른 경우에만 섬 안의 글을 대상으로 삼는다.
 - `clip-path`는 모든 변이 0이나 `%`인 `inset`만 계산한다. `circle`, `polygon`, 0이 아닌 길이 단위는 구조 검사에서 계속 거절한다. 접근성 전용 글을 숨기는 `clip` 판정도 유지한다.
@@ -97,10 +97,21 @@ Chrome 160 헤드리스에서 문단 앞에 `visibility: hidden` 메뉴를 두�
 
 codec은 효과가 없다고 측정한 값만 목록으로 두고, 목록에 없는 값은 숨김으로 본다. 모르는 박스의 글을 요청에 넣지 않기 위해서다. 다른 Chrome 버전에서는 측정하지 않았다.
 
+### `visibility: collapse`가 하위 트리를 숨기는 박스
+
+Chrome 160 헤드리스에서 접힌 상자 안의 문단을 `visibility: visible`로 되돌리고 그려진 픽셀을 **측정했다**.
+
+| 접힌 상자의 `display` | 다시 보이게 한 문단 |
+| --- | --- |
+| `table-row`, `table-row-group`, `table-header-group`, `table-footer-group`, `table-column`, `table-column-group` | 그려지지 않음 |
+| `block`, `inline`, `inline-block`, `contents`, `flex`, `grid`, `list-item`, `ruby`, `table-cell`, `table-caption`, flex 항목, grid 항목 | 그려짐 |
+
+앞의 여섯 값만 하위 트리를 숨긴 것으로 본다. 접힌 행 안에서도 `position: absolute`나 `fixed`, `float`인 문단은 그려졌지만 이 판정은 함께 건너뛴다. 요소 하나의 스타일로 묻는 판정이라 안쪽 문단의 배치를 알지 못하기 때문이다.
+
 ## 가정과 한계
 
 - `circle(0)`이 문단 자체에 있을 때의 거절과, `visibility: collapse`나 `font-size: 0`인 조상 안에서 다시 보이는 문단이 번역된다는 점은 설계할 때 코드로만 확인했다. #202에서 테스트용 DOM으로 고정했다.
-- 접힌 표 행(`visibility: collapse`인 `tr`)에서는 칸을 `visibility: visible`로 되돌려도 글이 그려지지 않는 것을 Chrome 160에서 확인했다. 계산값만으로는 다시 보이는 글과 구별되지 않아 그 칸 안의 문단은 #203 전과 같이 번역 대상으로 남는다.
+- 접힌 열(`visibility: collapse`인 `col`이나 `colgroup`)에 속한 칸과, 접힌 `table`이나 칸이 아닌 상자가 만든 익명 행 안의 글은 다시 보이게 해도 그려지지 않지만 번역 대상으로 남는다. 열은 칸의 조상이 아니고 익명 행에는 요소가 없어 조상의 계산값으로는 알 수 없다.
 - 실제 웹페이지에서 각 사례가 얼마나 나오는지는 측정하지 않았다.
 - 숨은 요소의 안쪽을 다 살피기 전에 스크롤이나 DOM 변경이 되풀이되면 그 안의 다시 보이는 문단은 계속 늦어지고, 변경이 멈추지 않으면 발견되지 않을 수 있다. 숨은 요소의 안쪽이 클수록 그렇다.
 - 자신은 `visibility: hidden`이고 글은 모두 다시 보이는 자식에 든 문단은 Unsupported로 집계된다. `font-size: 0`인 문단도 같다. 문단 자신의 계산값으로 거절하는 구조 검사를 바꾸지 않았기 때문이다.

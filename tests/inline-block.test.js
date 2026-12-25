@@ -2636,6 +2636,28 @@ exports.tests = [
     },
   },
   {
+    name: 'visibility: collapse hides a subtree only on the table boxes Chrome leaves out',
+    fn() {
+      // Painted pixels in headless Chrome 160 for a child set back to visible.
+      const hides = ['table-row', 'table-row-group', 'table-header-group', 'table-footer-group',
+        'table-column', 'table-column-group'];
+      const paints = ['block', 'inline', 'inline-block', 'contents', 'flex', 'grid', 'list-item', 'ruby',
+        'table-cell', 'table-caption'];
+      const judge = (display, visibility) => {
+        const { document, element, text } = createTestDocument();
+        const child = element('p', text('Prose.'));
+        child.computedStyle = { visibility: 'visible' };
+        const node = element('div', child);
+        node.computedStyle = { display, visibility };
+        document.body.appendChild(node);
+        return codec.hidesSubtree(node, codec.createStyleReader());
+      };
+      for (const display of hides) assert.equal(judge(display, 'collapse'), true, display);
+      for (const display of paints) assert.equal(judge(display, 'collapse'), false, display);
+      for (const visibility of ['hidden', 'visible']) assert.equal(judge('table-row', visibility), false, visibility);
+    },
+  },
+  {
     name: 'judges directly held text by its inherited visibility and font size',
     fn() {
       const reshow = { visibility: 'visible', fontSize: '16px' };
