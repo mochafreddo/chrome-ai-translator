@@ -755,7 +755,7 @@
     }
   }
 
-  function hasSafeResponsiveLabelSubtree(node, ignoreHidden = false) {
+  function hasSafeResponsiveLabelSubtree(node, ignoreHidden = false, childrenOf = getChildNodes) {
     const stack = [node];
     let visited = 0;
     while (stack.length) {
@@ -793,7 +793,7 @@
       ) {
         return false;
       }
-      stack.push(...getChildNodes(current));
+      stack.push(...childrenOf(current));
     }
     return true;
   }
@@ -1416,9 +1416,12 @@
     for (const node of snapshot.inertPageNodes) {
       if (!isInertPageNode(node, undefined, ignoreHidden)) return false;
     }
+    const childrenToRestore = node =>
+      snapshot.originalContainers.find(container => container.node === node)?.children || getChildNodes(node);
     for (const { hidden, visible } of snapshot.responsiveLabels) {
       const matches = ignoreHidden
-        ? hasSafeResponsiveLabelSubtree(hidden, true) && hasSafeResponsiveLabelSubtree(visible, true) &&
+        ? hasSafeResponsiveLabelSubtree(hidden, true, childrenToRestore) &&
+          hasSafeResponsiveLabelSubtree(visible, true, childrenToRestore) &&
           hasComplementaryResponsiveDisplayClasses(hidden, visible)
         : getResponsiveVisibleLabel(hidden) === visible;
       if (!matches) return false;

@@ -2824,6 +2824,33 @@ exports.tests = [
     },
   },
   {
+    name: 'a responsive label is judged by the original content that a restore puts back',
+    fn() {
+      const create = () => {
+        const { document, element, text } = createTestDocument();
+        const emphasis = element('strong', text('Docs'));
+        const short = element('span', emphasis);
+        const long = element('span', text('Documentation'));
+        short.setAttribute('class', 'md:hidden');
+        long.setAttribute('class', 'hidden md:inline');
+        long.computedStyle = { display: 'none' };
+        const block = element('p', text('Read the '), element('span', short, long));
+        document.body.appendChild(block);
+        const { snapshot, template } = codec.serializeBlock(block);
+        return { block, emphasis, snapshot, template, original: block.textContent };
+      };
+      const dropEmphasis = template => template.replace(/⟦[^⟧]*⟧Docs⟦[^⟧]*⟧/, '문서');
+      for (const [name, value] of [[], ['onkeydown', 'void 0'], ['role', 'link'], ['tabindex', '-1'], ['aria-label', 'Docs']]) {
+        const { block, emphasis, original, snapshot, template } = create();
+        assert.equal(codec.applyTranslatedTemplate(snapshot, dropEmphasis(template)).ok, true);
+        assert.equal(emphasis.isConnected, false);
+        if (name) emphasis.setAttribute(name, value);
+        assert.deepEqual(codec.restoreBlock(snapshot), name ? { ok: false, errorCode: 'block_changed' } : { ok: true }, name);
+        assert.equal(block.textContent === original, !name);
+      }
+    },
+  },
+  {
     name: 'a skill group the page laid out differently is not overwritten',
     fn() {
       for (const display of ['inline', 'block', 'grid']) {
