@@ -134,7 +134,6 @@
       const readStyle = node => getInlineStyle(node, reads);
       return (
         inlineBlockCodec.hidesSubtree(el, readStyle) ||
-        style.visibility === 'hidden' ||
         (tinyClippedBox && candidate && !escapesOverflowClip(el, candidate, reads))
       );
     }
@@ -266,13 +265,19 @@
       const viewport = getInlineViewportInfo();
       const queuedBlocks = new Map();
       const sweep = scanStack || {
-        stack: [{ children: [root], next: 0 }], deferred: [], nextDeferred: 0, withoutProse: new Set(),
+        stack: [{ children: [root], next: 0 }], deferred: [], nextDeferred: 0,
+        concealed: [], nextConcealed: 0, withoutProse: new Set(),
       };
-      const { stack, deferred, withoutProse } = sweep;
+      const { stack, deferred, concealed, withoutProse } = sweep;
+      const hasMore = () => stack.length || sweep.nextDeferred < deferred.length ||
+        sweep.nextConcealed < concealed.length;
       let inspected = 0;
 
-      while (inspected < limit && (stack.length || sweep.nextDeferred < deferred.length)) {
-        if (!stack.length) stack.push(deferred[sweep.nextDeferred++]);
+      while (inspected < limit && hasMore()) {
+        if (!stack.length) {
+          stack.push(sweep.nextDeferred < deferred.length
+            ? deferred[sweep.nextDeferred++] : concealed[sweep.nextConcealed++]);
+        }
         const frame = stack.at(-1);
         if (frame.next >= frame.children.length || (frame.parent && !isWithinRoot(frame.parent))) {
           stack.pop();
@@ -294,7 +299,8 @@
         const skipSubtree = node instanceof platform.HTMLElement &&
           (inlineBlockCodec.isEffectivelyEditable(node) || isElementHidden(node, null, reads));
         const style = reads.styles.get(node);
-        if (style) session.observeResponsiveLabel?.(node, style.display);
+        const concealsText = Boolean(style) && inlineBlockCodec.hasHiddenVisibility(node, () => style);
+        if (style && !concealsText) session.observeResponsiveLabel?.(node, style.display);
         if (skipSubtree) {
           if (!withoutProse.size) continue;
           const block = findInlineSemanticBlock(node, root);
@@ -304,12 +310,17 @@
         const children = node.childNodes;
         if (!children?.length) continue;
         const frameForChildren = { parent: node, children, next: 0 };
-        const rect = sweep.nextDeferred ? null : getInlineElementRect(node, reads);
+        // Only a child that sets its own visibility can show here, so the rest of the page goes first.
+        if (concealsText && !sweep.nextConcealed) {
+          concealed.push(frameForChildren);
+          continue;
+        }
+        const rect = sweep.nextDeferred || sweep.nextConcealed ? null : getInlineElementRect(node, reads);
         if (rect && !isInlineRectInViewport(rect, viewport)) deferred.push(frameForChildren);
         else stack.push(frameForChildren);
       }
 
-      scanStack = stack.length || sweep.nextDeferred < deferred.length ? sweep : null;
+      scanStack = hasMore() ? sweep : null;
       if (!scanStack && !rescanAfterCurrentSweep) {
         for (const block of withoutProse) session.clearUnsupportedBlock(block);
       }
@@ -373,18 +384,23 @@
       const mutations = observer?.takeRecords?.();
       if (mutations?.length) onMutation(mutations);
       if (!isCurrent()) return;
-      if (scanStack) rescan();
+      if (scanStack && !scanStack.nextConcealed) rescan();
       else {
         orderAfterAttributeChange = false;
-        revisitAll = revisitAfterSweep;
-        revisitAfterSweep = false;
-        revisitTargets = nextRevisitTargets;
-        nextRevisitTargets = new Set();
         mutationSweep = false;
-        if (rescanAfterCurrentSweep || revisitAll) {
-          rescanAfterCurrentSweep = false;
-          mutationSweep = true;
-          rescan();
+        const startOver = rescanAfterCurrentSweep || revisitAfterSweep;
+        if (scanStack && !startOver) rescan();
+        else {
+          revisitAll = revisitAfterSweep;
+          revisitAfterSweep = false;
+          revisitTargets = nextRevisitTargets;
+          nextRevisitTargets = new Set();
+          if (startOver) {
+            scanStack = null;
+            rescanAfterCurrentSweep = false;
+            mutationSweep = true;
+            rescan();
+          }
         }
       }
       onScan(timer !== null);
@@ -533,6 +549,7 @@
 
     return { start, selectRoot, rescan() {
       revisitAll = true;
+      if (scanStack?.nextConcealed) scanStack = null;
       if (scanStack && session.hasInitialRejections()) revisitAfterSweep = true;
       rescan();
     }, stop, isEligibleElement: hasEligibleOwnProse,

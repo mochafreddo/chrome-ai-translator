@@ -531,10 +531,10 @@ exports.tests = [
         const rejected = f.session.progress();
         assert.equal(rejected.counts.unsupported, 2);
         assert.equal(f.session.outbox.splice(0).length, 2);
-        for (const display of ['none', 'block']) {
+        for (const computedStyle of [{ display: 'none' }, { display: 'block' }, { visibility: 'hidden' }, {}]) {
           for (const node of [paragraph, wrapper]) {
-            node.computedStyle = { display };
-            f.attribute(node, 'style', `display: ${display}`);
+            node.computedStyle = computedStyle;
+            f.attribute(node, 'class', 'changed');
           }
           f.advance();
           assert.deepEqual(f.session.progress(), rejected);
@@ -997,7 +997,8 @@ exports.tests = [
         const { session } = createActiveInlineTranslationState();
         scan(root, { session });
         const sent = session.takeBatch().map(record => record.template);
-        assert.equal(sent.pop(), 'Visible control.');
+        assert.ok(sent.includes('Visible control.'));
+        sent.splice(sent.indexOf('Visible control.'), 1);
         const { unsupported } = session.progress().counts;
         assert.equal(session.outbox.length, unsupported);
         return sent.length ? 'sent' : unsupported ? 'unsupported' : 'skipped';
@@ -1024,9 +1025,56 @@ exports.tests = [
         assert.equal(outcome('ancestor', hide), ancestor, `${label} on an ancestor`);
       }
       const reshow = { visibility: 'visible', fontSize: '16px' };
-      assert.equal(outcome('ancestor', style({ visibility: 'hidden' }), reshow), 'skipped');
+      assert.equal(outcome('ancestor', style({ visibility: 'hidden' }), reshow), 'sent');
       assert.equal(outcome('ancestor', style({ visibility: 'collapse' }), reshow), 'sent');
       assert.equal(outcome('ancestor', style({ fontSize: '0px' }), reshow), 'sent');
+    },
+  },
+  {
+    name: 'a large hidden menu is searched within the scan limit without holding back the prose after it',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const shown = element('p', text('Shown again inside the menu.'));
+      shown.computedStyle = { visibility: 'visible' };
+      const menu = element('div', ...Array.from({ length: 2500 }, () => element('li', text('Menu entry.'))), shown);
+      menu.computedStyle = { visibility: 'hidden' };
+      const later = element('p', text('Opened later.'));
+      later.computedStyle = { display: 'none' };
+      const root = element('div', menu, element('p', text('After the menu.')), later);
+      document.body.appendChild(root);
+      const f = scannerFixture(root);
+      f.session.selectRoot(root, f.viewport.isEligibleElement);
+      let styles = 0;
+      const getStyle = f.platform.window.getComputedStyle;
+      f.platform.window.getComputedStyle = node => { styles += 1; return getStyle(node); };
+      const sent = () => {
+        if (!f.viewport.canDispatch()) return null;
+        const batch = f.session.takeBatch();
+        f.session.settle(batch, null);
+        return batch.map(record => record.template);
+      };
+      const step = () => {
+        styles = 0;
+        f.advance();
+        assert.ok(styles <= 1250, `one scan read ${styles} styles`);
+        return sent();
+      };
+      try {
+        f.viewport.start(root);
+        assert.ok(styles <= 1250);
+        assert.deepEqual(sent(), ['After the menu.']);
+        assert.deepEqual(step(), []);
+        later.computedStyle = {};
+        f.attribute(later, 'class', 'open');
+        assert.deepEqual(step(), ['Opened later.'], 'a change during the menu search is not kept waiting');
+        root.appendChild(element('p', text('Added during the search.')));
+        f.viewport.rescan();
+        assert.deepEqual(step(), ['Added during the search.'], 'a requested rescan is not kept waiting');
+        assert.deepEqual([step(), step(), step(), step()], [[], [], [], ['Shown again inside the menu.']]);
+        assert.equal(f.timers.size, 0);
+        assert.equal(f.session.progress().counts.unsupported, 0);
+        assert.deepEqual(f.session.outbox, []);
+      } finally { f.viewport.stop(); }
     },
   },
   {
@@ -1052,12 +1100,25 @@ exports.tests = [
         assert.deepEqual(session.outbox.map(item => item.localRejection),
           unsupported ? [{ reason: 'hidden_content', tag: 'EM' }] : [], label);
       }
+      for (const computedStyle of [{ visibility: 'hidden' }, { visibility: 'collapse' }, { fontSize: '0px' }]) {
+        const { document, element, text } = createTestDocument();
+        const shown = element('em', text('Only this child shows.'));
+        shown.computedStyle = { visibility: 'visible', fontSize: '16px' };
+        const paragraph = element('p', shown);
+        paragraph.computedStyle = computedStyle;
+        document.body.appendChild(paragraph);
+        const { session } = createActiveInlineTranslationState();
+        scan(paragraph, { session });
+        assert.deepEqual(session.takeBatch(), []);
+        assert.equal(session.progress().counts.unsupported, 1);
+      }
     },
   },
   {
     name: 'a queued paragraph hidden before submission is not sent and registers again once shown',
     fn() {
-      for (const computedStyle of [{ contentVisibility: 'hidden' }, { visibility: 'collapse' }, { fontSize: '0px' }]) {
+      for (const computedStyle of [{ contentVisibility: 'hidden' }, { visibility: 'hidden' }, { visibility: 'collapse' },
+        { fontSize: '0px' }]) {
         const label = JSON.stringify(computedStyle);
         const { document, element, text } = createTestDocument();
         const section = element('section', element('p', text('Expandable prose.')));
@@ -1086,7 +1147,8 @@ exports.tests = [
   {
     name: 'a translation hidden through a restart waits for Original text and is reused once shown',
     fn() {
-      for (const computedStyle of [{ contentVisibility: 'hidden' }, { visibility: 'collapse' }, { fontSize: '0px' }]) {
+      for (const computedStyle of [{ contentVisibility: 'hidden' }, { visibility: 'hidden' }, { visibility: 'collapse' },
+        { fontSize: '0px' }]) {
         const label = JSON.stringify(computedStyle);
         const { document, element, text } = createTestDocument();
         const paragraph = element('p', text('Expandable prose.'));

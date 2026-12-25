@@ -371,14 +371,18 @@ exports.tests.push(
     },
   })),
   {
-    name: 'Inline Start leaves an article clipped away by its ancestor and keeps one resized to zero or styled without effect',
+    name: 'Inline Start judges an article by its own visibility and by ancestors that hide everything inside them',
     async fn() {
-      for (const [style, selected] of [[{ clipPath: 'inset(50%)' }, 'main'], [{ fontSize: '0px' }, 'article'],
+      const [hidden, collapsed, visible] = ['hidden', 'collapse', 'visible'].map(visibility => ({ visibility }));
+      for (const [style, selected, own] of [[hidden, 'article', visible], [collapsed, 'article', visible],
+        [{}, 'main', hidden], [{}, 'main', collapsed], [{ ...hidden, opacity: '0' }, 'main', visible],
+        [{ clipPath: 'inset(50%)' }, 'main'], [{ fontSize: '0px' }, 'article'],
         [{ contentVisibility: 'hidden', display: 'contents' }, 'article']]) {
         const f = createOperationFixture();
         const ancestor = f.document.createElement('section');
         ancestor.computedStyle = style;
         const article = f.document.createElement('article');
+        article.computedStyle = own;
         const prose = f.paragraph(500);
         prose.computedStyle = { fontSize: '16px' };
         article.appendChild(prose);
