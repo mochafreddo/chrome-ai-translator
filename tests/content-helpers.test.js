@@ -344,6 +344,8 @@ exports.tests.push(
     ['action', node => node.setAttribute('onclick', 'pageAction()')],
     ['computed hidden', node => { node.computedStyle = { visibility: 'hidden' }; }],
     ['transparent', node => { node.computedStyle = { opacity: '0' }; }],
+    ['collapsed', node => { node.computedStyle = { visibility: 'collapse' }; }],
+    ['content-visibility', node => { node.computedStyle = { contentVisibility: 'hidden' }; }],
   ].map(([reason, exclude]) => ({
     name: `Inline Start excludes ${reason} article ancestors before reading their text`,
     async fn() {
@@ -372,6 +374,35 @@ exports.tests.push(
       page.instruct('stopInlineTranslation');
     },
   })),
+  {
+    name: 'Inline Start still selects an article clipped away or resized to zero by its ancestor',
+    async fn() {
+      for (const [style, sent] of [[{ clipPath: 'inset(50%)' }, 0], [{ fontSize: '0px' }, 1]]) {
+        const f = createOperationFixture();
+        const ancestor = f.document.createElement('section');
+        ancestor.computedStyle = style;
+        const article = f.document.createElement('article');
+        const prose = f.paragraph(500);
+        prose.computedStyle = { fontSize: '16px' };
+        article.appendChild(prose);
+        article.innerText = article.textContent;
+        ancestor.appendChild(article);
+        const main = f.document.createElement('main');
+        main.appendChild(f.paragraph(600));
+        main.innerText = main.textContent;
+        f.document.body.replaceChildren(ancestor, main);
+        f.document.body.innerText = main.innerText;
+        const page = createContentPage(f, { article, main });
+        page.inject();
+        page.instruct('grantInlineTranslationAuthorization');
+        page.instruct('startInlineTranslation');
+        await flushMicrotasks();
+        assert.deepEqual(f.pending.flatMap(({ message }) => Array.from(message.records, record => record.template)),
+          sent ? [prose.textContent] : []);
+        page.instruct('stopInlineTranslation');
+      }
+    },
+  },
   ...[
     {
       name: 'Inline Start keeps an article under a focusable ancestor',

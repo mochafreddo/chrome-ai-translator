@@ -161,20 +161,28 @@ function createTestDocument() {
     }
   }
 
+  function inheritedStyle(node, name, initial) {
+    for (let current = node; current; current = current.parentElement) {
+      if (current.computedStyle?.[name]) return current.computedStyle[name];
+    }
+    return initial;
+  }
+
   class TestDocument extends TestNode {
     constructor() {
       super(9, null);
       this.ownerDocument = this;
       this.defaultView = {
         getComputedStyle(node) {
-          return (
-            node.computedStyle || {
+          return {
+            ...(node.computedStyle || {
               display: 'inline',
-              visibility: 'visible',
               opacity: '1',
               contentVisibility: 'visible',
-            }
-          );
+            }),
+            visibility: inheritedStyle(node, 'visibility', 'visible'),
+            fontSize: inheritedStyle(node, 'fontSize', '16px'),
+          };
         },
       };
       this.body = this.createElement('body');
@@ -2584,6 +2592,59 @@ exports.tests = [
         ok: false,
         errorCode: 'block_changed',
       });
+    },
+  },
+  {
+    name: 'the test DOM inherits visibility and font size until a child sets its own',
+    fn() {
+      const { document, element, text } = createTestDocument();
+      const inherits = element('em', text('inherits'));
+      const resets = element('em', text('resets'));
+      resets.computedStyle = { visibility: 'visible', fontSize: '16px' };
+      const parent = element('div', element('p', inherits, resets));
+      parent.computedStyle = { visibility: 'hidden', fontSize: '0px' };
+      document.body.appendChild(parent);
+      const read = node => {
+        const { visibility, fontSize } = document.defaultView.getComputedStyle(node);
+        return [visibility, fontSize];
+      };
+      assert.deepEqual(read(document.body), ['visible', '16px']);
+      assert.deepEqual(read(inherits), ['hidden', '0px']);
+      assert.deepEqual(read(resets), ['visible', '16px']);
+    },
+  },
+  {
+    name: 'restoration waits only for the hidden states it recognizes today',
+    fn() {
+      const style = computedStyle => node => { node.computedStyle = computedStyle; };
+      for (const [label, hide, self, ancestor] of [
+        ['hidden', node => node.setAttribute('hidden', ''), 'restore_hidden', 'restore_hidden'],
+        ['aria-hidden', node => node.setAttribute('aria-hidden', 'TRUE'), 'restore_hidden', 'restore_hidden'],
+        ['display', style({ display: 'none' }), 'restore_hidden', 'restore_hidden'],
+        ['opacity', style({ opacity: '0' }), 'restore_hidden', 'restore_hidden'],
+        ['content-visibility', style({ contentVisibility: 'hidden' }), 'restore_hidden', 'restore_hidden'],
+        ['visibility: hidden', style({ visibility: 'hidden' }), 'restore_hidden', 'restore_hidden'],
+        ['visibility: collapse', style({ visibility: 'collapse' }), 'restore_hidden', 'restore_hidden'],
+        ['font-size', style({ fontSize: '0px' }), 'restore_hidden', 'restore_hidden'],
+        ['empty inset', style({ clipPath: 'inset(50%)' }), 'restore_hidden', 'restored'],
+        ['rounded inset', style({ clipPath: 'inset(0px round 8px)' }), 'restore_hidden', 'restored'],
+      ]) {
+        for (const [place, expected] of [['self', self], ['ancestor', ancestor]]) {
+          const { document, block, serialized } = createReasoningFixture();
+          const section = document.createElement('section');
+          document.body.appendChild(section);
+          section.appendChild(block);
+          assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, serialized.template).ok, true);
+          hide(place === 'self' ? block : section);
+          const result = codec.restoreBlock(serialized.snapshot);
+          assert.equal(result.ok ? 'restored' : result.errorCode, expected, `${label} on ${place}`);
+        }
+      }
+      const { document, block, serialized } = createReasoningFixture();
+      document.body.computedStyle = { visibility: 'hidden', fontSize: '0px' };
+      block.computedStyle = { visibility: 'visible', fontSize: '16px' };
+      assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, serialized.template).ok, true);
+      assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true });
     },
   },
   {
