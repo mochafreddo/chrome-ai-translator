@@ -2773,6 +2773,17 @@ exports.tests = [
         const { block, first } = createPrydwenSkillFixture();
         return { block, target: first[part], source: 'Cast ' };
       };
+      const label = hiddenClass => () => {
+        const { document, element, text } = createTestDocument();
+        const long = element('span', text('Documentation'));
+        const short = element('span', text('Docs'));
+        long.setAttribute('class', 'hidden md:inline');
+        short.setAttribute('class', 'md:hidden');
+        long.computedStyle = { display: 'none' };
+        const block = element('p', text('Read '), element('span', long, short));
+        document.body.appendChild(block);
+        return { block, target: [long, short].find(node => node.getAttribute('class') === hiddenClass), source: 'Read' };
+      };
       const cases = {
         'skill group': skill('node'), 'skill row': skill('group'), 'skill name': skill('label'), 'skill icon': skill('image'),
         'recipe text': () => { const { block, prose } = createMiseRecipeFixture(); return { block, target: prose, source: 'Step 1' }; },
@@ -2782,6 +2793,20 @@ exports.tests = [
           const block = element('td', target);
           document.body.appendChild(block);
           return { block, target, source: 'Whole cell prose.' };
+        },
+        'hidden responsive label': label('hidden md:inline'), 'visible responsive label': label('md:hidden'),
+        'heading icon': () => {
+          const { document, element, text } = createTestDocument();
+          const target = element('svg', element('path'), text('·'));
+          target.setAttribute('aria-hidden', 'true');
+          const button = element('button', target);
+          for (const [name, value] of Object.entries({ type: 'button', 'data-anchor-id': 'setup', 'aria-label': 'Copy link' })) {
+            button.setAttribute(name, value);
+          }
+          const block = element('h2', text('Setup'), button);
+          block.setAttribute('id', 'setup');
+          document.body.appendChild(block);
+          return { block, target, source: 'Setup' };
         },
       };
       for (const [name, create] of Object.entries(cases)) {
@@ -2794,6 +2819,56 @@ exports.tests = [
           if (attribute === 'style') target.computedStyle = { display: 'none' };
           assert.deepEqual(codec.restoreBlock(snapshot), { ok: true }, `${attribute} on ${name}`);
           assert.equal(block.textContent, original);
+        }
+      }
+    },
+  },
+  {
+    name: 'a skill group the page laid out differently is not overwritten',
+    fn() {
+      for (const display of ['inline', 'block', 'grid']) {
+        const { block, first } = createPrydwenSkillFixture();
+        const { snapshot, template } = codec.serializeBlock(block);
+        assert.equal(codec.applyTranslatedTemplate(snapshot, template.replace('Cast ', '시전 ')).ok, true);
+        const contents = block.textContent;
+        first.group.computedStyle = { display };
+        assert.deepEqual(codec.restoreBlock(snapshot), { ok: false, errorCode: 'block_changed' }, display);
+        assert.equal(block.textContent, contents);
+      }
+    },
+  },
+  {
+    name: 'restores a table cell whose only DIV carried aria-hidden before translation',
+    fn() {
+      for (const tag of ['td', 'th']) {
+        const { document, element, text } = createTestDocument();
+        const wrapper = element('div', text('Read the full instructions.'));
+        wrapper.setAttribute('aria-hidden', 'false');
+        const cell = element(tag, wrapper);
+        document.body.appendChild(cell);
+        const { snapshot, template } = codec.serializeBlock(cell);
+        assert.equal(codec.applyTranslatedTemplate(snapshot, template.replace('Read the full instructions.', '설명을 모두 읽으세요.')).ok, true);
+        assert.deepEqual(codec.restoreBlock(snapshot), { ok: true });
+        assert.equal(cell.textContent, 'Read the full instructions.');
+      }
+    },
+  },
+  {
+    name: 'an emphasis the page made editable or interactive after translation dropped it is not put back',
+    fn() {
+      for (const [attribute, value] of [['contenteditable', 'true'], ['onclick', 'open()']]) {
+        for (const hidden of [false, true]) {
+          const { document, element, text } = createTestDocument();
+          const emphasis = element('em', text('carefully'));
+          const block = element('p', text('Read '), emphasis, text(' first.'));
+          document.body.appendChild(block);
+          const { snapshot } = codec.serializeBlock(block);
+          assert.equal(codec.applyTranslatedTemplate(snapshot, '먼저 꼼꼼히 읽으세요.').ok, true);
+          assert.equal(emphasis.isConnected, false);
+          if (hidden) block.computedStyle = { display: 'none' };
+          emphasis.setAttribute(attribute, value);
+          assert.deepEqual(codec.restoreBlock(snapshot), { ok: false, errorCode: 'block_changed' }, `${attribute}, hidden=${hidden}`);
+          assert.equal(block.textContent, '먼저 꼼꼼히 읽으세요.');
         }
       }
     },

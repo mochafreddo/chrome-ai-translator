@@ -202,8 +202,8 @@
     return leading === summaries[0] ? leading : null;
   }
 
-  function getEdgeRetainedPlacement(node, block, classifier, blockChildNodes, proseContainer = block) {
-    if (node?.parentNode !== proseContainer || !classifier(node, block)) return null;
+  function getEdgeRetainedPlacement(node, block, classifier, blockChildNodes, proseContainer = block, ignoreHidden = false) {
+    if (node?.parentNode !== proseContainer || !classifier(node, block, ignoreHidden)) return null;
     const includeBlockChildren = getTagName(node) === 'BUTTON';
     const siblings = getChildNodes(proseContainer).filter((child) =>
       !isIgnorableWhitespace(child) && (includeBlockChildren || child === node || !blockChildNodes.has(child)));
@@ -300,7 +300,8 @@
       hasOnlyAttributes(node, () => false, ignoreHidden) &&
       [group, icon, label].every((span) =>
         hasAttribute(span, 'class') && hasOnlyAttributes(span, attribute => attribute === 'class', ignoreHidden)) &&
-      (ignoreHidden || group.ownerDocument.defaultView?.getComputedStyle(group).display === 'inline-flex') &&
+      (ignoreHidden ? ['inline-flex', 'none'] : ['inline-flex'])
+        .includes(group.ownerDocument.defaultView?.getComputedStyle(group).display) &&
       hasOnlyAttributes(image, attribute =>
         ['alt', 'class', 'data-nimg', 'decoding', 'height', 'loading', 'src', 'srcset', 'style', 'width'].includes(attribute), ignoreHidden) &&
       [node, group, icon, label, image].every((element) =>
@@ -318,21 +319,21 @@
     return hasSkill && !isUnsupportedElement(block, true);
   }
 
-  function isHeadingCopyButton(node, block) {
+  function isHeadingCopyButton(node, block, ignoreHidden) {
     if (node.parentNode !== block || getAttribute(node, 'type').toLowerCase() !== 'button' ||
       getAttribute(node, 'data-anchor-id') !== getAttribute(block, 'id') ||
       !getAttribute(node, 'aria-label').trim() || !['', 'button'].includes(getAttribute(node, 'role').toLowerCase()) ||
       isEffectivelyEditable(node)) return false;
     const children = getChildNodes(node).filter((child) => !isIgnorableWhitespace(child));
     return children.length === 1 && getTagName(children[0]) === 'SVG' &&
-      isInertPageNode(children[0], HEADING_ICON_TAGS);
+      isInertPageNode(children[0], HEADING_ICON_TAGS, ignoreHidden);
   }
 
-  function isHeadingControl(node, block) {
+  function isHeadingControl(node, block, ignoreHidden) {
     if (!/^H[1-6]$/.test(getTagName(block))) return false;
     const id = getAttribute(block, 'id');
     if (!id) return false;
-    if (getTagName(node) === 'BUTTON') return isHeadingCopyButton(node, block);
+    if (getTagName(node) === 'BUTTON') return isHeadingCopyButton(node, block, ignoreHidden);
     const allowed = new Set(['DIV', 'SPAN', 'A', ...HEADING_ICON_TAGS]);
     const stack = [node];
     let links = 0;
@@ -754,7 +755,7 @@
     }
   }
 
-  function hasSafeResponsiveLabelSubtree(node) {
+  function hasSafeResponsiveLabelSubtree(node, ignoreHidden = false) {
     const stack = [node];
     let visited = 0;
     while (stack.length) {
@@ -777,6 +778,7 @@
         const normalizedName = String(name).toLowerCase();
         return (
           normalizedName.startsWith('aria-') &&
+          !(ignoreHidden && normalizedName === 'aria-hidden') &&
           getAttribute(current, name).trim()
         );
       });
@@ -1401,32 +1403,36 @@
 
   function matchesSupportedClassification(snapshot, ignoreHidden = false) {
     if (isUnsupportedElement(snapshot?.blockElement, true, ignoreHidden)) return false;
-    const recipe = findMiseRecipe(snapshot.blockElement, ignoreHidden);
-    const proseContainer = recipe?.proseContainer || findTransparentWrappers(snapshot.blockElement, ignoreHidden).at(-1) || snapshot.blockElement;
-    if (proseContainer !== snapshot.proseContainer || recipe?.codeContainer !== snapshot.codeContainer) return false;
+    // Ignoring hidden attributes can make a DIV look like a wrapper it was not when translated.
+    if (!ignoreHidden || snapshot.proseContainer !== snapshot.blockElement) {
+      const recipe = findMiseRecipe(snapshot.blockElement, ignoreHidden);
+      const proseContainer = recipe?.proseContainer || findTransparentWrappers(snapshot.blockElement, ignoreHidden).at(-1) || snapshot.blockElement;
+      if (proseContainer !== snapshot.proseContainer || recipe?.codeContainer !== snapshot.codeContainer) return false;
+    }
     for (const retained of snapshot?.edgeRetainedNodes || []) {
       if (getEdgeRetainedPlacement(retained.node, snapshot.blockElement, retained.classifier,
-        snapshot.blockChildNodes, snapshot.proseContainer) !== retained.placement) return false;
+        snapshot.blockChildNodes, snapshot.proseContainer, ignoreHidden) !== retained.placement) return false;
     }
     for (const node of snapshot.inertPageNodes) {
       if (!isInertPageNode(node, undefined, ignoreHidden)) return false;
     }
     for (const { hidden, visible } of snapshot.responsiveLabels) {
       const matches = ignoreHidden
-        ? hasSafeResponsiveLabelSubtree(hidden) && hasSafeResponsiveLabelSubtree(visible) &&
+        ? hasSafeResponsiveLabelSubtree(hidden, true) && hasSafeResponsiveLabelSubtree(visible, true) &&
           hasComplementaryResponsiveDisplayClasses(hidden, visible)
         : getResponsiveVisibleLabel(hidden) === visible;
       if (!matches) return false;
     }
     // A node outside the block is a dropped emphasis an applied answer left out (ADR-0010).
-    // Detached, it has no layout box and would read as hidden; before apply,
+    // Detached, it has no layout box and would read as hidden, so only restore, which
+    // ignores hiding, judges it before putting it back. Before apply,
     // matchesOriginalOwnership already refuses any entry that left the block.
     for (const container of snapshot?.originalContainers || []) {
       if (
         container.node === snapshot.blockElement ||
         snapshot.edgeRetainedSubtreeNodes?.has(container.node) ||
         snapshot.opaqueAtomNodes?.has(container.node) ||
-        !isNodeWithinBlock(container.node, snapshot.blockElement)
+        (!ignoreHidden && !isNodeWithinBlock(container.node, snapshot.blockElement))
       ) continue;
       if (isUnsupportedElement(container.node, false, ignoreHidden)) return false;
     }
@@ -1437,7 +1443,7 @@
       if (
         entry.node?.nodeType === 8 ||
         snapshot.opaqueAtomNodes?.has(entry.node) ||
-        !isNodeWithinBlock(entry.node, snapshot.blockElement)
+        (!ignoreHidden && !isNodeWithinBlock(entry.node, snapshot.blockElement))
       ) continue;
       if (isUnsupportedElement(entry.node, false, ignoreHidden)) return false;
     }
