@@ -1,6 +1,6 @@
 ## Project scale
 
-This extension serves one user, who maintains it and loads it unpacked; it has no releases. Size designs and repository settings to that. Dependabot sends alerts only, without update pull requests. Reconsider private vulnerability reporting, CodeQL and Actions restrictions when distributing to other people (user decision, 2026-12-25).
+This extension serves one user, who maintains it and loads it unpacked; it has no releases. Size designs and repository settings to that: keep Dependabot on alerts only, without update pull requests, and reconsider private vulnerability reporting, CodeQL and Actions restrictions when distributing to other people (user decision, 2026-12-25).
 
 ## Tests
 
