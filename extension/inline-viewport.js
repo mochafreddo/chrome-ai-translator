@@ -34,8 +34,8 @@
     let orderNextSweep = false;
     let revisitAll = false;
     let revisitAfterSweep = false;
-    let revisitTargets = new Set();
-    let nextRevisitTargets = new Set();
+    const revisitTargets = new Set();
+    const nextRevisitTargets = new Set();
     let timer = null;
     let observer = null;
     let scrollTargets = [];
@@ -379,6 +379,10 @@
         session.admit(block, revisit, candidate, readStyle);
       }
       if (!isCurrent()) return;
+      if (!scanStack) {
+        revisitAll = revisitAfterSweep;
+        revisitTargets.clear();
+      }
       if (blocks.size && orderAfterAttributeChange) session.orderPending?.();
       const mutations = observer?.takeRecords?.();
       if (mutations?.length) onMutation(mutations);
@@ -390,10 +394,10 @@
         const startOver = rescanAfterCurrentSweep || revisitAfterSweep;
         if (scanStack && !startOver) rescan();
         else {
-          revisitAll = revisitAfterSweep;
+          revisitAll ||= revisitAfterSweep;
           revisitAfterSweep = false;
-          revisitTargets = nextRevisitTargets;
-          nextRevisitTargets = new Set();
+          for (const target of nextRevisitTargets) revisitTargets.add(target);
+          nextRevisitTargets.clear();
           if (startOver) {
             scanStack = null;
             rescanAfterCurrentSweep = false;

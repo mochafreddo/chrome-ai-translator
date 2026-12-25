@@ -1078,6 +1078,63 @@ exports.tests = [
     },
   },
   {
+    name: 'a corrected paragraph inside a hidden menu is sent however the menu search is interrupted',
+    fn() {
+      const interruptions = {
+        scroll: f => f.event(f.platform.window, 'scroll'),
+        resize: f => f.event(f.platform.window, 'resize'),
+        rescan: f => f.viewport.rescan(),
+        attribute: (f, other) => f.attribute(other, 'class', 'edited'),
+        childList: (f, other) => f.observers[0].callback([{ type: 'childList', target: other }]),
+        'change delivered during the scan': (f, other) => f.observers[0].records.push({ type: 'childList', target: other }),
+      };
+      for (const [name, interrupt] of Object.entries(interruptions)) {
+        for (const request of ['attribute', 'rescan']) {
+          for (const scansBefore of [1, 2, 3]) {
+            const label = `${name} after ${scansBefore} scans, ${request} request`;
+            const { document, element, text } = createTestDocument();
+            const filler = count => Array.from({ length: count }, () => element('i'));
+            const paragraph = element('p', text('Prose in a menu.'));
+            paragraph.computedStyle = { visibility: 'visible' };
+            paragraph.setAttribute('tabindex', '0');
+            const menu = element('section', ...filler(2500), paragraph);
+            menu.computedStyle = { visibility: 'hidden' };
+            const other = element('div');
+            const root = element('article', menu, other, ...filler(1200));
+            document.body.appendChild(root);
+            const f = scannerFixture(root);
+            f.session.selectRoot(root, f.viewport.isEligibleElement);
+            const settle = () => {
+              for (let scans = 0; f.timers.size; scans += 1) {
+                assert.ok(scans < 12, `${label} keeps scanning`);
+                f.advance();
+              }
+            };
+            try {
+              f.viewport.start(root);
+              settle();
+              assert.equal(f.session.isUnsupportedBlock(paragraph), true, label);
+              if (request === 'attribute') f.attribute(paragraph, 'tabindex', '-1');
+              else {
+                paragraph.setAttribute('tabindex', '-1');
+                f.viewport.rescan();
+              }
+              for (let scans = 0; scans < scansBefore; scans += 1) f.advance();
+              interrupt(f, other);
+              settle();
+              assert.equal(f.session.isUnsupportedBlock(paragraph), false, label);
+              assert.deepEqual(f.session.takeBatch().map(record => record.template), ['Prose in a menu.'], label);
+              const visits = f.admissions.length;
+              f.attribute(other, 'class', 'later');
+              settle();
+              assert.ok(f.admissions.length <= visits + 1, `${label} returns to ordinary scans`);
+            } finally { f.viewport.stop(); }
+          }
+        }
+      }
+    },
+  },
+  {
     name: 'prose mixed with hidden text stays rejected while text an ineffective style leaves visible is sent',
     fn() {
       for (const [label, computedStyle, unsupported] of [
