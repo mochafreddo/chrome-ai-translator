@@ -310,7 +310,7 @@
       if (!isPrydwenSkillGroup(child)) return false;
       hasSkill = true;
     }
-    return hasSkill && !isUnsupportedElement(block);
+    return hasSkill && !isUnsupportedElement(block, true);
   }
 
   function isHeadingCopyButton(node, block) {
@@ -460,9 +460,9 @@
   // the shared judgment.
   const STAGE_GAPS = {
     discovery: ['aria-hidden-case', 'content-visibility', 'visibility-collapse', 'font-size'],
-    'root-selection': ['empty-inset', 'font-size'],
+    'root-selection': ['font-size'],
     structure: [],
-    restoration: ['empty-inset'],
+    restoration: [],
   };
 
   function createStyleReader() {
@@ -482,15 +482,18 @@
       (value.toLowerCase() === 'true' && !STAGE_GAPS[stage].includes('aria-hidden-case'));
   }
 
-  function hasEmptyInsetClip(clipPath) {
+  // Returns 'empty', 'partial', or '' when the clip cannot be judged without layout.
+  function judgeInsetClip(clipPath) {
     const inset = /^inset\(([^()]*)\)(?: border-box)?$/.exec(clipPath)?.[1];
-    if (!inset) return false;
+    if (!inset) return '';
     const sides = inset.split(' round ')[0].trim().split(/\s+/);
     if (sides.length > 4 || !sides.every(side => /^(?:-?\d*\.?\d+%|0(?:px)?)$/.test(side))) {
-      return false;
+      return '';
     }
     const [top, right = top, bottom = top, left = right] = sides.map(Number.parseFloat);
-    return top + bottom >= 100 || left + right >= 100;
+    if (top + bottom >= 100 || left + right >= 100) return 'empty';
+    // A negative side can leave an area that lies wholly outside the box.
+    return [top, right, bottom, left].every(side => side < 100) ? 'partial' : '';
   }
 
   function hasSubtreeHidingStyle(style, stage) {
@@ -498,7 +501,7 @@
     return style?.display === 'none' ||
       Number.parseFloat(style?.opacity) === 0 ||
       (style?.contentVisibility === 'hidden' && !gaps.includes('content-visibility')) ||
-      (style?.display !== 'contents' && hasEmptyInsetClip(style?.clipPath) && !gaps.includes('empty-inset'));
+      (style?.display !== 'contents' && judgeInsetClip(style?.clipPath) === 'empty');
   }
 
   function hidesSubtree(node, readStyle, stage) {
@@ -602,7 +605,9 @@
     return true;
   }
 
-  function hasHiddenComputedStyle(node) {
+  // Only a Semantic Block itself may be partly clipped. On a descendant the clip could cover
+  // words of prose that is otherwise sent.
+  function hasHiddenComputedStyle(node, isBlock = false) {
     if (typeof node?.ownerDocument?.defaultView?.getComputedStyle !== 'function') return false;
     const readStyle = createStyleReader();
     try {
@@ -615,6 +620,7 @@
       const clipPath = String(
         style?.clipPath || style?.getPropertyValue?.('clip-path') || ''
       ).toLowerCase();
+      const hasClipPath = Boolean(clipPath) && clipPath !== 'none';
       const position = String(style?.position || '').toLowerCase();
       const transform = String(style?.transform || '').toLowerCase();
       const individualTranslate = String(
@@ -626,11 +632,11 @@
         (clip &&
           clip !== 'auto' &&
           !/^rect\(auto(?:,\s*auto){3}\)$/.test(clip)) ||
-        (clipPath && clipPath !== 'none');
+        (hasClipPath && !(isBlock && judgeInsetClip(clipPath) === 'partial'));
       const tinyClippedBox = Boolean(
         hasText &&
           rect &&
-          /hidden|clip/.test(overflow) &&
+          (hasClipPath || /hidden|clip/.test(overflow)) &&
           Number(rect.width) <= 1 &&
           Number(rect.height) <= 1
       );
@@ -860,11 +866,11 @@
     return Boolean(normalizeVisibleLabel(node.textContent));
   }
 
-  function isHiddenForRestoration(node) {
-    return hasHiddenAttribute(node, 'structure') || hasHiddenComputedStyle(node);
+  function isHiddenForRestoration(node, isBlock = false) {
+    return hasHiddenAttribute(node, 'structure') || hasHiddenComputedStyle(node, isBlock);
   }
 
-  function classifyUnsupportedElement(node) {
+  function classifyUnsupportedElement(node, isBlock = false) {
     if (node?.nodeType !== 1) return describeLocalRejection('unsupported_descendant', node);
     const tagName = getTagName(node);
     if (!tagName || tagName.includes('-')) {
@@ -874,7 +880,7 @@
     if (INTERACTIVE_TAGS.has(tagName) && !supportedButton) {
       return describeLocalRejection('interactive_content', node);
     }
-    if (isHiddenForRestoration(node)) {
+    if (isHiddenForRestoration(node, isBlock)) {
       return describeLocalRejection('hidden_content', node);
     }
     if (isEffectivelyEditable(node)) {
@@ -895,8 +901,8 @@
     return null;
   }
 
-  function isUnsupportedElement(node) {
-    return classifyUnsupportedElement(node) != null;
+  function isUnsupportedElement(node, isBlock = false) {
+    return classifyUnsupportedElement(node, isBlock) != null;
   }
 
   function hashText(value) {
@@ -1016,7 +1022,7 @@
     if (sourceFingerprint == null) {
       return createUnsupportedResult(describeLocalRejection('structure_limit_exceeded', block));
     }
-    const unsupportedRoot = classifyUnsupportedElement(block);
+    const unsupportedRoot = classifyUnsupportedElement(block, true);
     if (unsupportedRoot) return createUnsupportedResult(unsupportedRoot);
     for (const wrapper of wrappers) {
       const unsupportedWrapper = classifyUnsupportedElement(wrapper);
@@ -1360,7 +1366,7 @@
   }
 
   function matchesSupportedClassification(snapshot, allowResponsiveSwap = false) {
-    if (isUnsupportedElement(snapshot?.blockElement)) return false;
+    if (isUnsupportedElement(snapshot?.blockElement, true)) return false;
     const recipe = findMiseRecipe(snapshot.blockElement);
     const proseContainer = recipe?.proseContainer || findTransparentWrappers(snapshot.blockElement).at(-1) || snapshot.blockElement;
     if (proseContainer !== snapshot.proseContainer || recipe?.codeContainer !== snapshot.codeContainer) return false;
@@ -1382,6 +1388,7 @@
     // matchesOriginalOwnership already refuses any entry that left the block.
     for (const container of snapshot?.originalContainers || []) {
       if (
+        container.node === snapshot.blockElement ||
         snapshot.edgeRetainedSubtreeNodes?.has(container.node) ||
         snapshot.opaqueAtomNodes?.has(container.node) ||
         newlyHidden.some(label => isNodeWithinBlock(container.node, label)) ||
@@ -1605,7 +1612,7 @@
   function restoreBlock(snapshot) {
     if (!matchesAppliedGraph(snapshot)) return validationError('block_changed');
     const block = snapshot.blockElement;
-    if (isHiddenForRestoration(block)) return validationError('restore_hidden');
+    if (isHiddenForRestoration(block, true)) return validationError('restore_hidden');
     const readStyle = createStyleReader();
     for (let ancestor = block.parentElement; ancestor; ancestor = ancestor.parentElement) {
       if (hidesSubtree(ancestor, readStyle, 'restoration')) return validationError('restore_hidden');
@@ -1617,7 +1624,7 @@
           return validationError('restore_hidden');
         }
       }
-      if (snapshot.wrappers.some(isHiddenForRestoration)) {
+      if (snapshot.wrappers.some(wrapper => isHiddenForRestoration(wrapper))) {
         return validationError('restore_hidden');
       }
       return validationError('block_changed');

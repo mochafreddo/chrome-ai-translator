@@ -91,6 +91,22 @@ async function main() {
       section.append(p);
       article.prepend(section);
     }
+    for (const [text, clip] of [
+      ['A rounded paragraph remains visible.', 'inset(0 round 8px)'],
+      ['A trimmed paragraph remains visible.', 'inset(0 5% 0 0)'],
+      ['A paragraph clipped to nothing must remain private.', 'inset(50%)'],
+      ['A paragraph clipped to a point must remain private.', 'circle(0)'],
+      ['A paragraph clipped to an empty polygon must remain private.', 'polygon(0 0)'],
+      ['A paragraph clipped by a length must remain private.', 'inset(500px)'],
+    ]) {
+      const p = document.createElement('p');
+      p.style.clipPath = clip;
+      p.textContent = text;
+      article.prepend(p);
+    }
+    const mixed = document.createElement('p');
+    mixed.innerHTML = 'A paragraph with a trimmed word <em style="clip-path: inset(0 5% 0 0)">inside</em> stays whole.';
+    article.prepend(mixed);
   })()`);
   const scrollports = await ctx.page.evaluate(`(() => {
     const article = document.querySelector('main');
@@ -163,6 +179,16 @@ async function main() {
   assert.ok(submitted.some(text => text.includes('A partly clipped control paragraph')), 'Visible clipped control was submitted');
   assert.ok(!submitted.some(text => text.includes('A fully clipped paragraph')), 'Fully clipped prose was not submitted');
   console.log('PASS inline consent - fully clipped prose stays out of requests');
+  for (const text of ['A rounded paragraph', 'A trimmed paragraph']) {
+    assert.ok(submitted.some(template => template.includes(text)), `${text} was submitted`);
+  }
+  assert.ok(await until(() => ctx.page.evaluate(`['A rounded paragraph', 'A trimmed paragraph'].every(text =>
+    [...document.querySelectorAll('main > p')].some(p => p.textContent.startsWith('모의 응답입니다. ' + text)))`), 10000, 100),
+    'Decorated paragraphs show their translation');
+  for (const text of ['A paragraph clipped', 'A paragraph with a trimmed word']) {
+    assert.ok(!submitted.some(template => template.includes(text)), `${text} was not submitted`);
+  }
+  console.log('PASS inline consent - decorated paragraphs are translated and uncertain clips stay private');
   for (const overflow of ['auto', 'scroll']) {
     assert.ok(submitted.some(text => text.includes('Partly visible prose in ' + overflow)), overflow);
     assert.ok(!submitted.some(text => text.includes('Initially hidden prose in ' + overflow)), overflow);
