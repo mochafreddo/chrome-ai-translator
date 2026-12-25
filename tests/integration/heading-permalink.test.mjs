@@ -27,8 +27,8 @@ async function exerciseHeadings(fixture) {
     for (let attempt = 0; attempt < 20 && !inView; attempt += 1) {
       heading.scrollIntoView({ block: 'center', behavior: 'instant' });
       await new Promise((resolve) => setTimeout(resolve, 50));
-      const { top, bottom } = heading.getBoundingClientRect();
-      inView = top >= 0 && bottom <= innerHeight;
+      const { top, bottom, left, right } = heading.getBoundingClientRect();
+      inView = top >= 0 && bottom <= innerHeight && right > 0 && left < innerWidth;
     }
     if (!heading.getBoundingClientRect().width || !heading.getBoundingClientRect().height) continue;
     if (!inView) {
