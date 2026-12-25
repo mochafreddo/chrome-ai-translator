@@ -57,19 +57,6 @@
       return inlineBlockCodec.isExcludedControlOrRegion(el);
     }
 
-    function hasEditableAttribute(element) {
-      return element.getAttribute('contenteditable').toLowerCase() !== 'false';
-    }
-
-    function isInlineEffectivelyEditable(element) {
-      if (element?.isContentEditable === true) return true;
-      for (let current = element; current; current = current.parentElement) {
-        if (!current.hasAttribute?.('contenteditable')) continue;
-        return hasEditableAttribute(current);
-      }
-      return false;
-    }
-
     function isInlineRectInViewport(
       rect,
       viewport
@@ -129,17 +116,6 @@
       return false;
     }
 
-    function hasEmptyInsetClip(clipPath) {
-      const inset = /^inset\(([^()]*)\)(?: border-box)?$/.exec(clipPath)?.[1];
-      if (!inset) return false;
-      const sides = inset.split(' round ')[0].trim().split(/\s+/);
-      if (sides.length > 4 || !sides.every(side => /^(?:-?\d*\.?\d+%|0(?:px)?)$/.test(side))) {
-        return false;
-      }
-      const [top, right = top, bottom = top, left = right] = sides.map(Number.parseFloat);
-      return top + bottom >= 100 || left + right >= 100;
-    }
-
     function clipsOverflow(value) {
       return value === 'hidden' || value === 'clip';
     }
@@ -155,14 +131,11 @@
         clipsOverflow(style.overflowX || style.overflow) &&
         clipsOverflow(style.overflowY || style.overflow) &&
         !(parseFloat(style.overflowClipMargin) > 0);
+      const readStyle = node => getInlineStyle(node, reads);
       return (
-        style.display === 'none' ||
-        style.visibility === 'hidden' ||
-        style.opacity === '0' ||
-        (style.display !== 'contents' && hasEmptyInsetClip(style.clipPath)) ||
-        (tinyClippedBox && candidate && !escapesOverflowClip(el, candidate, reads)) ||
-        el.hidden ||
-        el.getAttribute('aria-hidden') === 'true'
+        inlineBlockCodec.hidesSubtree(el, readStyle, 'discovery') ||
+        inlineBlockCodec.hidesDirectText(el, readStyle, 'discovery') ||
+        (tinyClippedBox && candidate && !escapesOverflowClip(el, candidate, reads))
       );
     }
 
@@ -244,13 +217,9 @@
     }
 
     function isEligibleElement(parent, reads) {
-      if (!parent || isInlineEffectivelyEditable(root)) return false;
-      let insideRoot = true;
+      if (!parent || inlineBlockCodec.isInsideEditor(parent, root)) return false;
       for (let element = parent; element; element = element.parentElement) {
         if (isInlineTranslationExcludedElement(element) || isElementHidden(element, parent, reads)) return false;
-        if (insideRoot && (element.isContentEditable || element.hasAttribute?.('contenteditable') &&
-          hasEditableAttribute(element))) return false;
-        if (element === root) insideRoot = false;
       }
       return true;
     }
@@ -323,7 +292,7 @@
         if (session.isUnsupportedBlock?.(node)) withoutProse.add(node);
         if (isInlineTranslationExcludedElement(node)) continue;
         const skipSubtree = node instanceof platform.HTMLElement &&
-          (isInlineEffectivelyEditable(node) || isElementHidden(node, null, reads));
+          (inlineBlockCodec.isEffectivelyEditable(node) || isElementHidden(node, null, reads));
         const style = reads.styles.get(node);
         if (style) session.observeResponsiveLabel?.(node, style.display);
         if (skipSubtree) {

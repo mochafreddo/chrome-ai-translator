@@ -203,65 +203,36 @@ function getAttribute(node, name) {
   return String(node?.getAttribute?.(name) || '');
 }
 
-function isEffectivelyEditable(node) {
-  if (node?.isContentEditable === true) return true;
-  for (let current = node; current?.nodeType === 1; current = current.parentElement) {
-    if (!hasAttribute(current, 'contenteditable')) continue;
-    return getAttribute(current, 'contenteditable').toLowerCase() !== 'false';
-  }
-  return false;
+function isFocusable(node) {
+  return hasAttribute(node, 'tabindex') && Number(getAttribute(node, 'tabindex')) >= 0;
 }
 
-function hasHiddenComputedStyle(node) {
-  const view = node?.ownerDocument?.defaultView;
-  if (typeof view?.getComputedStyle !== 'function') return false;
+function isExcludedElement(node, readStyle) {
+  if (!node || node.nodeType !== 1) return false;
+  if (EXCLUDED_TAGS.has(getTagName(node))) return true;
+  if (EXCLUDED_ROLES.has(getAttribute(node, 'role').toLowerCase())) return true;
+  if (inlineBlockCodec.isEffectivelyEditable(node)) return true;
+  if (hasAttribute(node, 'onclick')) return true;
   try {
-    const style = view.getComputedStyle(node);
-    const display = String(style?.display || '').toLowerCase();
-    const visibility = String(style?.visibility || '').toLowerCase();
-    const contentVisibility = String(
-      style?.contentVisibility ||
-        style?.getPropertyValue?.('content-visibility') ||
-        ''
-    ).toLowerCase();
-    return (
-      display === 'none' ||
-      visibility === 'hidden' ||
-      visibility === 'collapse' ||
-      contentVisibility === 'hidden' ||
-      Number.parseFloat(style?.opacity) === 0
-    );
+    return inlineBlockCodec.hidesSubtree(node, readStyle, 'root-selection') ||
+      inlineBlockCodec.hidesDirectText(node, readStyle, 'root-selection');
   } catch {
     return true;
   }
 }
 
-function isFocusable(node) {
-  return hasAttribute(node, 'tabindex') && Number(getAttribute(node, 'tabindex')) >= 0;
-}
-
-function isExcludedElement(node) {
-  if (!node || node.nodeType !== 1) return false;
-  if (EXCLUDED_TAGS.has(getTagName(node))) return true;
-  if (node.hidden === true || hasAttribute(node, 'hidden')) return true;
-  if (getAttribute(node, 'aria-hidden').toLowerCase() === 'true') return true;
-  if (EXCLUDED_ROLES.has(getAttribute(node, 'role').toLowerCase())) return true;
-  if (isEffectivelyEditable(node)) return true;
-  if (hasAttribute(node, 'onclick')) return true;
-  return hasHiddenComputedStyle(node);
-}
-
-function isEligibleRoot(node) {
+function isEligibleRoot(node, readStyle) {
   if (!node || isFocusable(node)) return false;
   for (let current = node; current; current = current.parentElement) {
-    if (isExcludedElement(current)) return false;
+    if (isExcludedElement(current, readStyle)) return false;
   }
   return true;
 }
 
 function pickArticleRoot() {
+  const readStyle = inlineBlockCodec.createStyleReader();
   const candidateArticle = document.querySelector('article');
-  const article = isEligibleRoot(candidateArticle) ? candidateArticle : null;
+  const article = isEligibleRoot(candidateArticle, readStyle) ? candidateArticle : null;
   if (article && (article.innerText || '').trim().length > 400) return article;
 
   const candidates = [
@@ -269,7 +240,7 @@ function pickArticleRoot() {
     document.querySelector('main'),
     document.querySelector('[role="main"]'),
     document.body,
-  ].filter(isEligibleRoot);
+  ].filter(candidate => isEligibleRoot(candidate, readStyle));
 
   let best = candidates[0];
   let bestLen = (best?.innerText || '').trim().length;
