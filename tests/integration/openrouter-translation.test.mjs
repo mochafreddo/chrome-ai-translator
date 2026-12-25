@@ -112,6 +112,9 @@ async function main() {
   const tabId = await options.evaluate(`chrome.tabs.create({ url: ${JSON.stringify(fixture.url)}, active: true }).then(tab => tab.id)`);
   await until(async () => (await ctx.cdp.send('Target.getTargets', { filter: [{ type: 'tab' }] }))
     .targetInfos?.some(target => target.url === fixture.url), 5000, 100);
+  // From Chrome 159 a click on a page that is still loading may grant no activeTab access (ADR-0001).
+  if (!check('translation tab finishes loading before the toolbar action', await until(
+    () => options.evaluate(`chrome.tabs.get(${tabId}).then(tab => tab.status === 'complete')`), 5000, 50))) return;
   const targets = await ctx.cdp.send('Target.getTargets', { filter: [{ type: 'tab' }] });
   const tabTarget = targets.targetInfos.find(target => target.url === fixture.url);
   const triggered = await ctx.cdp.send('Extensions.triggerAction', { id: ctx.extension.id, targetId: tabTarget.targetId });

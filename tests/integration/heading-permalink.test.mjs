@@ -22,9 +22,19 @@ async function exerciseHeadings(fixture) {
       results.push({ expectedControl: false });
       continue;
     }
-    heading.scrollIntoView({ block: 'center', behavior: 'instant' });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The page may still scroll back to the previously clicked heading.
+    let inView = false;
+    for (let attempt = 0; attempt < 20 && !inView; attempt += 1) {
+      heading.scrollIntoView({ block: 'center', behavior: 'instant' });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const { top, bottom, left, right } = heading.getBoundingClientRect();
+      inView = top >= 0 && bottom <= innerHeight && right > 0 && left < innerWidth;
+    }
     if (!heading.getBoundingClientRect().width || !heading.getBoundingClientRect().height) continue;
+    if (!inView) {
+      results.push({ inView });
+      continue;
+    }
     const originalHtml = heading.outerHTML;
     const graph = captureDomTree(heading);
     let control = action;
