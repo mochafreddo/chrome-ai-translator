@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -61,9 +61,21 @@ function runCheck([file, ...args], dir, timeoutMs) {
   });
 }
 
+// On its first run after an install, agent-browser replaces its own command file. A check that
+// starts the command at that moment makes Node read the native binary as a script and fails.
+function finishDriverSetup(log) {
+  return new Promise((resolve) => {
+    execFile('agent-browser', ['--version'], { timeout: 30000 }, (error) => {
+      if (error) log(`agent-browser did not start: ${error.message}`);
+      resolve();
+    });
+  });
+}
+
 export async function runChecks(checks, { dir = HERE, timeoutMs = CHECK_TIMEOUT_MS, log = console.log } = {}) {
   const waiting = [...checks];
   let ok = true;
+  await finishDriverSetup(log);
   async function work() {
     while (waiting.length) {
       const check = waiting.shift();

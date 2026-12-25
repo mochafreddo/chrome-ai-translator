@@ -76,5 +76,25 @@ module.exports = {
         fs.rmSync(dir, { recursive: true, force: true });
       }
     },
+  }, {
+    name: 'the browser driver finishes its first run before any check starts',
+    async fn() {
+      const { runChecks } = await import('./integration/run-local-checks.mjs');
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'local-browser-checks-'));
+      const { PATH } = process.env;
+      try {
+        const ready = path.join(dir, 'ready');
+        fs.writeFileSync(path.join(dir, 'agent-browser'), `#!/bin/sh\nsleep 0.3\necho ready > '${ready}'\n`, { mode: 0o755 });
+        fs.writeFileSync(path.join(dir, 'needs-driver.mjs'),
+          "import { statSync } from 'node:fs'; statSync(process.argv[2]);");
+        process.env.PATH = `${dir}${path.delimiter}${PATH}`;
+        const lines = [];
+        const checks = [['needs-driver.mjs', ready], ['needs-driver.mjs', ready], ['needs-driver.mjs', ready]];
+        assert.equal(await runChecks(checks, { dir, log: (line) => lines.push(line) }), true, lines.join('\n'));
+      } finally {
+        process.env.PATH = PATH;
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
   }],
 };
