@@ -1,5 +1,8 @@
 const assert = require('node:assert/strict');
+const childProcess = require('node:child_process');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
+const { syncBuiltinESMExports } = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -52,6 +55,22 @@ module.exports = {
           assert.match(unstarted.output, /^FAIL passes\.mjs .*ENOENT/m);
         } finally {
           process.execPath = execPath;
+        }
+        const { spawn } = childProcess;
+        try {
+          // Out of file descriptors, Node returns a child without streams that never closes.
+          childProcess.spawn = () => {
+            const child = new EventEmitter();
+            process.nextTick(() => child.emit('error', new Error('spawn EMFILE')));
+            return child;
+          };
+          syncBuiltinESMExports();
+          const exhausted = await run([['fails.mjs'], ['passes.mjs']]);
+          assert.equal(exhausted.ok, false);
+          assert.match(exhausted.output, /^FAIL passes\.mjs .*EMFILE/m);
+        } finally {
+          childProcess.spawn = spawn;
+          syncBuiltinESMExports();
         }
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
