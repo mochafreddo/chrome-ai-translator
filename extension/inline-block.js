@@ -445,8 +445,6 @@
     return false;
   }
 
-  // Prose in a noneditable island still belongs to the editor around it. Only a root chosen
-  // inside the island leaves that editor behind.
   function isInsideEditor(node, root) {
     if (isEffectivelyEditable(root)) return true;
     for (let current = node; current; current = current.parentElement) {
@@ -471,18 +469,17 @@
       getAttribute(node, 'aria-hidden').toLowerCase() === 'true';
   }
 
-  // Returns 'empty', 'partial', or '' when the clip cannot be judged without layout.
   function judgeInsetClip(clipPath) {
     const inset = /^inset\(([^()]*)\)(?: border-box)?$/.exec(clipPath)?.[1];
-    if (!inset) return '';
+    if (!inset) return 'unknown';
     const sides = inset.split(' round ')[0].trim().split(/\s+/);
     if (sides.length > 4 || !sides.every(side => /^(?:-?\d*\.?\d+%|0(?:px)?)$/.test(side))) {
-      return '';
+      return 'unknown';
     }
     const [top, right = top, bottom = top, left = right] = sides.map(Number.parseFloat);
     if (top + bottom >= 100 || left + right >= 100) return 'empty';
     // A negative side can leave an area that lies wholly outside the box.
-    return [top, right, bottom, left].every(side => side < 100) ? 'partial' : '';
+    return [top, right, bottom, left].every(side => side < 100) ? 'partial' : 'unknown';
   }
 
   // Measured in Chrome 160. Any display missing here counts as hiding, so an unknown one
@@ -609,8 +606,6 @@
     return true;
   }
 
-  // Only a Semantic Block itself may be partly clipped. On a descendant the clip could cover
-  // words of prose that is otherwise sent.
   function hasHiddenComputedStyle(node, isBlock = false) {
     if (typeof node?.ownerDocument?.defaultView?.getComputedStyle !== 'function') return false;
     const readStyle = createStyleReader();

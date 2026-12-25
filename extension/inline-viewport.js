@@ -299,7 +299,7 @@
         const skipSubtree = node instanceof platform.HTMLElement &&
           (inlineBlockCodec.isEffectivelyEditable(node) || isElementHidden(node, null, reads));
         const style = reads.styles.get(node);
-        const concealsText = Boolean(style) && inlineBlockCodec.hasHiddenVisibility(node, () => style);
+        const concealsText = inlineBlockCodec.hasHiddenVisibility(node, () => style);
         if (style && !concealsText) session.observeResponsiveLabel?.(node, style.display);
         if (skipSubtree) {
           if (!withoutProse.size) continue;
@@ -310,7 +310,6 @@
         const children = node.childNodes;
         if (!children?.length) continue;
         const frameForChildren = { parent: node, children, next: 0 };
-        // Only a child that sets its own visibility can show here, so the rest of the page goes first.
         if (concealsText && !sweep.nextConcealed) {
           concealed.push(frameForChildren);
           continue;

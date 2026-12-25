@@ -91,7 +91,6 @@ async function main() {
       section.append(p);
       article.prepend(section);
     }
-    // Out of flow, so the controls that follow stay within reach of the first scan.
     const hiddenStates = document.createElement('section');
     hiddenStates.style.cssText = 'position:absolute;top:0';
     article.prepend(hiddenStates);
