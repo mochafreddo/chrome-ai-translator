@@ -1230,21 +1230,8 @@ exports.tests = [
         document.body.appendChild(paragraph);
         const { session } = createActiveInlineTranslationState();
         scan(paragraph, { session });
-        const batch = session.takeBatch();
-        assert.equal(batch.length, 1);
-        const [{ openToken, closeToken }] = batch[0].contract.entries;
-        assert.deepEqual(batch.map(record => record.template), [`${openToken}Only this child shows.${closeToken}`]);
-        assert.equal(session.progress().counts.unsupported, 0);
-        session.settle(batch, { ok: true, results: [{ id: batch[0].id, disposition: 'apply',
-          template: `${openToken}이 자식만 보입니다.${closeToken}` }] });
-        assert.equal(shown.textContent, '이 자식만 보입니다.');
-        session.restore();
-        assert.equal(shown.textContent, 'Only this child shows.');
-        paragraph.appendChild(text('Hidden words.'));
-        const mixed = createActiveInlineTranslationState();
-        scan(paragraph, mixed);
-        assert.deepEqual(mixed.session.takeBatch(), []);
-        assert.equal(mixed.session.progress().counts.unsupported, 1);
+        assert.deepEqual(session.takeBatch(), []);
+        assert.equal(session.progress().counts.unsupported, 1);
       }
     },
   },

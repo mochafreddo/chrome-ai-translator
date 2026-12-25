@@ -553,19 +553,6 @@
     return hasHiddenVisibility(node, readStyle) || Number.parseFloat(readStyle(node)?.fontSize) === 0;
   }
 
-  function holdsDirectText(children) {
-    return children.some(child => child.nodeType === 3 && !isIgnorableWhitespace(child));
-  }
-
-  function hidesOwnText(node, readStyle) {
-    if (!hidesDirectText(node, readStyle)) return false;
-    if (holdsDirectText(getChildNodes(node))) return true;
-    if (!normalizeVisibleLabel(node.textContent)) return hasHiddenVisibility(node, readStyle);
-    // Nested text may be set back to visible. Its own element is judged separately, but
-    // nothing shows that it is visible while an ancestor clip cannot be judged.
-    return isInsideUnknownClip(node, readStyle);
-  }
-
   function hasInlineActionSemantics(node) {
     const attributeNames = typeof node?.getAttributeNames === 'function'
       ? node.getAttributeNames()
@@ -658,7 +645,10 @@
     const readStyle = createStyleReader();
     try {
       const style = readStyle(node);
-      if (hasSubtreeHidingStyle(node, style) || hidesOwnText(node, readStyle)) return true;
+      // Refused even when a child shows the text again: a translation could move words out of
+      // that child, where they would vanish and keep the block from being restored.
+      if (hasSubtreeHidingStyle(node, style) || hasHiddenVisibility(node, readStyle)) return true;
+      if (hidesDirectText(node, readStyle) && normalizeVisibleLabel(node.textContent)) return true;
       const overflow = [style?.overflow, style?.overflowX, style?.overflowY]
         .map((value) => String(value || '').toLowerCase())
         .join(' ');
@@ -1597,20 +1587,6 @@
     }));
   }
 
-  // A concealing element shows only what its reset children hold. Text a translation moves
-  // out of them would disappear and leave a block that cannot be restored.
-  function concealsMovedText(snapshot, plan) {
-    const holdsText = children => children.some(child => normalizeVisibleLabel(child.textContent));
-    const moved = snapshot.originalContainers.some(({ node, children }) => {
-      const current = getChildNodes(node);
-      return holdsDirectText(children) !== holdsDirectText(current) || holdsText(children) !== holdsText(current);
-    });
-    if (!moved) return false;
-    const readStyle = createStyleReader();
-    return [snapshot.proseContainer, ...plan.containerPlans.map(({ node }) => node)]
-      .some(node => hidesOwnText(node, readStyle));
-  }
-
   function applyTranslatedTemplate(snapshot, translatedTemplate) {
     const plan = createPatchPlan(snapshot, translatedTemplate);
     if (!plan.ok) return plan;
@@ -1623,7 +1599,6 @@
         replaceNodeChildren(container.node, container.children, retainedNodes);
       }
       replaceNodeChildren(snapshot.proseContainer, plan.rootChildren, retainedNodes);
-      if (concealsMovedText(snapshot, plan)) throw new Error('translation_hidden');
       snapshot.appliedOwnership = captureAppliedOwnership(snapshot);
       snapshot.appliedTextOwnership = Array.from(snapshot.originalTextValues,
         ([node, value]) => ({ node, value, parent: node.parentNode }));
@@ -1676,12 +1651,16 @@
       if (hidesSubtree(ancestor, readStyle)) return validationError('restore_hidden');
     }
     if (!matchesSupportedClassification(snapshot, true)) {
-      const entries = Array.from(snapshot.entries.values()).filter(({ atomKind, node }) =>
-        node.nodeType === 1 && atomKind !== 'button' && !snapshot.opaqueAtomNodes.has(node) &&
-        isNodeWithinBlock(node, block)).map(({ node }) => node);
-      const hidden = hidesDirectText(block, readStyle) || [...entries, ...snapshot.wrappers]
-        .some(node => isHiddenForRestoration(node) || hidesDirectText(node, readStyle));
-      return validationError(hidden ? 'restore_hidden' : 'block_changed');
+      for (const { atomKind, node } of snapshot.entries.values()) {
+        if (node.nodeType === 1 && atomKind !== 'button' && !snapshot.opaqueAtomNodes.has(node) &&
+            isNodeWithinBlock(node, block) && isHiddenForRestoration(node)) {
+          return validationError('restore_hidden');
+        }
+      }
+      if (snapshot.wrappers.some(wrapper => isHiddenForRestoration(wrapper))) {
+        return validationError('restore_hidden');
+      }
+      return validationError('block_changed');
     }
     try {
       restoreOriginalGraph(snapshot);
