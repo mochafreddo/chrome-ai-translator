@@ -459,8 +459,8 @@
   // Hidden states a stage does not recognize yet. Dropping an entry makes that stage follow
   // the shared judgment.
   const STAGE_GAPS = {
-    discovery: ['aria-hidden-case', 'content-visibility', 'visibility-collapse', 'font-size'],
-    'root-selection': ['empty-inset', 'font-size'],
+    discovery: [],
+    'root-selection': ['empty-inset'],
     structure: [],
     restoration: ['empty-inset'],
   };
@@ -475,11 +475,9 @@
     };
   }
 
-  function hasHiddenAttribute(node, stage) {
-    if (node.hidden || hasAttribute(node, 'hidden')) return true;
-    const value = getAttribute(node, 'aria-hidden');
-    return value === 'true' ||
-      (value.toLowerCase() === 'true' && !STAGE_GAPS[stage].includes('aria-hidden-case'));
+  function hasHiddenAttribute(node) {
+    return Boolean(node.hidden) || hasAttribute(node, 'hidden') ||
+      getAttribute(node, 'aria-hidden').toLowerCase() === 'true';
   }
 
   function hasEmptyInsetClip(clipPath) {
@@ -493,25 +491,41 @@
     return top + bottom >= 100 || left + right >= 100;
   }
 
-  function hasSubtreeHidingStyle(style, stage) {
-    const gaps = STAGE_GAPS[stage];
+  // Measured in Chrome 160. Any display missing here counts as hiding, so an unknown one
+  // keeps its text out of requests.
+  const DISPLAYS_WITHOUT_CONTENT_SKIPPING = new Set([
+    'inline', 'inline list-item', 'table', 'inline-table', 'table-row-group',
+    'table-header-group', 'table-footer-group', 'table-row', 'ruby', 'ruby-text',
+  ]);
+  // Chrome lays these out as their own box even when their computed display says otherwise.
+  const OWN_BOX_TAGS = new Set(['FIELDSET', 'BUTTON', 'SVG']);
+
+  function skipsContents(node, style) {
+    if (style?.contentVisibility !== 'hidden' || style.display === 'contents') return false;
+    return OWN_BOX_TAGS.has(getTagName(node)) || !DISPLAYS_WITHOUT_CONTENT_SKIPPING.has(style.display);
+  }
+
+  function hasSubtreeHidingStyle(node, style, stage) {
     return style?.display === 'none' ||
       Number.parseFloat(style?.opacity) === 0 ||
-      (style?.contentVisibility === 'hidden' && !gaps.includes('content-visibility')) ||
-      (style?.display !== 'contents' && hasEmptyInsetClip(style?.clipPath) && !gaps.includes('empty-inset'));
+      skipsContents(node, style) ||
+      (style?.display !== 'contents' && hasEmptyInsetClip(style?.clipPath) &&
+        !STAGE_GAPS[stage].includes('empty-inset'));
   }
 
   function hidesSubtree(node, readStyle, stage) {
-    return hasHiddenAttribute(node, stage) || hasSubtreeHidingStyle(readStyle(node), stage);
+    return hasHiddenAttribute(node) || hasSubtreeHidingStyle(node, readStyle(node), stage);
+  }
+
+  function hasHiddenVisibility(node, readStyle) {
+    const visibility = readStyle(node)?.visibility;
+    return visibility === 'hidden' || visibility === 'collapse';
   }
 
   // A child can undo visibility and font-size, so these say nothing about nested elements.
-  function hidesDirectText(node, readStyle, stage) {
-    const gaps = STAGE_GAPS[stage];
-    const style = readStyle(node);
-    return style?.visibility === 'hidden' ||
-      (style?.visibility === 'collapse' && !gaps.includes('visibility-collapse')) ||
-      (Number.parseFloat(style?.fontSize) === 0 && !gaps.includes('font-size') &&
+  function hidesDirectText(node, readStyle) {
+    return hasHiddenVisibility(node, readStyle) ||
+      (Number.parseFloat(readStyle(node)?.fontSize) === 0 &&
         Boolean(normalizeVisibleLabel(node.textContent)));
   }
 
@@ -607,7 +621,7 @@
     const readStyle = createStyleReader();
     try {
       const style = readStyle(node);
-      if (hasSubtreeHidingStyle(style, 'structure') || hidesDirectText(node, readStyle, 'structure')) return true;
+      if (hasSubtreeHidingStyle(node, style, 'structure') || hidesDirectText(node, readStyle)) return true;
       const overflow = [style?.overflow, style?.overflowX, style?.overflowY]
         .map((value) => String(value || '').toLowerCase())
         .join(' ');
@@ -861,7 +875,7 @@
   }
 
   function isHiddenForRestoration(node) {
-    return hasHiddenAttribute(node, 'structure') || hasHiddenComputedStyle(node);
+    return hasHiddenAttribute(node) || hasHiddenComputedStyle(node);
   }
 
   function classifyUnsupportedElement(node) {
@@ -1635,6 +1649,7 @@
     MAX_STRUCTURE_NODES,
     applyTranslatedTemplate,
     createStyleReader,
+    hasHiddenVisibility,
     hidesDirectText,
     hidesSubtree,
     isEffectivelyEditable,

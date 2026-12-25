@@ -215,7 +215,7 @@ function isExcludedElement(node, readStyle) {
   if (hasAttribute(node, 'onclick')) return true;
   try {
     return inlineBlockCodec.hidesSubtree(node, readStyle, 'root-selection') ||
-      inlineBlockCodec.hidesDirectText(node, readStyle, 'root-selection');
+      inlineBlockCodec.hasHiddenVisibility(node, readStyle);
   } catch {
     return true;
   }

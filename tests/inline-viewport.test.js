@@ -983,7 +983,7 @@ exports.tests = [
     },
   },
   {
-    name: 'each hidden state keeps its discovery and preflight result until a stage difference is removed',
+    name: 'wholly hidden prose is neither sent nor counted whichever way it is hidden',
     fn() {
       const style = computedStyle => node => { node.computedStyle = computedStyle; };
       const outcome = (place, hide, reshow) => {
@@ -999,21 +999,23 @@ exports.tests = [
         const sent = session.takeBatch().map(record => record.template);
         assert.equal(sent.pop(), 'Visible control.');
         const { unsupported } = session.progress().counts;
+        assert.equal(session.outbox.length, unsupported);
         return sent.length ? 'sent' : unsupported ? 'unsupported' : 'skipped';
       };
       for (const [label, hide, self, ancestor] of [
         ['hidden', node => { node.hidden = true; }, 'skipped', 'skipped'],
         ['aria-hidden="true"', node => node.setAttribute('aria-hidden', 'true'), 'skipped', 'skipped'],
-        ['aria-hidden="TRUE"', node => node.setAttribute('aria-hidden', 'TRUE'), 'unsupported', 'sent'],
+        ['aria-hidden="TRUE"', node => node.setAttribute('aria-hidden', 'TRUE'), 'skipped', 'skipped'],
         ['display', style({ display: 'none' }), 'skipped', 'skipped'],
         ['opacity', style({ opacity: '0' }), 'skipped', 'skipped'],
-        ['content-visibility', style({ contentVisibility: 'hidden' }), 'unsupported', 'sent'],
+        ['content-visibility', style({ contentVisibility: 'hidden' }), 'skipped', 'skipped'],
+        ['content-visibility on a table row', style({ contentVisibility: 'hidden', display: 'table-row' }), 'sent', 'sent'],
         ['empty inset', style({ clipPath: 'inset(50%)' }), 'skipped', 'skipped'],
         ['rounded inset', style({ clipPath: 'inset(0px round 8px)' }), 'unsupported', 'sent'],
         ['circle', style({ clipPath: 'circle(0px at 50% 50%)' }), 'unsupported', 'sent'],
         ['visibility: hidden', style({ visibility: 'hidden' }), 'skipped', 'skipped'],
-        ['visibility: collapse', style({ visibility: 'collapse' }), 'unsupported', 'unsupported'],
-        ['font-size', style({ fontSize: '0px' }), 'unsupported', 'unsupported'],
+        ['visibility: collapse', style({ visibility: 'collapse' }), 'skipped', 'skipped'],
+        ['font-size', style({ fontSize: '0px' }), 'skipped', 'skipped'],
       ]) {
         assert.equal(outcome('self', hide), self, `${label} on the paragraph`);
         assert.equal(outcome('ancestor', hide), ancestor, `${label} on an ancestor`);
@@ -1022,6 +1024,94 @@ exports.tests = [
       assert.equal(outcome('ancestor', style({ visibility: 'hidden' }), reshow), 'skipped');
       assert.equal(outcome('ancestor', style({ visibility: 'collapse' }), reshow), 'sent');
       assert.equal(outcome('ancestor', style({ fontSize: '0px' }), reshow), 'sent');
+    },
+  },
+  {
+    name: 'prose mixed with hidden text stays rejected while text an ineffective style leaves visible is sent',
+    fn() {
+      for (const [label, computedStyle, unsupported] of [
+        ['visibility: collapse', { visibility: 'collapse' }, 1],
+        ['font-size: 0', { fontSize: '0px' }, 1],
+        ['effective content-visibility', { contentVisibility: 'hidden', display: 'inline-block' }, 1],
+        ['ineffective content-visibility', { contentVisibility: 'hidden', display: 'inline' }, 0],
+      ]) {
+        const { document, element, text } = createTestDocument();
+        const styled = element('em', text('styled words'));
+        styled.computedStyle = computedStyle;
+        const own = element('p', element('em', text('Only styled words.')));
+        own.childNodes[0].computedStyle = computedStyle;
+        const root = element('div', element('p', text('Visible prose with '), styled, text('.')), own);
+        document.body.appendChild(root);
+        const { session } = createActiveInlineTranslationState();
+        scan(root, { session });
+        assert.equal(session.takeBatch().length, unsupported ? 0 : 2, label);
+        assert.equal(session.progress().counts.unsupported, unsupported, label);
+        assert.deepEqual(session.outbox.map(item => item.localRejection),
+          unsupported ? [{ reason: 'hidden_content', tag: 'EM' }] : [], label);
+      }
+    },
+  },
+  {
+    name: 'a queued paragraph hidden before submission is not sent and registers again once shown',
+    fn() {
+      for (const computedStyle of [{ contentVisibility: 'hidden' }, { visibility: 'collapse' }, { fontSize: '0px' }]) {
+        const label = JSON.stringify(computedStyle);
+        const { document, element, text } = createTestDocument();
+        const section = element('section', element('p', text('Expandable prose.')));
+        const root = element('div', section);
+        document.body.appendChild(root);
+        const f = scannerFixture(root);
+        f.session.selectRoot(root, f.viewport.isEligibleElement);
+        const idle = f.session.progress();
+        try {
+          f.viewport.start(root);
+          assert.equal(f.session.progress().counts.pending, 1, label);
+          section.computedStyle = computedStyle;
+          assert.deepEqual(f.session.takeBatch(), [], label);
+          f.viewport.rescan();
+          f.advance();
+          assert.deepEqual(f.session.progress(), idle, label);
+          assert.deepEqual(f.session.outbox, [], label);
+          section.computedStyle = {};
+          f.viewport.rescan();
+          f.advance();
+          assert.deepEqual(f.session.takeBatch().map(record => record.template), ['Expandable prose.'], label);
+        } finally { f.viewport.stop(); }
+      }
+    },
+  },
+  {
+    name: 'a translation hidden through a restart waits for Original text and is reused once shown',
+    fn() {
+      for (const computedStyle of [{ contentVisibility: 'hidden' }, { visibility: 'collapse' }, { fontSize: '0px' }]) {
+        const label = JSON.stringify(computedStyle);
+        const { document, element, text } = createTestDocument();
+        const paragraph = element('p', text('Expandable prose.'));
+        const section = element('section', paragraph);
+        const root = element('div', section);
+        document.body.appendChild(root);
+        const { session } = createActiveInlineTranslationState();
+        scan(root, { session });
+        const batch = session.takeBatch();
+        session.settle(batch, { ok: true, results: [{ id: batch[0].id, disposition: 'apply', template: '펼치는 글입니다.' }] });
+        session.stop();
+        section.computedStyle = computedStyle;
+        session.begin({});
+        scan(root, { session });
+        assert.deepEqual(session.takeBatch(), [], label);
+        section.computedStyle = {};
+        scan(root, { session });
+        assert.deepEqual(session.takeBatch(), [], label);
+        assert.equal(session.progress().counts.translated, 1, label);
+        section.computedStyle = computedStyle;
+        session.restore();
+        assert.equal(session.pendingRestoreCount, 1, label);
+        assert.equal(paragraph.textContent, '펼치는 글입니다.', label);
+        section.computedStyle = {};
+        session.restore();
+        assert.equal(session.pendingRestoreCount, 0, label);
+        assert.equal(paragraph.textContent, 'Expandable prose.', label);
+      }
     },
   },
   {

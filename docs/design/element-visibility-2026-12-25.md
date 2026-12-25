@@ -19,7 +19,7 @@
 | `visibility: hidden`, `opacity: 0`, `inset(50%)`, 편집 영역의 글과 그 안의 `contenteditable="false"` 섬 | 의도대로 건너뜀 |
 | `content-visibility: auto`, 조상의 모서리 장식 | 전송 배치에 들어감 |
 
-`content-visibility: hidden`은 `inline`, `contents`, 표의 행에서 효과가 없었고 `inline-block`과 표의 셀에서는 효과가 있었다. 이것도 같은 Chrome에서 측정했다.
+`content-visibility: hidden`은 `inline`, `contents`, 표의 행에서 효과가 없었고 `inline-block`과 표의 셀에서는 효과가 있었다. 이것도 같은 Chrome에서 측정했다. #203에서 다른 박스까지 넓혀 [다시 측정했다](#content-visibility가-효과를-내는-박스).
 
 ## 합의한 설계
 
@@ -38,26 +38,43 @@ codec이 두 판정을 소유한다. 페이지용 스크립트 목록은 여러 
 
 ## 티켓별 동작
 
-#202는 판정을 옮기기만 하고 독자가 보는 동작을 바꾸지 않는다. 단계마다 다른 조건은 codec의 `STAGE_GAPS` 표에 남긴다. 표에서 항목을 지우면 그 단계가 공통 판정을 따른다.
+#202는 판정을 옮기기만 하고 독자가 보는 동작을 바꾸지 않았다. 단계마다 다른 조건은 codec의 `STAGE_GAPS` 표에 남긴다. 표에서 항목을 지우면 그 단계가 공통 판정을 따른다. #203 뒤에 남은 항목은 다음과 같다.
 
-| 단계 | #202에서 아직 인식하지 않는 상태 |
+| 단계 | 아직 인식하지 않는 상태 |
 | --- | --- |
-| 탐색 | `content-visibility: hidden`, `visibility: collapse`, `font-size: 0`, 대문자가 섞인 `aria-hidden` 값 |
-| 루트 선택 | 완전히 비는 `inset`, `font-size: 0` |
+| 탐색 | 없음 |
+| 루트 선택 | 완전히 비는 `inset` |
 | 구조 검사 | 없음 |
 | 복원할 문단의 조상 | 완전히 비는 `inset` |
 
-표에 담지 않은 차이도 있다. 탐색과 루트 선택은 조상마다 직접 든 글의 숨김을 물어 `visibility: hidden`인 조상에서 멈춘다. 모든 단계의 `content-visibility: hidden` 판정은 실제 효과를 확인하지 않는다. 구조 검사는 `none`이 아닌 `clip-path`를 모두 거절한다.
+표에 담지 않은 차이도 있다. 탐색은 `visibility: hidden`인 조상에서 멈추고, 루트 선택은 `visibility`가 `hidden`이나 `collapse`인 조상에서 멈춘다. 구조 검사는 `none`이 아닌 `clip-path`를 모두 거절한다.
+
+루트 선택은 `font-size`를 묻지 않는다. 의도한 차이다. 컨테이너는 배치를 위해 `font-size: 0`을 쓰고 그 안의 문단은 크기를 되돌리므로, 글이 보이는지는 문단마다 판단한다.
 
 | 티켓 | 바뀌는 동작 |
 | --- | --- |
-| #203 | 통째로 숨겨진 문단을 방식과 관계없이 요청과 집계에서 제외한다. `content-visibility: hidden`은 효과가 있을 때만 숨김으로 본다. |
+| #203 | 통째로 숨겨진 문단을 방식과 관계없이 요청과 집계에서 제외한다. `content-visibility: hidden`은 효과가 있을 때만 숨김으로 본다. 탐색은 글을 직접 담은 요소에만 직접 든 글의 숨김을 물으므로, `visibility: collapse`나 `font-size: 0`인 조상 안에서 다시 보이는 문단은 계속 번역한다. 대문자가 섞인 `aria-hidden` 값도 모든 단계가 숨김으로 본다. |
 | #204 | `visibility: hidden`인 조상 안에서 다시 보이는 문단을 번역한다. 탐색이 숨은 하위 트리의 안쪽도 살피고, 루트 선택도 후보 자신의 `visibility`를 기준으로 삼는다. |
 | #205 | `inset`이 일부라도 남기는 문단을 번역한다. |
+
+### `content-visibility`가 효과를 내는 박스
+
+#203에서 Chrome 160 헤드리스로 **측정했다**. 같은 요소에 `content-visibility`를 `visible`과 `hidden`으로 준 뒤 글이 실제로 그려진 픽셀을 비교했다. `table-caption`에서는 `checkVisibility()`가 보인다고 답했지만 글이 그려지지 않아 픽셀을 기준으로 삼았다.
+
+| 계산된 `display` | 결과 |
+| --- | --- |
+| `block`, `inline-block`, `flow-root`, `list-item`, `flow-root list-item`, `inline flow-root list-item`, `flex`, `inline-flex`, `grid`, `inline-grid`, `table-cell`, `table-caption`, `block ruby`, `math`, `block math`, `-webkit-box`, `-webkit-inline-box` | 숨김 |
+| `inline`, `inline list-item`, `contents`, `table`, `inline-table`, `table-row-group`, `table-header-group`, `table-footer-group`, `table-row`, `ruby`, `ruby-text` | 효과 없음 |
+| `table-column`, `table-column-group` | 스타일과 관계없이 글이 그려지지 않음 |
+
+`fieldset`, `button`과 바깥 `svg`는 계산된 `display`가 효과 없는 값이어도 숨겨졌다. `contents`만 예외다. `display`가 `contents`인 `fieldset`과 `button`은 글을 그대로 보였고, 바깥 `svg`는 계산값이 `none`이 되었다. `html`과 `body`에서는 효과가 있었다. `svg` 안쪽의 `g`, `text`, `foreignObject`에서는 효과가 없었지만, 탐색이 `svg`를 제외하므로 따로 다루지 않는다.
+
+codec은 효과가 없다고 측정한 값만 목록으로 두고, 목록에 없는 값은 숨김으로 본다. 모르는 박스의 글을 요청에 넣지 않기 위해서다. 다른 Chrome 버전에서는 측정하지 않았다.
 
 ## 가정과 한계
 
 - `circle(0)`이 문단 자체에 있을 때의 거절과, `visibility: collapse`나 `font-size: 0`인 조상 안에서 다시 보이는 문단이 번역된다는 점은 설계할 때 코드로만 확인했다. #202에서 테스트용 DOM으로 고정했다.
+- 접힌 표 행(`visibility: collapse`인 `tr`)에서는 칸을 `visibility: visible`로 되돌려도 글이 그려지지 않는 것을 Chrome 160에서 확인했다. 계산값만으로는 다시 보이는 글과 구별되지 않아 그 칸 안의 문단은 #203 전과 같이 번역 대상으로 남는다.
 - 실제 웹페이지에서 각 사례가 얼마나 나오는지는 측정하지 않았다.
 - 큰 숨은 메뉴가 있는 페이지의 탐색 비용은 측정하지 않았다. #204에서 측정하고, 눈에 띄게 나빠지면 숨은 하위 트리의 안쪽을 살피는 결정을 다시 검토한다.
 - 스타일시트만 바뀌면 다음 스크롤, 크기 변경이나 관찰되는 DOM 변경 때 발견한다.

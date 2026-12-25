@@ -134,7 +134,7 @@
       const readStyle = node => getInlineStyle(node, reads);
       return (
         inlineBlockCodec.hidesSubtree(el, readStyle, 'discovery') ||
-        inlineBlockCodec.hidesDirectText(el, readStyle, 'discovery') ||
+        style.visibility === 'hidden' ||
         (tinyClippedBox && candidate && !escapesOverflowClip(el, candidate, reads))
       );
     }
@@ -221,7 +221,7 @@
       for (let element = parent; element; element = element.parentElement) {
         if (isInlineTranslationExcludedElement(element) || isElementHidden(element, parent, reads)) return false;
       }
-      return true;
+      return !inlineBlockCodec.hidesDirectText(parent, node => getInlineStyle(node, reads));
     }
 
     function isGitHubIssueUiRow(block) {
