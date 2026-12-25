@@ -214,8 +214,7 @@ function isExcludedElement(node, readStyle) {
   if (inlineBlockCodec.isEffectivelyEditable(node)) return true;
   if (hasAttribute(node, 'onclick')) return true;
   try {
-    return inlineBlockCodec.hidesSubtree(node, readStyle) ||
-      inlineBlockCodec.hasHiddenVisibility(node, readStyle);
+    return inlineBlockCodec.hidesSubtree(node, readStyle);
   } catch {
     return true;
   }
@@ -226,7 +225,7 @@ function isEligibleRoot(node, readStyle) {
   for (let current = node; current; current = current.parentElement) {
     if (isExcludedElement(current, readStyle)) return false;
   }
-  return true;
+  return !inlineBlockCodec.hasHiddenVisibility(node, readStyle);
 }
 
 function pickArticleRoot() {

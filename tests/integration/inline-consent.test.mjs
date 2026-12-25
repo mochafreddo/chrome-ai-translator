@@ -103,6 +103,8 @@ async function main() {
       '<p style="visibility:collapse">Concealed prose in a collapsed paragraph.</p>',
       '<p style="font-size:0">Concealed prose in a zero-size paragraph.</p>',
       '<div style="visibility:collapse"><p style="visibility:visible">Shown prose under a collapsed ancestor.</p></div>',
+      '<div style="visibility:hidden"><p>Concealed prose beside prose shown again.</p>' +
+        '<p style="visibility:visible">Shown prose under a hidden ancestor.</p></div>',
       '<div style="font-size:0"><p style="font-size:16px">Shown prose under a zero-size ancestor.</p></div>',
       '<table><tr style="content-visibility:hidden"><td>Shown prose in an unaffected table row.</td></tr></table>',
       '<p>Shown prose with <em style="content-visibility:hidden">unaffected inline words</em>.</p>',
@@ -196,7 +198,7 @@ async function main() {
   assert.ok(!submitted.some(text => text.includes('A fully clipped paragraph')), 'Fully clipped prose was not submitted');
   console.log('PASS inline consent - fully clipped prose stays out of requests');
   assert.deepEqual(submitted.filter(text => text.includes('Concealed prose')), [], 'Hidden prose was not submitted');
-  for (const text of ['under a collapsed ancestor', 'under a zero-size ancestor', 'in an unaffected table row', 'with ']) {
+  for (const text of ['under a hidden ancestor', 'under a collapsed ancestor', 'under a zero-size ancestor', 'in an unaffected table row', 'with ']) {
     assert.ok(submitted.some(template => template.includes('Shown prose ' + text)), 'Submitted: Shown prose ' + text);
   }
   console.log('PASS inline consent - each hidden state stays out of requests beside prose that remains visible');
