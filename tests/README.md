@@ -111,7 +111,7 @@ Use deterministic request adapters, fake Chrome interfaces, and local DOM fixtur
 | `dom-tree` | Independent test-only DOM capture and exact node/text/child-order comparison; the self-contained helper also runs through browser evaluation |
 | `evaluation-execution` | Shared comparison execution through deterministic adapters and the real budget: reservation evidence before transport, settlement, frozen-budget admission, interruption, and cleanup |
 | `local-browser-checks` | Every browser check is listed or excluded with a reason, and the runner reports failing and hanging checks without skipping the rest |
-| `inline-restore-property` | Every block of up to 100 nodes that the `inline-block` suite admits is restored to its original nodes while any one of its elements is hidden by `hidden`, `aria-hidden` or `display: none`; answers keep the source text and order, and page edits after apply are outside it |
+| `inline-restore-property` | Every block that the `inline-block` suite admits is restored to its original nodes while any one of its elements is hidden by `hidden`, `aria-hidden` or `display: none`; answers keep the source text and order, and page edits after apply are outside it |
 | `inline-translation-session` | Admission, batches, settlement, accounting, cache, stop/restore, progress, and diagnostic outbox |
 | `inline-translation-operation` | Start/Stop/Original text wiring, transport, late settlement, feedback, and subsequent admission |
 | `inline-request-flow` | Session admission through worker messages and fake fetch: wire fields, quoted-prose repair, source validation, distinct admission costs, application, restoration, and cache reuse |
@@ -146,7 +146,7 @@ The toolbar check [action-click.test.mjs](integration/action-click.test.mjs) ope
 
 The [content-readiness check](integration/content-readiness.test.mjs) uses a local page to verify that the content script answers after the first toolbar injection and a repeated action, then saves the all-pages choice through Options and checks readiness and button mounting on a newly opened page. It observes Chrome DevTools Protocol network events and fails if any request reaches either model service. The check does not use an API key. Approve the all-sites permission prompt in that check's headed disposable browser if Chrome displays it.
 
-`npm run test:integration:local` runs the `LOCAL_CHECKS` list in [run-local-checks.mjs](integration/run-local-checks.mjs), prints one line per check with the full output of a failing one, and exits nonzero if any check failed. It continues through every check and stops one that runs past three minutes; that check's disposable browser can then stay open. Add a new `*.test.mjs` to that list, or to `EXCLUDED_CHECKS` with the reason it cannot run there; the `local-browser-checks` unit suite fails until it is in one of them.
+`npm run test:integration:local` runs the `LOCAL_CHECKS` list in [run-local-checks.mjs](integration/run-local-checks.mjs), prints one line per check with the full output of a failing one, and exits nonzero if any check failed. It continues through every check and stops one that runs past three minutes; that check's disposable browser can then stay open. A check that opens a public address must answer every request for it locally, the favicon included. Add a new `*.test.mjs` to that list, or to `EXCLUDED_CHECKS` with the reason it cannot run there; the `local-browser-checks` unit suite fails until it is in one of them.
 
 Each check also has its own script:
 

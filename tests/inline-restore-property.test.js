@@ -1,56 +1,56 @@
 const assert = require('node:assert/strict');
 const codec = require('../extension/inline-block.js');
+const { captureDomTree } = require('./dom-tree.js');
 const { tests: codecTests } = require('./inline-block.test.js');
 
-const MAX_NODES = 100;
-
 function setAttribute(node, name, value) {
-  if (node.hasAttribute(name)) return null;
+  const previous = node.getAttribute(name);
   node.setAttribute(name, value);
-  return () => node.attributes.delete(name);
+  return () => {
+    if (previous == null) node.attributes.delete(name);
+    else node.setAttribute(name, previous);
+  };
 }
 
 const HIDINGS = {
   hidden: (node) => setAttribute(node, 'hidden', ''),
   'aria-hidden': (node) => setAttribute(node, 'aria-hidden', 'true'),
   'display: none': (node) => {
-    if (Object.getOwnPropertyDescriptor(node, 'computedStyle')?.get) return null;
-    const { computedStyle } = node;
-    node.computedStyle = { ...computedStyle, display: 'none' };
-    return () => { node.computedStyle = computedStyle; };
+    const previous = Object.getOwnPropertyDescriptor(node, 'computedStyle');
+    Object.defineProperty(node, 'computedStyle', {
+      configurable: true, writable: true, enumerable: true, value: { ...node.computedStyle, display: 'none' },
+    });
+    return () => {
+      delete node.computedStyle;
+      if (previous) Object.defineProperty(node, 'computedStyle', previous);
+    };
   },
 };
 
-function nodesIn(block) {
+function elementsIn(block) {
   const nodes = [block];
-  for (let index = 0; index < nodes.length && nodes.length <= MAX_NODES; index += 1) {
-    nodes.push(...nodes[index].childNodes);
-  }
-  return nodes;
+  for (const node of nodes) nodes.push(...node.childNodes);
+  return nodes.filter((node) => node.nodeType === 1);
 }
 
-const captureGraph = (block) => nodesIn(block).flatMap((node) => [node, node.nodeValue, node.childNodes.length]);
-const sameGraph = (left, right) => left.length === right.length &&
-  left.every((item, index) => item === right[index]);
-
 function probe(serializeBlock, block, counts, failures) {
-  const nodes = nodesIn(block);
-  if (nodes.length > MAX_NODES) return;
-  const elements = nodes.filter((node) => node.nodeType === 1);
-  for (const [hiding, hide] of Object.entries(HIDINGS)) {
-    for (const node of elements) {
-      const { ok, snapshot, template } = serializeBlock(block);
-      if (!ok) return;
-      const original = captureGraph(block);
-      if (!codec.applyTranslatedTemplate(snapshot, template).ok) return;
+  if (!serializeBlock(block).ok) return;
+  for (const node of elementsIn(block)) {
+    for (const [hiding, hide] of Object.entries(HIDINGS)) {
+      const place = `${hiding} on ${node === block ? 'the block' : node.tagName} in ${block.tagName}`;
+      const original = captureDomTree(block);
+      const { snapshot, template } = serializeBlock(block);
+      const applied = codec.applyTranslatedTemplate(snapshot, template);
+      if (!applied.ok) {
+        failures.add(`${place}: not applied, ${applied.errorCode}`);
+        return;
+      }
       const show = hide(node);
-      const result = codec.restoreBlock(snapshot);
-      show?.();
-      if (!show) continue;
-      counts[hiding] += 1;
-      if (!result.ok || !sameGraph(captureGraph(block), original)) {
-        failures.add(`${hiding} on ${node === block ? 'the block' : node.tagName} in ${block.tagName}`);
-        codec.restoreBlock(snapshot);
+      try {
+        counts[hiding] += 1;
+        if (!codec.restoreBlock(snapshot).ok || !original.matches()) failures.add(place);
+      } finally {
+        show();
       }
     }
   }

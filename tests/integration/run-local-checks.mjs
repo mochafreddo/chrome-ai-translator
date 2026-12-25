@@ -41,19 +41,23 @@ function runCheck([file, ...args], dir, timeoutMs) {
   return new Promise((resolve) => {
     const started = Date.now();
     const output = [];
-    let timedOut = false;
+    let failure = '';
     const child = spawn(process.execPath, [join(dir, file), ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
     const timer = setTimeout(() => {
-      timedOut = true;
+      failure = 'timed out';
       child.kill('SIGKILL');
+      // A process the check started can hold these open and keep the check from closing.
+      child.stdout.destroy();
+      child.stderr.destroy();
     }, timeoutMs);
     child.stdout.on('data', (chunk) => output.push(chunk));
     child.stderr.on('data', (chunk) => output.push(chunk));
+    child.on('error', (error) => { failure ||= error.message; });
     child.on('close', (code, signal) => {
       clearTimeout(timer);
       resolve({
-        ok: code === 0,
-        reason: timedOut ? 'timed out' : signal || `exit ${code}`,
+        ok: code === 0 && !failure,
+        reason: failure || signal || `exit ${code}`,
         seconds: Math.round((Date.now() - started) / 1000),
         output: Buffer.concat(output).toString(),
       });
