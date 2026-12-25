@@ -156,12 +156,21 @@
       return textNode.parentElement ? getInlineElementRect(textNode.parentElement, reads) : null;
     }
 
-    function getAncestorOverflowClip(parent, reads, viewport) {
+    function getAncestorClip(parent, reads, viewport) {
       const { documentElement, body, scrollingElement } = platform.document;
       let clip = null;
       for (let el = parent; el; el = el.parentElement) {
         if (!(el instanceof platform.HTMLElement)) continue;
         const style = getInlineStyle(el, reads);
+        const inset = inlineBlockCodec.getPartialInset(style);
+        if (inset) {
+          const rect = getInlineElementRect(el, reads);
+          clip ??= { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
+          clip.left = Math.max(clip.left, rect.left + rect.width * inset.left / 100);
+          clip.right = Math.min(clip.right, rect.right - rect.width * inset.right / 100);
+          clip.top = Math.max(clip.top, rect.top + rect.height * inset.top / 100);
+          clip.bottom = Math.min(clip.bottom, rect.bottom - rect.height * inset.bottom / 100);
+        }
         const overflowX = style.overflowX || style.overflow;
         const overflowY = style.overflowY || style.overflow;
         const rootStyle = viewport && el === body ? getInlineStyle(documentElement, reads) : null;
@@ -256,7 +265,7 @@
 
     function isVisibleCandidate(textNode, reads, viewport = null) {
       if (!isEligibleElement(textNode?.parentElement, reads)) return false;
-      const clip = getAncestorOverflowClip(textNode.parentElement, reads, viewport);
+      const clip = getAncestorClip(textNode.parentElement, reads, viewport);
       if (clip) return hasVisibleTextFragment(textNode, clip, viewport);
       return !viewport || isInlineRectInViewport(getInlineTextNodeRect(textNode, reads), viewport);
     }

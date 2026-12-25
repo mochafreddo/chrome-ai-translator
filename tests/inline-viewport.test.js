@@ -13,7 +13,14 @@ function createActiveInlineTranslationState() {
 function platformFor(root) {
   const document = root.ownerDocument;
   document.documentElement = { clientWidth: 0, clientHeight: 0 };
-  document.createRange = () => { throw new Error('range unavailable'); };
+  document.createRange = () => {
+    let rect;
+    return {
+      selectNodeContents(node) { rect = root.constructor.prototype.getBoundingClientRect.call(node.parentElement); },
+      getBoundingClientRect: () => rect,
+      getClientRects: () => [rect],
+    };
+  };
   return {
     document, HTMLElement: root.constructor,
     window: {

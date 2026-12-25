@@ -107,6 +107,8 @@ async function main() {
         '<p style="visibility:visible">Shown prose under a hidden ancestor.</p></div>',
       '<div style="visibility:hidden"><div style="clip-path:circle(0)"><p style="visibility:visible">Concealed prose clipped to a point.</p></div></div>',
       '<div style="clip-path:polygon(0 0)"><div style="visibility:hidden"><p style="visibility:visible">Concealed prose in an empty polygon.</p></div></div>',
+      '<p style="width:600px;clip-path:inset(0 0 0 90%)">Concealed prose clipped past its end.</p>',
+      '<section style="width:600px;clip-path:inset(0 0 0 90%)"><p>Concealed prose beside a partial clip.</p></section>',
       '<div style="clip-path:polygon(0 0,100% 0,100% 100%,0 100%)"><p>Shown prose in a decorative polygon.</p></div>',
       '<div style="font-size:0"><p style="font-size:16px">Shown prose under a zero-size ancestor.</p></div>',
       '<table><tr style="content-visibility:hidden"><td>Shown prose in an unaffected table row.</td></tr></table>',

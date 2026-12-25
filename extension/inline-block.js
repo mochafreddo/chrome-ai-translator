@@ -474,17 +474,26 @@
     return Boolean(clip) && clip !== 'auto' && !/^rect\(auto(?:,\s*auto){3}\)$/.test(clip);
   }
 
-  function judgeInsetClip(clipPath) {
+  function parseInsetSides(clipPath) {
     const inset = /^inset\(([^()]*)\)(?: border-box)?$/.exec(clipPath)?.[1];
-    if (!inset) return 'unknown';
+    if (!inset) return null;
     const sides = inset.split(' round ')[0].trim().split(/\s+/);
-    if (sides.length > 4 || !sides.every(side => /^(?:-?\d*\.?\d+%|0(?:px)?)$/.test(side))) {
-      return 'unknown';
-    }
+    if (sides.length > 4 || !sides.every(side => /^(?:-?\d*\.?\d+%|0(?:px)?)$/.test(side))) return null;
     const [top, right = top, bottom = top, left = right] = sides.map(Number.parseFloat);
-    if (top + bottom >= 100 || left + right >= 100) return 'empty';
+    return { top, right, bottom, left };
+  }
+
+  function judgeInsetClip(clipPath) {
+    const sides = parseInsetSides(clipPath);
+    if (!sides) return 'unknown';
+    if (sides.top + sides.bottom >= 100 || sides.left + sides.right >= 100) return 'empty';
     // A negative side can leave an area that lies wholly outside the box.
-    return [top, right, bottom, left].every(side => side < 100) ? 'partial' : 'unknown';
+    return Object.values(sides).every(side => side < 100) ? 'partial' : 'unknown';
+  }
+
+  function getPartialInset(style) {
+    if (style.display === 'contents' || judgeInsetClip(style.clipPath) !== 'partial') return null;
+    return parseInsetSides(style.clipPath);
   }
 
   function hasUnknownClip(node, readStyle) {
@@ -1658,6 +1667,7 @@
     MAX_STRUCTURE_NODES,
     applyTranslatedTemplate,
     createStyleReader,
+    getPartialInset,
     hasHiddenVisibility,
     hasUnknownClip,
     hidesDirectText,
