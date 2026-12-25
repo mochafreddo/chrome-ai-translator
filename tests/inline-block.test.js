@@ -2794,6 +2794,56 @@ exports.tests = [
     },
   },
   {
+    name: 'hiding content kept as one unit defers Original text until it shows again',
+    fn() {
+      for (const [tag, href] of [['code'], ['a', '/api']]) {
+        for (const place of ['unit', 'block']) {
+          for (const concealed of [{ visibility: 'hidden' }, { visibility: 'collapse' }, { fontSize: '0px' }]) {
+            const label = `${JSON.stringify(concealed)} on the ${place} with ${tag}`;
+            const { document, element, text } = createTestDocument();
+            const unit = element(tag, element('span', text('GPT-5.5')));
+            if (href) unit.setAttribute('href', href);
+            const block = element('p', element('em', text('Read')), text(' '), unit);
+            document.body.appendChild(block);
+            const serialized = codec.serializeBlock(block);
+            assert.equal(serialized.ok, true, label);
+            const translated = serialized.template.replace('Read', '읽기');
+            assert.equal(codec.applyTranslatedTemplate(serialized.snapshot, translated).ok, true, label);
+            const target = place === 'unit' ? unit : block;
+            target.computedStyle = concealed;
+            assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: false, errorCode: 'restore_hidden' }, label);
+            target.computedStyle = {};
+            assert.deepEqual(codec.restoreBlock(serialized.snapshot), { ok: true }, label);
+            assert.equal(block.textContent, 'Read GPT-5.5', label);
+          }
+        }
+      }
+    },
+  },
+  {
+    name: 'a dropped emphasis that empties a concealing element is refused and the original kept',
+    fn() {
+      for (const nested of [false, true]) {
+        const { document, element, text } = createTestDocument();
+        const shown = element('em', text('these instructions'));
+        shown.computedStyle = { visibility: 'visible' };
+        const concealing = element('span', nested ? element('b', shown) : shown);
+        concealing.computedStyle = { visibility: 'hidden' };
+        const block = element('p', text('Read '), concealing);
+        document.body.appendChild(block);
+        const serialized = codec.serializeBlock(block);
+        assert.equal(serialized.ok, true);
+        const emphasis = serialized.template.match(/⟦[^⟧]*⟧these instructions⟦[^⟧]*⟧/);
+        assert.ok(emphasis, serialized.template);
+        const translated = serialized.template.replace(emphasis[0], '').replace('Read ', '이 안내를 읽으세요 ');
+        assert.deepEqual(codec.applyTranslatedTemplate(serialized.snapshot, translated),
+          { ok: false, errorCode: 'apply_failed' }, translated);
+        assert.equal(block.textContent, 'Read these instructions');
+        assert.equal(codec.serializeBlock(block).ok, true);
+      }
+    },
+  },
+  {
     name: 'a translation that would land in a concealing element is refused and the original kept',
     fn() {
       const reshow = { visibility: 'visible', fontSize: '16px' };

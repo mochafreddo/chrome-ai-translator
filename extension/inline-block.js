@@ -1600,8 +1600,11 @@
   // A concealing element shows only what its reset children hold. Text a translation moves
   // out of them would disappear and leave a block that cannot be restored.
   function concealsMovedText(snapshot, plan) {
-    const moved = snapshot.originalContainers.some(({ node, children }) =>
-      holdsDirectText(children) !== holdsDirectText(getChildNodes(node)));
+    const holdsText = children => children.some(child => normalizeVisibleLabel(child.textContent));
+    const moved = snapshot.originalContainers.some(({ node, children }) => {
+      const current = getChildNodes(node);
+      return holdsDirectText(children) !== holdsDirectText(current) || holdsText(children) !== holdsText(current);
+    });
     if (!moved) return false;
     const readStyle = createStyleReader();
     return [snapshot.proseContainer, ...plan.containerPlans.map(({ node }) => node)]
@@ -1673,16 +1676,12 @@
       if (hidesSubtree(ancestor, readStyle)) return validationError('restore_hidden');
     }
     if (!matchesSupportedClassification(snapshot, true)) {
-      for (const { atomKind, node } of snapshot.entries.values()) {
-        if (node.nodeType === 1 && atomKind !== 'button' && !snapshot.opaqueAtomNodes.has(node) &&
-            isNodeWithinBlock(node, block) && isHiddenForRestoration(node)) {
-          return validationError('restore_hidden');
-        }
-      }
-      if (snapshot.wrappers.some(wrapper => isHiddenForRestoration(wrapper))) {
-        return validationError('restore_hidden');
-      }
-      return validationError('block_changed');
+      const entries = Array.from(snapshot.entries.values()).filter(({ atomKind, node }) =>
+        node.nodeType === 1 && atomKind !== 'button' && !snapshot.opaqueAtomNodes.has(node) &&
+        isNodeWithinBlock(node, block)).map(({ node }) => node);
+      const hidden = hidesDirectText(block, readStyle) || [...entries, ...snapshot.wrappers]
+        .some(node => isHiddenForRestoration(node) || hidesDirectText(node, readStyle));
+      return validationError(hidden ? 'restore_hidden' : 'block_changed');
     }
     try {
       restoreOriginalGraph(snapshot);
