@@ -120,8 +120,8 @@
   function indexResponsiveLabels(operation, record) {
     const { snapshot } = record;
     for (const { hidden, visible } of snapshot.responsiveLabels) {
-      operation.responsiveByLabel.set(hidden, { record, snapshot, wasHidden: true });
-      operation.responsiveByLabel.set(visible, { record, snapshot, wasHidden: false });
+      operation.responsiveByLabel.set(hidden, { record, snapshot, wasHidden: true, counterpart: visible });
+      operation.responsiveByLabel.set(visible, { record, snapshot, wasHidden: false, counterpart: hidden });
     }
   }
 
@@ -917,10 +917,12 @@
         operation.deferredTranslations.delete(blockElement);
         return admitBlock(operation, blockElement, revisitInitialRejections, readStyle);
       },
-      observeResponsiveLabel(node, display) {
+      observeResponsiveLabel(node, display, readStyle) {
         const label = operation.responsiveByLabel.get(node);
         if (!label || label.wasHidden === (display === 'none')) return;
-        const { record, snapshot } = label;
+        const { record, snapshot, counterpart } = label;
+        // The reader sees no change until the label that takes over is visible.
+        if (display === 'none' && inlineBlockCodec.hasHiddenVisibility(counterpart, readStyle)) return;
         if (isTranslatedState(record.state) && record.snapshot === snapshot &&
             operation.byBlock.get(record.blockElement) === record) record.responsiveChanged = true;
       },

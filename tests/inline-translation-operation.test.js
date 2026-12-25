@@ -1774,8 +1774,9 @@ exports.tests.push(...[false, true].map(restart => ({
     assert.equal(short.textContent, 'Read this guide');
     assert.equal(long.textContent, 'Read the full instructions');
   },
-})), {
-  name: 'a responsive block hidden with its page region keeps its translation status until it shows again',
+})), ...[false, true].map(reset => ({
+  name: `a responsive block hidden with its page region keeps its translation status until it shows again${
+    reset ? ' when its label resets visibility' : ''}`,
   async fn() {
     const f = createOperationFixture();
     const label = (className, value) => {
@@ -1795,7 +1796,7 @@ exports.tests.push(...[false, true].map(restart => ({
     f.document.body.replaceChildren(region);
     const layout = async (visibility, mobile) => {
       region.computedStyle = { visibility };
-      short.computedStyle = { display: mobile ? 'inline' : 'none' };
+      short.computedStyle = { display: mobile ? 'inline' : 'none', ...(reset && { visibility: 'visible' }) };
       long.computedStyle = { display: mobile ? 'none' : 'inline' };
       f.viewportEvent('resize');
       f.advance();
@@ -1817,7 +1818,7 @@ exports.tests.push(...[false, true].map(restart => ({
     assert.equal(f.pending.length, 2);
     assert.ok(f.pending[1].message.records[0].template.includes('Read the full instructions'));
   },
-}, {
+})), {
   name: 'sends displayed uppercase headings while keeping code context protected',
   async fn() {
     const f = createOperationFixture();

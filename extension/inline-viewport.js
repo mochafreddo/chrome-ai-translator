@@ -318,7 +318,9 @@
           (inlineBlockCodec.isEffectivelyEditable(node) || isElementHidden(node, null, reads));
         const style = reads.styles.get(node);
         const concealsText = inlineBlockCodec.hasHiddenVisibility(node, () => style);
-        if (style && !concealsText) session.observeResponsiveLabel?.(node, style.display);
+        if (style && !concealsText) {
+          session.observeResponsiveLabel?.(node, style.display, label => getInlineStyle(label, reads));
+        }
         if (skipSubtree) {
           if (!withoutProse.size) continue;
           const block = findInlineSemanticBlock(node, root);
