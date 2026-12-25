@@ -110,6 +110,7 @@ module.exports = {
         const started = Date.now();
         await runChecks([['passes.mjs']], { dir, timeoutMs: 1500, log: (line) => lines.push(line) });
         assert.ok(Date.now() - started < 8000, 'the driver held the checks back');
+        assert.match(lines.join('\n'), /--version failed: SIGKILL$/m);
         assert.match(lines.join('\n'), /^PASS passes\.mjs /m);
         assert.doesNotMatch(lines.join('\n'), /driver-text/);
       });
