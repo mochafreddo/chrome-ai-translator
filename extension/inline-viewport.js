@@ -227,18 +227,16 @@
     function isEligibleElement(parent, reads) {
       if (!parent || inlineBlockCodec.isInsideEditor(parent, root)) return false;
       const readStyle = node => getInlineStyle(node, reads);
-      const block = findInlineSemanticBlock(parent, root);
-      let aboveBlock = false;
+      if (inlineBlockCodec.hidesDirectText(parent, readStyle)) return false;
       let concealed = false;
-      let unknownClip = false;
       for (let element = parent; element; element = element.parentElement) {
         if (isInlineTranslationExcludedElement(element) || isElementHidden(element, parent, reads)) return false;
         concealed ||= inlineBlockCodec.hasHiddenVisibility(element, readStyle);
-        // The block's own clip is left to the structure check, which reports it.
-        unknownClip ||= aboveBlock && inlineBlockCodec.hasUnknownClip(element, readStyle);
-        aboveBlock ||= element === block;
       }
-      return !(concealed && unknownClip) && !inlineBlockCodec.hidesDirectText(parent, readStyle);
+      if (!concealed) return true;
+      // The block's own clip is left to the structure check, which reports it.
+      const block = findInlineSemanticBlock(parent, root);
+      return !inlineBlockCodec.isInsideUnknownClip(block || parent, readStyle);
     }
 
     function isGitHubIssueUiRow(block) {

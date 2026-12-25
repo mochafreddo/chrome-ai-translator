@@ -503,6 +503,13 @@
     return Boolean(style.clipPath) && style.clipPath !== 'none' && judgeInsetClip(style.clipPath) === 'unknown';
   }
 
+  function isInsideUnknownClip(node, readStyle) {
+    for (let ancestor = node.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      if (hasUnknownClip(ancestor, readStyle)) return true;
+    }
+    return false;
+  }
+
   // Measured in Chrome 160. Any display missing here counts as hiding, so an unknown one
   // keeps its text out of requests.
   const DISPLAYS_WITHOUT_CONTENT_SKIPPING = new Set([
@@ -556,10 +563,7 @@
     if (!normalizeVisibleLabel(node.textContent)) return hasHiddenVisibility(node, readStyle);
     // Nested text may be set back to visible. Its own element is judged separately, but
     // nothing shows that it is visible while an ancestor clip cannot be judged.
-    for (let ancestor = node.parentElement; ancestor; ancestor = ancestor.parentElement) {
-      if (hasUnknownClip(ancestor, readStyle)) return true;
-    }
-    return false;
+    return isInsideUnknownClip(node, readStyle);
   }
 
   function hasInlineActionSemantics(node) {
@@ -1695,11 +1699,11 @@
     createStyleReader,
     getPartialInset,
     hasHiddenVisibility,
-    hasUnknownClip,
     hidesDirectText,
     hidesSubtree,
     isEffectivelyEditable,
     isInsideEditor,
+    isInsideUnknownClip,
     hasResponsiveVisibilityChange,
     matchesAppliedGraph,
     matchesAppliedOwnership,
