@@ -1,3 +1,7 @@
+## Project scale
+
+This extension serves one user, who maintains it and loads it unpacked; it has no releases. Size designs and repository settings to that. Dependabot sends alerts only, without update pull requests. Reconsider private vulnerability reporting, CodeQL and Actions restrictions when distributing to other people (user decision, 2026-12-25).
+
 ## Tests
 
 Use `npm test` for "run the tests": it is the browser-free unit suite. `npm run test:integration` runs only the toolbar-action browser check, not all integration checks. Other unbilled browser checks have separate `test:integration:*` scripts in `package.json`. Before choosing or adding a browser check, read `tests/README.md` for its scope and prerequisites.
