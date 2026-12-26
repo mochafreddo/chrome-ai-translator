@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { browser, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
+import { browser, launchExtensionBrowser, openReadyOptions, serveFixture, until } from './harness.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SESSION = `ui-${randomUUID().slice(0, 8)}`;
@@ -164,7 +164,7 @@ async function main() {
     })()`), false, `Inline panel fits at ${width}px with a long error`);
   }
   console.log('PASS UI polish - Inline panel layout and Text Translation entry');
-  await ctx.page.navigate(optionsUrl);
+  await openReadyOptions(ctx.page, optionsUrl);
   await ctx.page.evaluate(`(() => {
     document.querySelector('input[name="buttonVisibility"][value="onInvocation"]').click();
     document.getElementById('btnSave').click();

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { until, wait } from './harness.mjs';
+import { openReadyOptions, until, wait } from './harness.mjs';
 import { repositoryGit } from './repository-git.mjs';
 
 const PROVIDERS = {
@@ -86,13 +86,6 @@ export async function withOpenRouterTransport({ envPath, fetchImpl = globalThis.
   };
   try { return await run(transport); }
   finally { active = false; }
-}
-
-async function openReadyOptions(page, url, button) {
-  await page.navigate(url);
-  if (!await until(() => page.evaluate(
-    `document.getElementById(${JSON.stringify(button)})?.disabled === false`
-  ), 10000, 100)) throw new Error('Options did not finish loading settings.');
 }
 
 // The callback receives selected settings and hasKey. Cleanup runs even if saving
