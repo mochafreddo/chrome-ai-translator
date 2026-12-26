@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const vm = require('node:vm');
 
 function launchFixture(scenario) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-launch-'));
@@ -25,7 +26,12 @@ if (process.env.HARNESS_SCENARIO === 'open-error' && args.includes('open')) proc
       const url = 'https://private.invalid/secret-page';
       const targetUrl = scenario === 'redirect' ? 'https://private.invalid/ko-KR/secret-page' : url;
       const page = { id: 'page-1', type: 'page', url: targetUrl };
+      let listings = 0;
       globalThis.fetch = async (endpoint) => {
+        if (scenario === 'late-worker' && endpoint.endsWith('/json/list') && ++listings > 2) {
+          return { json: async () => [page, { id: 'other-worker', type: 'service_worker', url: 'chrome-extension://other/background.js' },
+            { id: 'worker-1', type: 'service_worker', url: 'chrome-extension://extension-1/background.js' }] };
+        }
         if (scenario === 'discovery-error') throw new Error(url);
         return { json: async () => endpoint.endsWith('/json/version')
           ? { Browser: 'Chrome/140.0.0.0', webSocketDebuggerUrl: 'ws://fixture.invalid/socket' }
@@ -97,6 +103,9 @@ if (process.env.HARNESS_SCENARIO === 'open-error' && args.includes('open')) proc
         if (scenario === 'worker-attachment') {
           const worker = await ctx.attach('worker-1', 'service_worker');
           check('worker execution remains usable', await worker.evaluate('1 + 1') === 2);
+        }
+        if (scenario === 'late-worker') {
+          check('late extension worker is found', (await ctx.waitForWorker())?.id === 'worker-1');
         }
         ctx.close();
         if (scenario === 'session-cleanup') await closeSessionBrowser('fixture-session');
@@ -297,6 +306,25 @@ exports.tests = [
         assert.deepEqual(result.effects.filter(args => args.includes('close')), []);
         assert.equal(result.effects.filter(args => args.includes('socket-close')).length, 1);
       }
+    },
+  },
+  {
+    name: 'waits for an extension worker that appears after launch',
+    fn() {
+      const result = launchFixture('late-worker');
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.match(result.stdout, /PASS launch fixture - late extension worker is found/);
+    },
+  },
+  {
+    name: 'treats a panel without its button as not ready',
+    async fn() {
+      const { inlinePanelControlsReady } = await import('./integration/inline-panel-readiness.mjs');
+      const ready = (button) => inlinePanelControlsReady({ evaluate: async (expression) =>
+        vm.runInNewContext(expression, { document: { readyState: 'complete', getElementById: () => button } }) });
+      assert.equal(await ready(null), false);
+      assert.equal(await ready({ disabled: true }), false);
+      assert.equal(await ready({ disabled: false }), true);
     },
   },
   {

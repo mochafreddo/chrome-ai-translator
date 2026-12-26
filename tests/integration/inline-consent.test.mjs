@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { browser, launchExtensionBrowser, serveFixture, until, wait } from './harness.mjs';
+import { browser, launchExtensionBrowser, openReadyOptions, serveFixture, until, wait } from './harness.mjs';
 
+import { inlinePanelControlsReady } from './inline-panel-readiness.mjs';
 import { interceptInlineOpenAI } from './mock-inline-openai.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -24,8 +25,7 @@ async function main() {
   fixture = await serveFixture(join(HERE, 'fixtures/inline-translation.html'));
   ctx = await launchExtensionBrowser({ session: SESSION, url: fixture.url,
     extensionDir: join(HERE, '../../extension') });
-  const target = await ctx.findTarget(target => target.type === 'service_worker' &&
-    target.url.startsWith(`chrome-extension://${ctx.extension.id}/`));
+  const target = await ctx.waitForWorker();
   assert.ok(target, 'Worker is available');
   const worker = await ctx.attach(target.id, 'service_worker');
   assert.ok(await until(() => worker.evaluate("typeof globalThis.chrome?.sidePanel?.open === 'function'"), 5000, 100),
@@ -40,7 +40,7 @@ async function main() {
     };
   })()`);
   const { requests, failures } = await interceptInlineOpenAI(ctx, worker, record => `모의 응답입니다. ${record.template}`);
-  await ctx.page.navigate(`chrome-extension://${ctx.extension.id}/options.html`);
+  await openReadyOptions(ctx.page, `chrome-extension://${ctx.extension.id}/options.html`);
   await ctx.page.evaluate(`(() => {
     document.getElementById('apiKey').value = 'inline-consent-synthetic-key';
     document.querySelector('input[name="buttonVisibility"][value="onInvocation"]').checked = true;
@@ -161,7 +161,7 @@ async function main() {
   const initialHtml = await ctx.page.evaluate('document.querySelector("main").innerHTML');
   const currentPanel = await ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
   const panel = await ctx.attach(currentPanel.id);
-  assert.ok(await until(() => panel.evaluate("!document.getElementById('btnInlineTranslate').disabled"), 10000, 100),
+  assert.ok(await until(() => inlinePanelControlsReady(panel), 10000, 100),
     'Panel can reach the current page');
   await worker.evaluate(`(() => {
     const storage = chrome.storage.local;

@@ -14,8 +14,7 @@ export async function launchTextTranslationBrowser() {
   let completionStatus = 'completed';
   let unsubscribe;
   try {
-    const target = await ctx.findTarget(value => value.type === 'service_worker' &&
-      value.url.startsWith(`chrome-extension://${ctx.extension.id}/`));
+    const target = await ctx.waitForWorker();
     if (!target) throw new Error('Text Translation worker unavailable');
     const worker = await ctx.attach(target.id, 'service_worker');
     unsubscribe = ctx.cdp.on('Fetch.requestPaused', (event, sessionId) => {

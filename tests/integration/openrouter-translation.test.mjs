@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { browser, createChecks, launchExtensionBrowser, serveFixture, until, wait } from './harness.mjs';
+import { browser, createChecks, launchExtensionBrowser, openReadyOptions, serveFixture, until, wait } from './harness.mjs';
 import { readStopBlockContract } from './fixture-stop-contract.mjs';
 import { inlinePanelControlsReady } from './inline-panel-readiness.mjs';
 
@@ -21,8 +21,7 @@ async function main() {
   fixture = await serveFixture(join(HERE, 'fixtures', 'inline-translation.html'));
   ctx = await launchExtensionBrowser({ session: SESSION, url: fixture.url,
     extensionDir: join(HERE, '..', '..', 'extension') });
-  const workerTarget = await ctx.findTarget(target => target.type === 'service_worker' &&
-    target.url.startsWith(`chrome-extension://${ctx.extension.id}/`));
+  const workerTarget = await ctx.waitForWorker();
   if (!check('worker is available for network interception', Boolean(workerTarget))) return;
   const worker = await ctx.attach(workerTarget.id, 'service_worker');
 
@@ -71,7 +70,7 @@ async function main() {
 
   const options = ctx.page;
   const optionsUrl = `chrome-extension://${ctx.extension.id}/options.html`;
-  await options.navigate(optionsUrl);
+  await openReadyOptions(options, optionsUrl);
   const save = async (service, key = '') => {
     await options.evaluate(`(() => {
       const choice = document.querySelector('input[name="service"][value="${service}"]');
@@ -93,7 +92,7 @@ async function main() {
   };
   check('OpenAI credential and custom settings save through Options', await save('openai', 'sk-openai-browser-synthetic'));
   check('OpenRouter credential saves through Options', await save('openrouter', 'sk-or-browser-synthetic'));
-  await options.navigate(optionsUrl);
+  await openReadyOptions(options, optionsUrl);
   const reloaded = await options.evaluate(`(async () => {
     const settings = (await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' })).settings;
     return { settings, keyInput: document.getElementById('apiKey').value,
@@ -197,7 +196,7 @@ async function main() {
     await click('btnInlineTranslate');
     check('same-service cache restores translation without network', await until(translated, 5000, 100) && requests.length === firstCount);
     await click('btnInlineStop');
-    await options.navigate(optionsUrl);
+    await openReadyOptions(options, optionsUrl);
     check('service switch saves through Options', await save('openai'));
     hold = true;
     await click('btnInlineTranslate');
@@ -215,7 +214,7 @@ async function main() {
     await click('btnInlineRestore');
     check('Original text remains exact after Stop', await until(restored, 5000, 100));
     check('stopped Inline reports no error', !(await state()).error);
-    await options.navigate(optionsUrl);
+    await openReadyOptions(options, optionsUrl);
     check('switching back selects the earlier service', await save('openrouter'));
     const beforeCache = requests.length;
     await click('btnInlineTranslate');
@@ -223,7 +222,7 @@ async function main() {
     await click('btnInlineRestore');
     check('final restoration keeps every original page node', await until(restored, 5000, 100));
     hold = true;
-    await options.navigate(optionsUrl);
+    await openReadyOptions(options, optionsUrl);
     await options.evaluate(`document.getElementById('tone').value = 'natural';
       document.getElementById('btnSave').click()`);
     check('effective tone change saves through Options', await until(() => options.evaluate(
@@ -244,7 +243,7 @@ async function main() {
     await click('btnInlineRestore');
     check('OpenRouter Original text restores nodes after Stop', await until(restored, 5000, 100));
   }
-  await options.navigate(optionsUrl);
+  await openReadyOptions(options, optionsUrl);
   const stopDialogs = options.answerDialogs(true);
   try {
     await options.evaluate("document.getElementById('btnClear').click()");
@@ -257,7 +256,7 @@ async function main() {
 }
 
 try { await main(); }
-catch { failures.push('harness'); console.error(`FAIL OpenRouter ${FLOW} - harness failed`); }
+catch (error) { failures.push('harness'); console.error(`FAIL OpenRouter ${FLOW} - harness failed (${error.message})`); }
 finally {
   stopRequests?.();
   ctx?.close();

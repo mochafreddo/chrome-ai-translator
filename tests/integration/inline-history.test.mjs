@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launchExtensionBrowser, serveFixture, until, closeSessionBrowser, createBrowserSessionId } from './harness.mjs';
+import { launchExtensionBrowser, openReadyOptions, serveFixture, until, closeSessionBrowser, createBrowserSessionId } from './harness.mjs';
 
 import { interceptInlineOpenAI } from './mock-inline-openai.mjs';
 
@@ -11,13 +11,12 @@ const fixture = await serveFixture(join(here, 'fixtures/inline-translation.html'
 let ctx;
 try {
   ctx = await launchExtensionBrowser({ session, url: fixture.url, extensionDir: join(here, '../../extension') });
-  const target = await ctx.findTarget(target => target.type === 'service_worker' &&
-    target.url.startsWith(`chrome-extension://${ctx.extension.id}/`));
+  const target = await ctx.waitForWorker();
   assert.ok(target, 'An extension worker is running');
   const worker = await ctx.attach(target.id, 'service_worker');
   const { requests, failures } = await interceptInlineOpenAI(ctx, worker, () => '관찰용 번역입니다.');
   const submittedTemplates = () => requests.flat().map(record => record.template);
-  await ctx.page.navigate(`chrome-extension://${ctx.extension.id}/options.html`);
+  await openReadyOptions(ctx.page, `chrome-extension://${ctx.extension.id}/options.html`);
   await ctx.page.evaluate(`(() => {
     document.getElementById('apiKey').value = 'history-only-synthetic-key';
     document.querySelector('input[name="buttonVisibility"][value="onInvocation"]').checked = true;
@@ -50,7 +49,7 @@ try {
     }, 5000, 100), 'The extension panel is available');
     const panel = await ctx.attach(panelTarget.id);
     assert.ok(await until(() => panel.evaluate(
-      "!document.getElementById('btnInlineTranslate').disabled && document.getElementById('btnInlineStop').disabled"
+      "document.getElementById('btnInlineTranslate')?.disabled === false && document.getElementById('btnInlineStop')?.disabled === true"
     ), 10000, 100), 'The panel resolved its active document');
     await panel.evaluate("document.getElementById('btnInlineTranslate').click()");
     return panel;

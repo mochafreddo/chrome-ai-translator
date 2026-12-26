@@ -172,6 +172,13 @@ export function connect(endpoint, platform = globalThis) {
   return { ready, send, sendInput, on, getDiagnostics, close: () => { terminate(); ws.close(); } };
 }
 
+export async function openReadyOptions(page, url, button = 'btnSave') {
+  await page.navigate(url);
+  if (!await until(() => page.evaluate(
+    `document.getElementById(${JSON.stringify(button)})?.disabled === false`
+  ), 10000, 100)) throw new Error('Options did not finish loading settings.');
+}
+
 function extensionManifest(extensionDir) {
   return JSON.parse(readFileSync(`${extensionDir}/manifest.json`, 'utf8'));
 }
@@ -210,6 +217,8 @@ export async function launchExtensionBrowser({ session, url, extensionDir, headl
     const listTargets = async () => (await cdp.send('Target.getTargets')).targetInfos || [];
     const listPages = async () => (await (await fetch(`${httpBase}/json/list`)).json());
     const findTarget = async (predicate) => (await listPages()).find(predicate) || null;
+    const waitForWorker = () => until(() => findTarget((target) => target.type === 'service_worker' &&
+      target.url.startsWith(`chrome-extension://${extension.id}/`)), 10000, 100);
 
     stage = 'initial targets';
     const tabs = await cdp.send('Target.getTargets', { filter: [{ type: 'tab' }] });
@@ -272,6 +281,7 @@ export async function launchExtensionBrowser({ session, url, extensionDir, headl
       listTargets,
       listPages,
       findTarget,
+      waitForWorker,
       close: () => cdp.close(),
     };
   } catch {
