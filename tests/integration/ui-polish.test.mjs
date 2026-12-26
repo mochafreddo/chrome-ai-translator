@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { browser, launchExtensionBrowser, openReadyOptions, serveFixture, until } from './harness.mjs';
+import { browser, launchExtensionBrowser, openReadyOptions, saveOptions, serveFixture, until } from './harness.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SESSION = `ui-${randomUUID().slice(0, 8)}`;
@@ -165,11 +165,7 @@ async function main() {
   }
   console.log('PASS UI polish - Inline panel layout and Text Translation entry');
   await openReadyOptions(ctx.page, optionsUrl);
-  await ctx.page.evaluate(`(() => {
-    document.querySelector('input[name="buttonVisibility"][value="onInvocation"]').click();
-    document.getElementById('btnSave').click();
-  })()`);
-  assert.ok(await until(() => ctx.page.evaluate(`document.getElementById('status').textContent === 'Saved.'`), 10000));
+  assert.ok(await saveOptions(ctx.page, { buttonVisibility: 'onInvocation' }));
   await ctx.page.navigate(fixture.url);
   const invoked = await ctx.cdp.send('Extensions.triggerAction', { id: ctx.extension.id, targetId: ctx.tab.targetId });
   assert.ok(!invoked.__error && !invoked.__timeout, 'Toolbar action succeeds');

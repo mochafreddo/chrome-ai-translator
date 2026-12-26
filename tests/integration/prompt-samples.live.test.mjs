@@ -155,8 +155,7 @@ async function withExtension({ extensionDir, url, label }, run) {
   let ctx = null;
   try {
     ctx = await launchExtensionBrowser({ session, url, extensionDir });
-    const target = await ctx.findTarget((candidate) => candidate.type === 'service_worker' &&
-      candidate.url.startsWith(`chrome-extension://${ctx.extension.id}/`));
+    const target = await ctx.waitForWorker();
     if (!check(named('extension worker is available'), Boolean(target))) return;
     const worker = await ctx.attach(target.id, 'service_worker');
     const evidence = await observeModelRequests(ctx.cdp, worker.sessionId, {

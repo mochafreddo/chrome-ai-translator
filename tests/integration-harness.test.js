@@ -72,8 +72,23 @@ if (process.env.HARNESS_SCENARIO === 'open-error' && args.includes('open')) proc
               if (scenario === 'evaluate-null') result = { result: { value: null } };
             }
           }
+          if (method === 'Page.navigate') {
+            const load = (loaderId, from) => this.emit('message', { data: JSON.stringify({
+              method: 'Page.lifecycleEvent', params: { name: 'load', loaderId }, sessionId: from }) });
+            if (scenario === 'navigate-timeout') return;
+            result = { loaderId: 'new-document' };
+            if (scenario === 'navigate-refused') result.errorText = 'net::ERR_CONNECTION_REFUSED';
+            if (scenario === 'navigate-unknown-error') result.errorText = 'Could not open ' + url;
+            if (scenario === 'navigate-fragment') result = {};
+            setTimeout(() => { load('old-document', sessionId); load('new-document', 'other-page'); }, 1);
+            if (scenario === 'navigate-loaded') setTimeout(() => {
+              console.log('LOADED'); load('new-document', sessionId);
+            }, 100);
+            if (scenario === 'navigate-late') setTimeout(() => load('new-document', sessionId), 35);
+          }
           const error = (scenario === 'listing-error' && method === 'Extensions.getExtensions') ||
             (scenario === 'targets-error' && method === 'Target.getTargets') ||
+            (scenario === 'navigate-protocol' && method === 'Page.navigate') ||
             (scenario === 'attachment-error' && method === 'Target.attachToTarget') ||
             ((scenario === 'page-enable-error' || sessionId === 'worker-session') && method === 'Page.enable') ||
             (['evaluate-protocol', 'evaluate-empty-protocol', 'evaluate-missing-protocol'].includes(scenario) &&
@@ -100,6 +115,11 @@ if (process.env.HARNESS_SCENARIO === 'open-error' && args.includes('open')) proc
             console.log('EVALUATION ' + JSON.stringify({ outcome: 'threw', name: error.name, message: error.message }));
           }
         }
+        if (scenario.startsWith('navigate-')) {
+          const waitMs = { 'navigate-loaded': 5000, 'navigate-late': 20 }[scenario] ?? 300;
+          const outcome = await ctx.page.navigate(url, waitMs).then(() => 'returned', error => error.message);
+          console.log('NAVIGATION ' + outcome);
+        }
         if (scenario === 'worker-attachment') {
           const worker = await ctx.attach('worker-1', 'service_worker');
           check('worker execution remains usable', await worker.evaluate('1 + 1') === 2);
@@ -122,6 +142,30 @@ if (process.env.HARNESS_SCENARIO === 'open-error' && args.includes('open')) proc
     return { ...result, effects: fs.existsSync(effects)
       ? fs.readFileSync(effects, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [] };
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+function optionsPage({ stored = {}, onSave }) {
+  const elements = { btnSave: { disabled: false, click() {
+    this.disabled = true;
+    setTimeout(() => {
+      onSave({ storage, form, showError: () => { elements.errorBox.hidden = false; } });
+      this.disabled = false;
+    }, 5);
+  } }, errorBox: { hidden: true } };
+  const form = {};
+  const storage = { settings: stored };
+  const context = {
+    Event: class {},
+    chrome: { storage: { local: { get: async () => storage } } },
+    document: {
+      querySelector(selector) {
+        const [, name, value] = /^input\[name="(\w+)"\]\[value="(\w+)"\]$/.exec(selector);
+        return { click() { form[name] = value; } };
+      },
+      getElementById: (id) => elements[id] || { set value(value) { form[id] = value; }, dispatchEvent() {} },
+    },
+  };
+  return { form, evaluate: async (expression) => vm.runInNewContext(expression, context) };
 }
 
 async function fixture(open = true) {
@@ -229,6 +273,48 @@ exports.tests = [
         assert.deepEqual(JSON.parse(line.slice('EVALUATION '.length)), expected, scenario);
         assert.doesNotMatch(result.stdout + result.stderr, /private\.invalid|private exception|private evaluation/);
       }
+    },
+  },
+  {
+    name: 'page navigation returns after its own document loads and throws sanitized errors otherwise',
+    fn() {
+      const cases = {
+        'navigate-loaded': 'returned',
+        'navigate-fragment': 'returned',
+        'navigate-protocol': 'Page navigation failed: protocol error',
+        'navigate-timeout': 'Page navigation failed: timeout',
+        'navigate-refused': 'Page navigation failed: net::ERR_CONNECTION_REFUSED',
+        'navigate-unknown-error': 'Page navigation failed: navigation error',
+        'navigate-unfinished': 'Page navigation failed: loading did not finish',
+        'navigate-late': 'Page navigation failed: loading did not finish',
+      };
+      for (const [scenario, outcome] of Object.entries(cases)) {
+        const result = launchFixture(scenario);
+        assert.equal(result.status, 0, result.stdout + result.stderr);
+        const lines = result.stdout.split('\n').filter(line => /^(LOADED|NAVIGATION)/.test(line));
+        assert.deepEqual(lines, [...(scenario === 'navigate-loaded' ? ['LOADED'] : []), `NAVIGATION ${outcome}`], scenario);
+        assert.doesNotMatch(result.stdout + result.stderr, /private\.invalid|secret-page/, scenario);
+      }
+    },
+  },
+  {
+    name: 'saving Options counts only settings that were stored without an error',
+    async fn() {
+      const { saveOptions } = await import('./integration/harness.mjs');
+      const store = ({ storage, form: { apiKey, ...settings } }) => {
+        storage.settings = { ...settings, openrouterApiKey: apiKey };
+      };
+      const settings = { service: 'openrouter', apiKey: 'synthetic', tone: 'natural' };
+      const page = optionsPage({ onSave: store });
+      assert.equal(await saveOptions(page, settings), true);
+      assert.deepEqual(page.form, settings);
+      assert.equal(await saveOptions(optionsPage({ onSave() {} }), settings), false, 'nothing was stored');
+      assert.equal(await saveOptions(optionsPage({
+        onSave(save) { store(save); save.showError(); },
+      }), settings), false, 'Options reported an error');
+      await assert.rejects(saveOptions(optionsPage({
+        stored: { service: 'openrouter', openrouterApiKey: 'synthetic', tone: 'natural' }, onSave() {},
+      }), settings), /already store these settings/);
     },
   },
   {

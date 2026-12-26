@@ -53,8 +53,7 @@ async function main() {
     const page = ctx.page;
     if (!check('page execution context is reachable', (await page.evaluate('1 + 1')) === 2)) return;
 
-    const target = await ctx.findTarget(candidate => candidate.type === 'service_worker' &&
-      candidate.url.startsWith(`chrome-extension://${ctx.extension.id}/`));
+    const target = await ctx.waitForWorker();
     if (!check('worker network observer is available', Boolean(target))) return;
     const worker = await ctx.attach(target.id, 'service_worker');
     let stopRecord = null;
@@ -104,7 +103,7 @@ async function main() {
         triggered.__error || (triggered.__timeout ? 'no response' : ''));
 
       const panelUrl = `chrome-extension://${ctx.extension.id}/sidepanel.html`;
-      const panelTarget = await until(() => ctx.findTarget(target => target.url === panelUrl), 10000, 100);
+      const panelTarget = await ctx.waitForTarget(target => target.url === panelUrl);
       if (!check('side panel is open to drive the controls from', Boolean(panelTarget))) return;
       const panel = await ctx.attach(panelTarget.id);
       if (!check('Inline controls finish initialization', await until(
