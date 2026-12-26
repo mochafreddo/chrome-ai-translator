@@ -319,7 +319,10 @@ exports.tests = [
       const { withApiKey } = await liveKey();
       await withEnvFile(`OPENAI_API_KEY=${OPENAI_SHAPED}\n`, async (envPath) => {
         const page = fakePage({ saveMs: 1700 });
-        await withApiKey(withApiKeyArgs(page, envPath), async (saved) => assert.equal(saved, true));
+        assert.equal(await withApiKey(withApiKeyArgs(page, envPath), async (saved) => {
+          assert.equal(saved, true);
+          return 'ran';
+        }), 'ran');
       });
     },
   },
@@ -330,7 +333,10 @@ exports.tests = [
       for (const saveOutcome of ['lost', 'error']) {
         await withEnvFile(`OPENAI_API_KEY=${OPENAI_SHAPED}\n`, async (envPath) => {
           const page = fakePage({ saveOutcome });
-          await withApiKey(withApiKeyArgs(page, envPath), async (saved) => assert.equal(saved, false, saveOutcome));
+          assert.equal(await withApiKey(withApiKeyArgs(page, envPath), async (saved) => {
+            assert.equal(saved, false, saveOutcome);
+            return 'ran';
+          }), 'ran', saveOutcome);
           assert.ok(page.driven.includes('clear'), saveOutcome);
         });
       }
