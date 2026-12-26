@@ -256,7 +256,7 @@ async function main() {
 }
 
 try { await main(); }
-catch { failures.push('harness'); console.error(`FAIL OpenRouter ${FLOW} - harness failed`); }
+catch (error) { failures.push('harness'); console.error(`FAIL OpenRouter ${FLOW} - harness failed (${error.message})`); }
 finally {
   stopRequests?.();
   ctx?.close();
