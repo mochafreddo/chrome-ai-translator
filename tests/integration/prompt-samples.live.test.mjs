@@ -168,8 +168,7 @@ async function withExtension({ extensionDir, url, label }, run) {
       targetLanguage: TARGET_LANGUAGE,
       onCleared: (cleared) => check(named('the API key is cleared from the browser profile'), cleared),
     }, async (saved) => {
-      if (!check(named('options page saves an API key and the target language'),
-        saved.hasKey === true && saved.targetLanguage === TARGET_LANGUAGE)) return;
+      if (!check(named('options page saves an API key and the target language'), saved)) return;
       await ctx.page.evaluate(inPage(loadCodec, CODEC_SCRIPTS));
       await run({ label, model, page: ctx.page, worker, usages });
     });

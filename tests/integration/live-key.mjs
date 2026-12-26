@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { openReadyOptions, until, wait } from './harness.mjs';
+import { openReadyOptions, saveOptions, until, wait } from './harness.mjs';
 import { repositoryGit } from './repository-git.mjs';
 
 const PROVIDERS = {
@@ -88,7 +88,7 @@ export async function withOpenRouterTransport({ envPath, fetchImpl = globalThis.
   finally { active = false; }
 }
 
-// The callback receives selected settings and hasKey. Cleanup runs even if saving
+// The callback receives whether Options saved the settings. Cleanup runs even if saving
 // fails. onCleared reports the result, and an unsuccessful cleanup rejects the run.
 export async function withApiKey({ page, extension, envPath, targetLanguage, onCleared, service = 'openai', clearTimeoutMs = 10000 }, run) {
   const { key, ...source } = readApiKey(envPath, service);
@@ -100,26 +100,7 @@ export async function withApiKey({ page, extension, envPath, targetLanguage, onC
   let cleared;
   try {
     await openReadyOptions(page, optionsUrl, 'btnSave');
-    const saved = await page.evaluate(`(async () => {
-      const serviceChoice = document.querySelector('input[name="service"][value="${service}"]');
-      serviceChoice.checked = true;
-      serviceChoice.dispatchEvent(new Event('change'));
-      document.getElementById('apiKey').value = ${JSON.stringify(key)};
-      document.getElementById('targetLanguage').value = ${JSON.stringify(targetLanguage)};
-      const choice = document.querySelector('input[name="buttonVisibility"][value="onInvocation"]');
-      if (choice) choice.checked = true;
-      document.getElementById('btnSave').click();
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      const stored = (await chrome.storage.local.get(['settings'])).settings || {};
-      return {
-        error: document.getElementById('errorBox').textContent || '',
-        hasKey: typeof stored.${provider.keyField} === 'string' && stored.${provider.keyField}.length > 0,
-        targetLanguage: stored.targetLanguage || '',
-        model: stored.model || '',
-        buttonVisibility: stored.buttonVisibility || '',
-      };
-    })()`);
-
+    const saved = await saveOptions(page, { service, apiKey: key, targetLanguage, buttonVisibility: 'onInvocation' });
     result = await run(saved);
   } finally {
     cleared = await clearApiKey({ page, optionsUrl, service, keyField: provider.keyField, clearTimeoutMs });

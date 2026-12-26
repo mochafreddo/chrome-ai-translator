@@ -49,50 +49,67 @@ async function printedDuring(run) {
   return printed;
 }
 
-function fakePage({ failSave = false, service = 'openai', remaining = {} } = {}) {
+function fakePage({ saveOutcome = 'stored', saveMs = 5, service = 'openai', remaining = {} } = {}) {
   const driven = [];
   const evaluated = [];
   const cleanupResults = [];
+  const form = {};
   let stored = {};
+  const elements = {
+    errorBox: { hidden: true },
+    btnSave: { disabled: false, click() {
+      driven.push('save');
+      if (saveOutcome === 'crash') throw new Error('the options page never answered');
+      this.disabled = true;
+      setTimeout(() => {
+        const { apiKey, ...settings } = form;
+        if (saveOutcome !== 'lost') {
+          stored = { ...settings, [form.service === 'openrouter' ? 'openrouterApiKey' : 'apiKey']: apiKey };
+        }
+        if (saveOutcome === 'error') elements.errorBox.hidden = false;
+        this.disabled = false;
+      }, saveMs);
+    } },
+    btnClear: { disabled: false, click() {
+      assert.equal(form.service, service);
+      driven.push('clear');
+      stored = remaining.settings || {};
+    } },
+  };
+  const radio = (name, value) => ({
+    set checked(on) { if (on) form[name] = value; },
+    click() { form[name] = value; },
+    dispatchEvent() {},
+  });
+  const context = {
+    Event: class {},
+    setTimeout,
+    chrome: { storage: { local: { async get(keys) {
+      const storage = { ...remaining, settings: stored };
+      return Object.fromEntries([].concat(keys).filter(key => key in storage).map(key => [key, storage[key]]));
+    } } } },
+    document: {
+      querySelector(selector) {
+        const [, name, value] = /^input\[name="(\w+)"\]\[value="(\w+)"\]$/.exec(selector);
+        return radio(name, value);
+      },
+      getElementById: (id) => elements[id] || { set value(value) { form[id] = value; }, dispatchEvent() {} },
+    },
+  };
   return {
     driven,
     cleanupResults,
-    typed: () => evaluated.join('\n').match(/sk-[A-Za-z0-9-]+/g) || [],
+    typed: () => [...new Set(evaluated.join('\n').match(/sk-[A-Za-z0-9-]+/g))],
     stored: () => stored,
     async navigate(url) {
       driven.push(`navigate ${url}`);
     },
     async evaluate(source) {
       evaluated.push(source);
-      if (source.includes('.disabled === false')) {
-        driven.push('settings ready');
-        return true;
-      }
-      if (source.includes('btnSave')) {
-        driven.push('save');
-        if (failSave) throw new Error('the options page never answered');
-        if (service === 'openrouter') {
-          assert.match(source, /input\[name="service"\]\[value="openrouter"\]/);
-          assert.match(source, /openrouterApiKey/);
-        }
-        stored = { [service === 'openrouter' ? 'openrouterApiKey' : 'apiKey']: service === 'openrouter' ? OPENROUTER_SHAPED : OPENAI_SHAPED,
-          targetLanguage: 'Korean', model: '', buttonVisibility: 'onInvocation' };
-        return { error: '', hasKey: true, targetLanguage: 'Korean', model: '', buttonVisibility: 'onInvocation' };
-      }
-      if (source.includes('btnClear')) {
-        if (service === 'openrouter') assert.match(source, /input\[name="service"\]\[value="openrouter"\]/);
-        driven.push('clear');
-        stored = remaining.settings || {};
-        return true;
-      }
-      if (source.includes('storage.local.get')) {
-        const storage = { settings: stored, ...remaining };
-        const get = async keys => Object.fromEntries(keys.filter(key => key in storage).map(key => [key, storage[key]]));
-        const result = await vm.runInNewContext(source, { chrome: { storage: { local: { get } } } });
-        cleanupResults.push(result);
-        return result;
-      }
-      throw new Error(`the fake page was asked to evaluate something it does not know: ${source}`);
+      const result = await vm.runInNewContext(source, context);
+      if (source.includes('.disabled === false')) driven.push('settings ready');
+      if (source.includes('openai_api_key')) cleanupResults.push(result);
+      return result;
     },
     answerDialogs() {
       driven.push('answering dialogs');
@@ -121,10 +138,7 @@ exports.tests = [
         const page = fakePage({ service: 'openrouter', remaining });
         const cleared = [];
         await withApiKey(withApiKeyArgs(page, envPath, { service: 'openrouter',
-          onCleared: ok => cleared.push(ok) }), async saved => {
-          assert.equal(saved.hasKey, true);
-          assert.equal(JSON.stringify(saved).includes('notarealkey'), false);
-        });
+          onCleared: ok => cleared.push(ok) }), async saved => assert.equal(saved, true));
         assert.deepEqual(page.typed(), [OPENROUTER_SHAPED]);
         assert.deepEqual(cleared, [true]);
         assert.deepEqual(page.stored(), remaining.settings);
@@ -266,7 +280,7 @@ exports.tests = [
         const result = await withApiKey(
           withApiKeyArgs(page, envPath, { onCleared: (ok) => cleared.push(ok) }),
           async (saved) => {
-            assert.equal(saved.hasKey, true);
+            assert.equal(saved, true);
             return 'ran';
           }
         );
@@ -281,7 +295,7 @@ exports.tests = [
     async fn() {
       const { withApiKey } = await liveKey();
       await withEnvFile(`OPENAI_API_KEY=${OPENAI_SHAPED}\n`, async (envPath) => {
-        const page = fakePage({ failSave: true });
+        const page = fakePage({ saveOutcome: 'crash' });
         const cleared = [];
         let ran = false;
         await assert.rejects(
@@ -297,6 +311,29 @@ exports.tests = [
         assert.deepEqual(cleared, [true]);
         assert.ok(page.driven.includes('clear'), `drove: ${page.driven.join(' | ')}`);
       });
+    },
+  },
+  {
+    name: 'waits for a save that takes longer than 1.5 seconds',
+    async fn() {
+      const { withApiKey } = await liveKey();
+      await withEnvFile(`OPENAI_API_KEY=${OPENAI_SHAPED}\n`, async (envPath) => {
+        const page = fakePage({ saveMs: 1700 });
+        await withApiKey(withApiKeyArgs(page, envPath), async (saved) => assert.equal(saved, true));
+      });
+    },
+  },
+  {
+    name: 'reports a save that stored nothing or showed an error, and still clears the key',
+    async fn() {
+      const { withApiKey } = await liveKey();
+      for (const saveOutcome of ['lost', 'error']) {
+        await withEnvFile(`OPENAI_API_KEY=${OPENAI_SHAPED}\n`, async (envPath) => {
+          const page = fakePage({ saveOutcome });
+          await withApiKey(withApiKeyArgs(page, envPath), async (saved) => assert.equal(saved, false, saveOutcome));
+          assert.ok(page.driven.includes('clear'), saveOutcome);
+        });
+      }
     },
   },
   {
