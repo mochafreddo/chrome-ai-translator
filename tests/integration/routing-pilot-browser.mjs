@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { browser, launchExtensionBrowser, serveFixture, until } from './harness.mjs';
+import { browser, launchExtensionBrowser, openReadyOptions, saveOptions, serveFixture, until } from './harness.mjs';
 import { observeModelRequests } from './model-request-evidence.mjs';
 import { inlinePanelControlsReady } from './inline-panel-readiness.mjs';
 import { readProtectedPage, prepareQualityPage, probeQualityCensus, coverageMatches,
@@ -36,7 +36,7 @@ export function createBrowserAdapter({ transport }) {
       }
       const firstPage = corpus.pages[0].id;
       ctx = await launchExtensionBrowser({ session, url: servers[firstPage].url, extensionDir: join(ROOT, 'extension') });
-      const workerTarget = await ctx.findTarget(target => target.type === 'service_worker' && target.url.startsWith(`chrome-extension://${ctx.extension.id}/`));
+      const workerTarget = await ctx.waitForWorker();
       if (!workerTarget) throw new Error('Missing extension worker.');
       worker = await ctx.attach(workerTarget.id, 'service_worker');
       stopWorker = ctx.cdp.on('Target.targetDestroyed', event => { if (event.targetId === workerTarget.id) halt(); });
@@ -90,19 +90,11 @@ export function createBrowserAdapter({ transport }) {
         onResponse: async metadata => { if (!live) await accountResponse(metadata); },
       });
       options = ctx.page;
-      await options.navigate(`chrome-extension://${ctx.extension.id}/options.html`);
-      await options.evaluate(`(() => {
-        const service = document.querySelector('input[name="service"][value="openrouter"]');
-        service.checked = true; service.dispatchEvent(new Event('change'));
-        document.getElementById('apiKey').value = 'routing-pilot-synthetic-not-a-real-key';
-        document.getElementById('targetLanguage').value = 'Korean';
-        document.getElementById('tone').value = 'technical';
-        document.querySelector('input[name="buttonVisibility"][value="onInvocation"]').checked = true;
-        document.getElementById('btnSave').click();
-      })()`);
-      if (!await until(() => options.evaluate("document.getElementById('status').textContent === 'Saved.'"), 5000, 100)) throw new Error('Synthetic settings did not save.');
+      await openReadyOptions(options, `chrome-extension://${ctx.extension.id}/options.html`);
+      if (!await saveOptions(options, { service: 'openrouter', apiKey: 'routing-pilot-synthetic-not-a-real-key',
+        targetLanguage: 'Korean', tone: 'technical', buttonVisibility: 'onInvocation' })) throw new Error('Synthetic settings did not save.');
       await options.evaluate(`chrome.tabs.create({ url: ${JSON.stringify(servers[firstPage].url)}, active: true }).then(tab => tab.id)`);
-      const sourceTarget = await ctx.findTarget(target => target.type === 'page' && target.url === servers[firstPage].url);
+      const sourceTarget = await ctx.waitForTarget(target => target.type === 'page' && target.url === servers[firstPage].url);
       if (!sourceTarget) throw new Error('Missing source page.');
       page = await ctx.attach(sourceTarget.id);
       const contextListeners = [
@@ -154,8 +146,8 @@ export function createBrowserAdapter({ transport }) {
       if (!tab) throw new Error('Missing translation tab.');
       const triggered = await ctx.cdp.send('Extensions.triggerAction', { id: ctx.extension.id, targetId: tab.targetId });
       if (triggered.__error || triggered.__timeout) throw new Error('Toolbar preparation failed.');
-      if (!await until(() => ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`), 10000, 100)) throw new Error('Missing side panel.');
-      const panelTarget = await ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
+      const panelTarget = await ctx.waitForTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
+      if (!panelTarget) throw new Error('Missing side panel.');
       const panel = await ctx.attach(panelTarget.id);
       if (!await until(() => inlinePanelControlsReady(panel), 10000, 100)) throw new Error('Panel controls unavailable.');
       let qualityContext;

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { browser, createChecks, launchExtensionBrowser, openReadyOptions, serveFixture, until, wait } from './harness.mjs';
+import { browser, createChecks, launchExtensionBrowser, openReadyOptions, saveOptions, serveFixture, until, wait } from './harness.mjs';
 import { readStopBlockContract } from './fixture-stop-contract.mjs';
 import { inlinePanelControlsReady } from './inline-panel-readiness.mjs';
 
@@ -71,27 +71,9 @@ async function main() {
   const options = ctx.page;
   const optionsUrl = `chrome-extension://${ctx.extension.id}/options.html`;
   await openReadyOptions(options, optionsUrl);
-  const save = async (service, key = '') => {
-    await options.evaluate(`(() => {
-      const choice = document.querySelector('input[name="service"][value="${service}"]');
-      choice.checked = true;
-      choice.dispatchEvent(new Event('change'));
-      document.getElementById('apiKey').value = ${JSON.stringify(key)};
-      if (choice.value === 'openai') {
-        const model = document.getElementById('model');
-        model.value = 'custom-openai-browser';
-        model.dispatchEvent(new Event('input'));
-        const effort = document.getElementById('reasoningEffort');
-        effort.value = 'high';
-        effort.dispatchEvent(new Event('change'));
-      }
-      document.querySelector('input[name="buttonVisibility"][value="onInvocation"]').checked = true;
-      document.getElementById('btnSave').click();
-    })()`);
-    return until(() => options.evaluate("document.getElementById('status').textContent === 'Saved.'"), 5000, 100);
-  };
-  check('OpenAI credential and custom settings save through Options', await save('openai', 'sk-openai-browser-synthetic'));
-  check('OpenRouter credential saves through Options', await save('openrouter', 'sk-or-browser-synthetic'));
+  const openaiSettings = { service: 'openai', model: 'custom-openai-browser', reasoningEffort: 'high' };
+  check('OpenAI credential and custom settings save through Options', await saveOptions(options, { ...openaiSettings, apiKey: 'sk-openai-browser-synthetic', buttonVisibility: 'onInvocation' }));
+  check('OpenRouter credential saves through Options', await saveOptions(options, { service: 'openrouter', apiKey: 'sk-or-browser-synthetic' }));
   await openReadyOptions(options, optionsUrl);
   const reloaded = await options.evaluate(`(async () => {
     const settings = (await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' })).settings;
@@ -106,7 +88,7 @@ async function main() {
     reloaded.settings.reasoningEffort === 'high' && reloaded.modelHidden && reloaded.pinned === 'deepseek/deepseek-v4.1-flash-1017');
   check('manifest permits both fixed service hosts', reloaded.permissions.includes('https://api.openai.com/*') &&
     reloaded.permissions.includes('https://openrouter.ai/*'));
-  check('blank-key edit saves without a request', await save('openrouter') && requests.length === 0);
+  check('blank-key edit saves without a request', await saveOptions(options, { tone: 'natural' }) && requests.length === 0);
 
   const tabId = await options.evaluate(`chrome.tabs.create({ url: ${JSON.stringify(fixture.url)}, active: true }).then(tab => tab.id)`);
   await until(async () => (await ctx.cdp.send('Target.getTargets', { filter: [{ type: 'tab' }] }))
@@ -118,7 +100,7 @@ async function main() {
   const tabTarget = targets.targetInfos.find(target => target.url === fixture.url);
   const triggered = await ctx.cdp.send('Extensions.triggerAction', { id: ctx.extension.id, targetId: tabTarget.targetId });
   if (!check('toolbar opens translation entry', !triggered.__error && !triggered.__timeout)) return;
-  const panelTarget = await until(() => ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`), 10000, 200);
+  const panelTarget = await ctx.waitForTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
   if (!check('side panel is available', Boolean(panelTarget))) return;
   const panel = await ctx.attach(panelTarget.id);
   {
@@ -152,7 +134,8 @@ async function main() {
       () => inlinePanelControlsReady(panel), 10000, 100))) return;
   }
   {
-    const pageTarget = await ctx.findTarget(target => target.type === 'page' && target.url === fixture.url);
+    const pageTarget = await ctx.waitForTarget(target => target.type === 'page' && target.url === fixture.url);
+    if (!check('translation page is available', Boolean(pageTarget))) return;
     const page = await ctx.attach(pageTarget.id);
     const stopContract = await readStopBlockContract(page);
     check('the uncached Stop fixture contract is readable in the fixture realm', Boolean(stopContract?.template) &&
@@ -197,7 +180,7 @@ async function main() {
     check('same-service cache restores translation without network', await until(translated, 5000, 100) && requests.length === firstCount);
     await click('btnInlineStop');
     await openReadyOptions(options, optionsUrl);
-    check('service switch saves through Options', await save('openai'));
+    check('service switch saves through Options', await saveOptions(options, openaiSettings));
     hold = true;
     await click('btnInlineTranslate');
     if (!check('service switch bypasses the OpenRouter cache', await until(() => held.length > 0, 5000, 100))) return;
@@ -215,7 +198,7 @@ async function main() {
     check('Original text remains exact after Stop', await until(restored, 5000, 100));
     check('stopped Inline reports no error', !(await state()).error);
     await openReadyOptions(options, optionsUrl);
-    check('switching back selects the earlier service', await save('openrouter'));
+    check('switching back selects the earlier service', await saveOptions(options, { service: 'openrouter' }));
     const beforeCache = requests.length;
     await click('btnInlineTranslate');
     check('switching back reuses only the matching service cache', await until(translated, 5000, 100) && requests.length === beforeCache);
@@ -223,10 +206,7 @@ async function main() {
     check('final restoration keeps every original page node', await until(restored, 5000, 100));
     hold = true;
     await openReadyOptions(options, optionsUrl);
-    await options.evaluate(`document.getElementById('tone').value = 'natural';
-      document.getElementById('btnSave').click()`);
-    check('effective tone change saves through Options', await until(() => options.evaluate(
-      "document.getElementById('status').textContent === 'Saved.'"), 5000, 100));
+    check('effective tone change saves through Options', await saveOptions(options, { tone: 'formal' }));
     const beforeOpenRouterStop = requests.length;
     await click('btnInlineTranslate');
     if (!check('OpenRouter has an uncached pending request before Stop', await until(() => held.length > 0, 5000, 100))) return;

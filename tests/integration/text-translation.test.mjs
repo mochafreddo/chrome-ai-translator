@@ -161,7 +161,7 @@ try {
 
     await page.navigate(`chrome-extension://${browser.ctx.extension.id}/sidepanel.html`);
     await browser.click('openTextTranslation');
-    const target = await until(() => browser.ctx.findTarget(value => value.url === browser.url), 5000, 100);
+    const target = await browser.ctx.waitForTarget(value => value.url === browser.url);
     check('side panel entry opens the bookmarkable page in a separate tab', Boolean(target));
     if (target) {
       const opened = await browser.ctx.attach(target.id);

@@ -101,7 +101,7 @@ try {
     patterns: [{ urlPattern: PAGE_URL, requestStage: 'Request' }],
   }, context.page.sessionId);
   if (enabled.__error || enabled.__timeout) throw new Error('Fixture interception unavailable');
-  await context.page.navigate(PAGE_URL, 0);
+  await context.page.navigate(PAGE_URL);
   if (!await until(() => context.page.evaluate(
     `location.href === ${JSON.stringify(PAGE_URL)} && document.title === 'Mise recipe boundary fixture'`
   ), 10000, 100)) throw new Error('Fixture did not load at the expected site URL');

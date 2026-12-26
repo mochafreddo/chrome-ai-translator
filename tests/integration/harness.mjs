@@ -12,7 +12,7 @@
 //   that is not a tab. launchExtensionBrowser() returns both tab and pageTarget.
 //
 //   A side panel is hosted as a `page` target, so a tab-filtered listing never contains it.
-//   findTarget() lists unfiltered for that reason.
+//   waitForTarget() lists unfiltered for that reason.
 //
 //   MV3 service workers idle out in roughly 30 seconds, so probes installed in the worker
 //   are unreliable. Observe from the page side.
@@ -179,6 +179,31 @@ export async function openReadyOptions(page, url, button = 'btnSave') {
   ), 10000, 100)) throw new Error('Options did not finish loading settings.');
 }
 
+// Enters the settings in a ready Options page, clicks Save, and returns whether they were
+// stored without an error. Throws when they were stored already.
+export async function saveOptions(page, { apiKey, ...settings }) {
+  const stored = { ...settings,
+    ...(apiKey && { [settings.service === 'openrouter' ? 'openrouterApiKey' : 'apiKey']: apiKey }) };
+  const isStored = `chrome.storage.local.get('settings').then(({ settings = {} }) =>
+    Object.entries(${JSON.stringify(stored)}).every(([name, value]) => settings[name] === value))`;
+  if (await page.evaluate(isStored)) throw new Error('Options already store these settings, so saving them proves nothing.');
+  await page.evaluate(`(() => {
+    const { service, buttonVisibility, ...fields } = ${JSON.stringify({ ...settings, apiKey })};
+    for (const [name, value] of Object.entries({ service, buttonVisibility })) {
+      if (value) document.querySelector(\`input[name="\${name}"][value="\${value}"]\`).click();
+    }
+    for (const [id, value] of Object.entries(fields)) {
+      const control = document.getElementById(id);
+      control.value = value;
+      control.dispatchEvent(new Event('input'));
+      control.dispatchEvent(new Event('change'));
+    }
+    document.getElementById('btnSave').click();
+  })()`);
+  if (!await until(() => page.evaluate("!document.getElementById('btnSave').disabled"), 10000, 100)) return false;
+  return page.evaluate(`document.getElementById('errorBox').hidden && ${isStored}`);
+}
+
 function extensionManifest(extensionDir) {
   return JSON.parse(readFileSync(`${extensionDir}/manifest.json`, 'utf8'));
 }
@@ -216,9 +241,9 @@ export async function launchExtensionBrowser({ session, url, extensionDir, headl
 
     const listTargets = async () => (await cdp.send('Target.getTargets')).targetInfos || [];
     const listPages = async () => (await (await fetch(`${httpBase}/json/list`)).json());
-    const findTarget = async (predicate) => (await listPages()).find(predicate) || null;
-    const waitForWorker = () => until(() => findTarget((target) => target.type === 'service_worker' &&
-      target.url.startsWith(`chrome-extension://${extension.id}/`)), 10000, 100);
+    const waitForTarget = (predicate) => until(async () => (await listPages()).find(predicate), 10000, 100);
+    const waitForWorker = () => waitForTarget((target) => target.type === 'service_worker' &&
+      target.url.startsWith(`chrome-extension://${extension.id}/`));
 
     stage = 'initial targets';
     const tabs = await cdp.send('Target.getTargets', { filter: [{ type: 'tab' }] });
@@ -238,9 +263,15 @@ export async function launchExtensionBrowser({ session, url, extensionDir, headl
       const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
       const sessionId = attached.sessionId;
       if (!sessionId || attached.__error || attached.__timeout) throw new Error('Page attachment failed');
+      const loadTimes = new Map();
       if (targetType === 'page') {
-        const enabled = await cdp.send('Page.enable', {}, sessionId);
-        if (enabled.__error || enabled.__timeout) throw new Error('Page enable failed');
+        cdp.on('Page.lifecycleEvent', ({ name, loaderId }, from) => {
+          if (from === sessionId && name === 'load') loadTimes.set(loaderId, Date.now());
+        });
+        for (const [method, params] of [['Page.enable', {}], ['Page.setLifecycleEventsEnabled', { enabled: true }]]) {
+          const enabled = await cdp.send(method, params, sessionId);
+          if (enabled.__error || enabled.__timeout) throw new Error('Page enable failed');
+        }
       }
       const evaluate = async (expression, timeoutMs = 20000) => {
         const evaluated = await cdp.send('Runtime.evaluate',
@@ -250,9 +281,21 @@ export async function launchExtensionBrowser({ session, url, extensionDir, headl
         if (evaluated.exceptionDetails) throw new Error('Page evaluation failed: runtime exception');
         return evaluated.result?.value;
       };
-      const navigate = async (to, settleMs = 2500) => {
-        await cdp.send('Page.navigate', { url: to }, sessionId);
-        await wait(settleMs);
+      // Returns once the new document has loaded. Its loader ID tells its load apart from the
+      // previous document's, which can share the same URL.
+      const navigate = async (to, timeoutMs = 30000) => {
+        const deadline = Date.now() + timeoutMs;
+        const navigated = await cdp.send('Page.navigate', { url: to }, sessionId, timeoutMs);
+        if (navigated.__timeout) throw new Error('Page navigation failed: timeout');
+        if (Object.hasOwn(navigated, '__error')) throw new Error('Page navigation failed: protocol error');
+        if (navigated.errorText) {
+          const code = /^net::ERR_[A-Z0-9_]+$/.exec(navigated.errorText)?.[0] || 'navigation error';
+          throw new Error(`Page navigation failed: ${code}`);
+        }
+        // Chrome omits the loader ID when only the fragment changes and no document loads.
+        if (navigated.loaderId && !await until(() => loadTimes.get(navigated.loaderId) <= deadline, deadline - Date.now(), 50)) {
+          throw new Error('Page navigation failed: loading did not finish');
+        }
       };
       // window.confirm and friends block the page until something answers them, and a
       // CDP-driven page has no one to. Answering makes controls that ask before acting
@@ -280,7 +323,7 @@ export async function launchExtensionBrowser({ session, url, extensionDir, headl
       attach,
       listTargets,
       listPages,
-      findTarget,
+      waitForTarget,
       waitForWorker,
       close: () => cdp.close(),
     };

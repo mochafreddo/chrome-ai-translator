@@ -5,6 +5,7 @@ import {
   browser,
   createChecks,
   launchExtensionBrowser,
+  openReadyOptions,
   serveFixture,
   until,
 } from './harness.mjs';
@@ -20,8 +21,7 @@ let modelRequestCount = 0;
 let watchedWorkerCount = 0;
 
 async function findPage(url) {
-  return until(() => ctx.findTarget((target) =>
-    target.type === 'page' && target.url === url), 10000, 250);
+  return ctx.waitForTarget((target) => target.type === 'page' && target.url === url);
 }
 
 async function findTab(url) {
@@ -119,7 +119,7 @@ async function main() {
   if (!watchedWorkerCount) return;
 
   const optionsUrl = `chrome-extension://${ctx.extension.id}/options.html`;
-  await ctx.page.navigate(optionsUrl);
+  await openReadyOptions(ctx.page, optionsUrl);
   const optionsTabId = await ctx.page.evaluate('chrome.tabs.getCurrent().then((tab) => tab?.id)');
   check('Options page is available', Number.isInteger(optionsTabId));
   if (!Number.isInteger(optionsTabId)) return;

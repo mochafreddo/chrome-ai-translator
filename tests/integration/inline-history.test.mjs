@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launchExtensionBrowser, openReadyOptions, serveFixture, until, closeSessionBrowser, createBrowserSessionId } from './harness.mjs';
+import { launchExtensionBrowser, openReadyOptions, saveOptions, serveFixture, until, closeSessionBrowser, createBrowserSessionId } from './harness.mjs';
 
 import { interceptInlineOpenAI } from './mock-inline-openai.mjs';
 
@@ -17,12 +17,7 @@ try {
   const { requests, failures } = await interceptInlineOpenAI(ctx, worker, () => '관찰용 번역입니다.');
   const submittedTemplates = () => requests.flat().map(record => record.template);
   await openReadyOptions(ctx.page, `chrome-extension://${ctx.extension.id}/options.html`);
-  await ctx.page.evaluate(`(() => {
-    document.getElementById('apiKey').value = 'history-only-synthetic-key';
-    document.querySelector('input[name="buttonVisibility"][value="onInvocation"]').checked = true;
-    document.getElementById('btnSave').click();
-  })()`);
-  assert.ok(await until(() => ctx.page.evaluate("document.getElementById('status').textContent === 'Saved.'"), 5000, 100));
+  assert.ok(await saveOptions(ctx.page, { apiKey: 'history-only-synthetic-key', buttonVisibility: 'onInvocation' }));
   const pageA = new URL('?visit=a', fixture.url).href;
   const pageB = new URL('?visit=b', fixture.url).href;
   await ctx.page.navigate(pageA);
@@ -42,11 +37,8 @@ try {
     assert.ok(!invoked.__error && !invoked.__timeout, 'Toolbar prepares page');
     assert.ok(await until(() => ctx.page.evaluate("Boolean(document.getElementById('chrome-ai-translator-inline'))"), 5000, 100),
       'Inline content is initialized in the selected document');
-    let panelTarget;
-    assert.ok(await until(async () => {
-      panelTarget = await ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
-      return Boolean(panelTarget);
-    }, 5000, 100), 'The extension panel is available');
+    const panelTarget = await ctx.waitForTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
+    assert.ok(panelTarget, 'The extension panel is available');
     const panel = await ctx.attach(panelTarget.id);
     assert.ok(await until(() => panel.evaluate(
       "document.getElementById('btnInlineTranslate')?.disabled === false && document.getElementById('btnInlineStop')?.disabled === true"

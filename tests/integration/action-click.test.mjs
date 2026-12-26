@@ -15,7 +15,10 @@ import { createBrowserSessionId,
   closeSessionBrowser,
   createChecks,
   launchExtensionBrowser,
+  openReadyOptions,
+  saveOptions,
   until,
+  wait,
 } from './harness.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -96,21 +99,13 @@ async function main() {
 
   check('side panel opens after the click', panelOpened);
 
-  await navigate(`chrome-extension://${ctx.extension.id}/options.html`);
-  const chosen = await evaluate(`(async () => {
-    const choice = document.querySelector('input[name="buttonVisibility"][value="onInvocation"]');
-    if (!choice) return 'options page has no on-invocation choice';
-    choice.checked = true;
-    document.getElementById('btnSave').click();
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    const stored = await chrome.storage.local.get(['settings']);
-    return document.getElementById('errorBox').textContent ||
-      stored.settings?.buttonVisibility || 'nothing saved';
-  })()`);
-  check('options page saves the on-invocation choice', chosen === 'onInvocation');
+  await openReadyOptions(ctx.page, `chrome-extension://${ctx.extension.id}/options.html`);
+  check('options page saves the on-invocation choice',
+    await saveOptions(ctx.page, { buttonVisibility: 'onInvocation' }));
 
   await navigate(PAGE_URL);
   check('page execution context survives the options round trip', (await evaluate('1 + 1')) === 2);
+  await wait(1000);
   check('Floating Translate Button is absent on a fresh page load', (await buttonPresent()) === false);
 
   await triggerAction('with on-invocation chosen');

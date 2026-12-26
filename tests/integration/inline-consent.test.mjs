@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { browser, launchExtensionBrowser, openReadyOptions, serveFixture, until, wait } from './harness.mjs';
+import { browser, launchExtensionBrowser, openReadyOptions, saveOptions, serveFixture, until, wait } from './harness.mjs';
 
 import { inlinePanelControlsReady } from './inline-panel-readiness.mjs';
 import { interceptInlineOpenAI } from './mock-inline-openai.mjs';
@@ -41,17 +41,12 @@ async function main() {
   })()`);
   const { requests, failures } = await interceptInlineOpenAI(ctx, worker, record => `모의 응답입니다. ${record.template}`);
   await openReadyOptions(ctx.page, `chrome-extension://${ctx.extension.id}/options.html`);
-  await ctx.page.evaluate(`(() => {
-    document.getElementById('apiKey').value = 'inline-consent-synthetic-key';
-    document.querySelector('input[name="buttonVisibility"][value="onInvocation"]').checked = true;
-    document.getElementById('btnSave').click();
-  })()`);
-  assert.ok(await until(() => ctx.page.evaluate("document.getElementById('status').textContent === 'Saved.'"), 5000, 100));
+  assert.ok(await saveOptions(ctx.page, { apiKey: 'inline-consent-synthetic-key', buttonVisibility: 'onInvocation' }));
   await ctx.page.navigate(fixture.url);
   const invoked = await ctx.cdp.send('Extensions.triggerAction', { id: ctx.extension.id, targetId: ctx.tab.targetId });
   assert.ok(!invoked.__error && !invoked.__timeout, 'Toolbar prepares page');
   assert.ok(await until(() => ctx.page.evaluate("Boolean(document.getElementById('chrome-ai-translator-inline'))"), 5000, 100));
-  const panelTarget = await until(() => ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`), 5000, 100);
+  const panelTarget = await ctx.waitForTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
   assert.ok(panelTarget, 'Extension-owned panel is available');
   let initial = await ctx.page.evaluate('document.querySelector("main").textContent');
   assert.equal(typeof initial, 'string', 'Fixture exposes its main article text');
@@ -159,7 +154,8 @@ async function main() {
     'Each scrollport must partially expose the first line and hide the next paragraph');
   initial = await ctx.page.evaluate('document.querySelector("main").textContent');
   const initialHtml = await ctx.page.evaluate('document.querySelector("main").innerHTML');
-  const currentPanel = await ctx.findTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
+  const currentPanel = await ctx.waitForTarget(target => target.url === `chrome-extension://${ctx.extension.id}/sidepanel.html`);
+  assert.ok(currentPanel, 'Extension-owned panel stays available');
   const panel = await ctx.attach(currentPanel.id);
   assert.ok(await until(() => inlinePanelControlsReady(panel), 10000, 100),
     'Panel can reach the current page');
